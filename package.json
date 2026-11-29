@@ -51,6 +51,7 @@
     "smoke:cdp": "node scripts/smoke-cdp.cjs",
     "build:win": "pwsh -NoProfile -File scripts/check-integrity.ps1 && npm run typecheck && npm run test:features && electron-vite build && node scripts/e2e-ui-sftp.cjs && electron-builder --win --config electron-builder.yml",
     "build:win:portable": "electron-vite build && electron-builder --win portable --config electron-builder.yml",
+    "build:unpacked": "npm run build && electron-builder --win --dir --config electron-builder.yml",
     "build:mac": "electron-vite build && electron-builder --mac --config electron-builder.yml",
     "build:linux": "electron-vite build && electron-builder --linux --config electron-builder.yml",
     "test:ui": "node scripts/e2e-ui-sftp.cjs",

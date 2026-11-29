@@ -22,20 +22,11 @@ directories:
   # 本地打包输出目录。CI 也从这里解析（release.yml 的 Publish 步骤读这一行），
   # 两处口径必须一致 —— 硬编码目录名后失联过一次。
   #
-  # 目录名每版递增，但**不再保留旧产物**：dist-v14/v15/v16/v18 已全部删除，
-  # 本地只留 releases/v<当前版本>/ 一份已发布的成品（.gitignore 忽略）。
-  # 历史教训：dist-v15 与 dist-v16 并存时，远端 latest.yml 与本地另一份 Setup
-  # 被拿来互比，得出「更新链路断了」的错误结论 —— 同版本号两份字节不同的包
-  # 是天然误判源。留档不等于留一份能混淆的对象。
-  #
-  # 下一版打包前先把本行改成新目录（如 dist-v22），避免新包混进旧目录。
-  # v2.1.9 用 dist-v20 打包（产物已归档到 releases/v2.1.9/），随后切到 dist-v21。
-  #
-  # v2.0.0 时从 dist-v19 换到 dist-v20 的直接原因还有一条：dist-v19 里
-  # 的 win-unpacked 有正在运行的实例（用户本机开着旧版），electron-builder
-  # 清空目录时删不掉 d3dcompiler_47.dll，报 Access is denied 直接中止。
-  # 换目录比「先关掉用户正在用的程序」更省事，也不影响正在跑的那份。
-  output: dist-v35
+  # 产物目录按线路固定命名，避免两个仓库的 win-unpacked 互相混淆：
+  # 本仓库是发布库，固定 dist-release；实验库固定 dist-upgrade-x。
+  # 版本号只写在 package.json 和产物文件名里，不再用 dist-vNN 递增目录。
+  # 若目录里的旧程序仍在运行，先关闭再打包；electron-builder 会清空该目录。
+  output: dist-release
 afterPack: scripts/after-pack.cjs
 # ssh2 的 cpu-features 为可选加密加速（纯 JS 回退即可），跳过 native rebuild 避免依赖本机 VS
 npmRebuild: false
