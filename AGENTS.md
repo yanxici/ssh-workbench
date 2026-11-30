@@ -1,0 +1,171 @@
+# AGENTS.md — ssh-workbench（发布库）
+
+Portix / ssh-workbench 的**发布库**，GitHub: `yanxici/ssh-workbench`。
+业务功能与实验库同步（当前同为 **v2.5.4**），技术栈保持稳定：
+Electron 33 / React 18 / xterm 5 / Tailwind 3 / Vite 5。
+
+**这个 checkout 是发布库，不是技术栈升级实验库。** 两条线版本号相同，目录名
+也都可能带 `ssh-workbench`，所以不能用目录名、分支名或版本号判断。动手前先跑：
+
+```powershell
+npm run assert:line
+```
+
+它同时校验 `origin` 的 GitHub slug、依赖主版本、Tailwind 3 配置和打包目录。
+本目录的 `origin` 必须指向 `yanxici/ssh-workbench`。实验库请使用独立目录
+`D:\ssh-workbench-upgrade-x`，不在本目录开发升级实验。
+
+本目录额外保留的 `gitee` remote 只作为发布镜像；发版以 `origin` 和 tag 为准。
+
+## 两个仓库
+
+| | 发布库（本目录） | 实验库 |
+| --- | --- | --- |
+| GitHub | `yanxici/ssh-workbench` | `yanxici/ssh-workbench-upgrade-x` |
+| Gitee | `w3554334905/ssh-workbench`（镜像） | — |
+| 本地目录 | `D:\ssh-workbench` | `D:\ssh-workbench-upgrade-x` |
+| 当前分支 | `main` | `main` |
+| 版本 | v2.5.4 | v2.5.4（同步跟进） |
+| Electron | **33.4.11**（Node 20 / Chromium 130 / ABI 130） | 45.3.1（Node 24 / Chromium 156 / ABI 150） |
+| React | **18.3.1** | 19.3.1 |
+| xterm | **5.5** | 6.0 |
+| Tailwind | **3.4**（`tailwind.config.js`） | 4.3（CSS `@theme`，无 config 文件） |
+| 构建 | **vite 5 / electron-vite 2 / builder 25** | vite 7 / electron-vite 5 / builder 26.8.1 |
+| lucide-react | **0.469** | 1.72 |
+| 发版 | tag 或 `workflow_dispatch` 触发 GitHub Release | 仅 `workflow_dispatch` |
+
+两库共同祖先 `fe98c3f`（v2.0.0），此后各自演进。**不是简单的领先/落后关系，
+别用 fast-forward 思路合并。** 需要对照时用：
+
+```powershell
+git fetch https://github.com/yanxici/ssh-workbench-upgrade-x.git main
+git diff FETCH_HEAD origin/main -- <path>
+```
+
+## 发版
+
+`.github/workflows/release.yml` 由 `push tag v*` 或手动 `workflow_dispatch` 触发。
+发版链路有三个硬约束：
+
+1. tag 与 `package.json` 的 `version` 必须一致，否则 CI 直接失败。
+2. 打包目录固定为 `dist-release`，CI 从 `electron-builder.yml` 解析，
+   不要改回 `dist-vNN`，也不要用实验库的 `dist-upgrade-x`。
+3. Release 只上传 Setup / blockmap / `latest.yml`；zip 只作为排障 artifact。
+
+发版前至少跑：
+
+```powershell
+npm run test:docs
+npm run verify:prepackage
+```
+
+## 门禁
+
+改完至少 `npm run check`（typecheck node+web + eslint）。按改动面追加：
+
+| 改了什么 | 跑什么 |
+| --- | --- |
+| 不确定 checkout / 线路 | `npm run assert:line` |
+| IPC 通道 / preload | `npm run test:ipc` |
+| 渲染层 UI 文案 | `npm run verify:i18n` |
+| 依赖 / 外联地址 | `npm run verify:privacy` |
+| 主题 / 间距 / 动效 | `node scripts/verify-theme.cjs`、`verify-design-tokens.cjs`、`verify-motion.cjs` |
+| 剪贴板相关 | `node scripts/verify-clipboard.cjs` |
+| 对话框落点 | `node scripts/verify-dialog-dirs.cjs` |
+| 版本号 / README / CHANGELOG | `npm run test:docs` |
+| 文件传输 / hostkey / TFTP | `npm run test:features` |
+| 打包前 | `npm run verify:prepackage` |
+
+全量回归（所有 `verify-*.cjs`，包含线路守卫）：
+
+```powershell
+$env:CI='true'; node scripts/run-all-verify.cjs; Remove-Item Env:\CI
+node scripts/run-all-verify.cjs --only=ipc
+node scripts/run-all-verify.cjs --list
+```
+
+`KNOWN_FAIL` 为空。`CI=true` 只跳过两个依赖真实交互式桌面的脚本
+（`verify-tabbar-os` / `verify-tabmenu-os`）。
+
+## 硬约束
+
+- **零遥测**：不得引入统计/崩溃上报 SDK，不得出现 `crashReporter`。
+  `src` 里每个 http(s) 主机都要在 `verify-privacy.cjs` 的白名单内。
+- **i18n 基线只减不增**：`src/renderer` 中文硬编码基线当前 **0 行**，
+  新文案走 `src/renderer/src/i18n/` 词典键，不写死在 JSX。
+- **视觉铁律**：禁 `backdrop-filter`（Windows 合成器残影发虚）、禁 `transition-all`、
+  过渡 ≤ 150ms、禁 transform 缩放动画、禁任意 `text-[Npx]`；
+  `<button>` 内纵向 flex 子项必须配 `w-full min-w-0`。
+  `src/main/smoke.ts` 把 `blurCount` / `longTransitionCount` / `transitionAllCount`
+  写进 `smoke-result.json`，但**只上报、不判退出码** —— 违反了不会报错，改完自己看这三个数。
+- **文档同步**：改 version 要同步 `README.md` 的 `Current: **vX.Y.Z**`、
+  `README.zh-CN.md` 的 `当前版本：**vX.Y.Z**`、`CHANGELOG.md` 的
+  `## [X.Y.Z] - YYYY-MM-DD`（正文 ≥ 200 字符）。两份 README 的「最近更新」
+  第一条必须是新版本，追加到末尾不算数。
+- **`sandbox: false` 保持不变**（既定决策）。
+- **发布线不追新**：Electron / React / Tailwind 的大版本升级在实验库验证后
+  再整体回迁，不在本目录单独跳版本。
+- **新增回归脚本要做变异测试**：把修复改回错误写法，确认脚本真的变红并点名行号。
+
+## 发布线特有的坑
+
+- **Tailwind 3 用 `tailwind.config.js`**：主题色在 `tailwind.config.js` 和
+  `src/renderer/src/styles/index.css` 的 CSS 变量里，不存在实验库的 `@theme` 块。
+  跨库搬样式时别把 `@theme` / `--spacing-*` 断言直接搬过来。
+- **Electron 33 的 `clipboard.readText()` 仍是同步字符串**。实验库 Electron 45
+  已改成 Promise，跨库搬剪贴板代码时必须重新确认；复制仍统一走 preload 桥
+  `window.api.clip.write`。
+- **对话框统一走 `src/main/util/dialogDirs.ts`**，不要在调用点各自拼路径。
+  该模块按 Electron 43 的行为变更提前兜底，发布线同样复用。
+- **`ELECTRON_RUN_AS_NODE=1` 会造成假测试**：`require('electron')` 拿到路径字符串，
+  静态断言全绿但运行时那段没跑。拉 Electron 前先清掉。
+- **单跑某些脚本要先编译**：`verify-zip / diff / mdns / metrics / net / parse /
+  proxy / report / socks5` 依赖 `.tsc-verify`。`run-all-verify --only=` 会自动补编译；
+  直接 `node scripts/verify-zip.cjs` 会 `MODULE_NOT_FOUND`，需先
+  `npx tsc -p tsconfig.verify.json`。
+- **起应用要隔离 userData**：`--user-data-dir=<临时目录>`，避开单实例锁与真实数据。
+
+## 代码约定
+
+- 风格既定：无分号、单引号、2 空格、LF。无 Prettier / EditorConfig，
+  `lint:fix` 只修规则问题，别顺手格式化无关文件。
+- 注释写「为什么」，记录踩过的坑与取舍，不写复述代码的话。
+- **IPC 三层同源**：常量只在 `src/shared/ipc.ts`，主进程用
+  `src/main/ipc/handle.ts` 的 `handle<A>(IPC.XXX, fn)` 注册（自动包装
+  `{ ok, data | error }` 并记错误日志），渲染层只经 preload 的 `window.api`。
+  禁止硬编码通道字符串。新增通道记得在 `handle.ts` 的 `channelTitle` 加中文标题。
+- **路径守卫按语义选**（`src/main/store/pathGuard.ts`）：破坏性操作
+  `assertSafeLocalPath`，下载落点 `assertSafeWriteDir`，只读来源 `assertSafeReadPath`。
+  远端 POSIX 名字用 `src/shared/remotePath.ts`，它刻意允许 `:` `?` `*`（Linux 合法）。
+- 落盘走 `jsonStore`（原子写 + 读改写串行化），别绕过它直接 `fs.writeFile`。
+- 新样式挂在 `useTokenFlag(panel)` 后面保证可独立回滚；只验「新样式对」
+  而不验「开关能切回去」等于没验。
+- IPC 调用显式丢弃 promise 写 `void call(...)`。
+
+## Windows 专属
+
+本地沙箱工具可能给目录贴 `Low Mandatory Level`，导致打包后的 exe 双击无反应
+（退出码 `-2147483645`）。**构建前与打包后**都跑 `npm run check:integrity`，
+命中用管理员跑 `npm run fix:integrity`。`guard:integrity` 的硬锁会切断
+workspace-write 型 ACL 沙箱，按需再开。
+仓库自带 `scripts/*.ps1` 已用 `pwsh -NoProfile -File` 调用，不要改成 `powershell`（5.1）。
+
+## 不要提交
+
+`.gitignore` 已覆盖构建产物、日志、探针与临时目录。额外注意：
+`scripts/set-charger-password.cjs`、`set-xcmd-passwords.cjs`、
+`switch-robot-to-password.cjs`、`import-xcmd.cjs`、`verify-xcmd-import.cjs`、
+`gen-rtu-commands.cjs` 等含公司设备信息 / 明文密码，只留本地；
+`.smoke-*/` 内含整份业务数据副本；`releases/` 是 ~80MB 安装包；
+仓库根的 `CON` 是 git 凭据助手留下的账号提示文件。都不入库。
+
+## 检索建议
+
+```powershell
+git remote get-url origin
+git branch --show-current
+npm run assert:line
+rg -n 'PATTERN' src --glob '*.ts' --glob '*.tsx'
+```
+
+`CHANGELOG.md` 很大，按版本段读，别整文件灌进上下文。
