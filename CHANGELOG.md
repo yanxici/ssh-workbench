@@ -5,6 +5,24 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.5] - 2026-11-30
+
+<!-- release-notes:start -->
+### 这一版更新了什么
+
+- **全量 IPC 契约单源化与高危入参守卫**：新增 `ipcContract.ts` 作为全量 IPC 请求与推送事件的唯一类型契约来源，实现主进程 `handle` 与预加载桥 `invoke`/`subscribe` 双向编译期约束，并补齐全部 invoke 通道中文错误标题及高危通道（会话、文件传输、ZMODEM/trzsz、批量执行、诊断、固件升级、连接导入导出与配置备份）的零依赖入参校验。
+- **终端挂载前数据总线与 xterm 按需拆包**：新增每会话 256 KB 有界 FIFO `sessionDataBus`，彻底消除终端尚未挂载（首屏启动、懒加载、StrictMode 重挂）期间到达的字节与 ZMODEM 原始帧静默丢失问题；将 `TerminalView` 与日志回放弹窗 `LogPlayerDialog` 改为按需懒加载并在空闲/首会话触发预热，显著降低渲染层首包体积。
+- **模块边界门禁、零循环依赖与面板注册表收口**：开启 `noImplicitAny: true` 与三端 `no-restricted-imports` 隔离门禁；通过 `sessionLifecycle` 订阅机制解开 `sessionStore` 与其它域模块的循环依赖并新增 `verify-no-cycles.cjs` 门禁（全仓 0 环）；将散落三处的 9 个功能面板定义收口至单一 `panelRegistry.ts`。
+- **修复命令变量配置丢失与配置备份可取消**：修复 `CommandEditor` 编辑回填时因 `useEffect` 闭包覆盖导致变量 `defaultValue` 与 `required` 丢失的问题，并补齐配置备份采集与恢复过程的中断取消支持。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **Single-Source IPC Contract & Runtime Guards** (`src/shared/ipcContract.ts`, `src/shared/ipc.ts`, `src/main/ipc/handle.ts`, `src/main/ipc/validators.ts`, `src/preload/index.ts`): Unify invoke/event types with compile-time completeness assertions, populate Chinese failure titles across all invoke channels, and enforce lightweight runtime type guards on high-risk channels.
+- **Pre-Mount Session Data Bus & Lazy Terminal Loading** (`src/renderer/src/lib/sessionDataBus.ts`, `src/renderer/src/lib/terminalChunk.ts`, `src/renderer/src/components/layout/MainWorkspace.tsx`, `src/renderer/src/components/terminal/TerminalView.tsx`, `src/renderer/src/components/panels/SessionLogsPanel.tsx`): Buffer pre-mount terminal and ZMODEM frames (256 KB bounded FIFO) and lazy-load `TerminalView` and `LogPlayerDialog`.
+- **Architecture Boundaries, Zero Cycles & Panel Registry** (`eslint.config.mjs`, `tsconfig.*.json`, `src/renderer/src/lib/sessionLifecycle.ts`, `src/renderer/src/lib/panelRegistry.ts`, `scripts/verify-no-cycles.cjs`): Enable `noImplicitAny`, enforce cross-layer import restrictions, eliminate store/lib cycles via lifecycle subscriptions, and unify panel definitions.
+- **Command Variable Hydration Fix & Backup Cancellation** (`src/renderer/src/lib/commandVariables.ts`, `src/renderer/src/components/commands/CommandEditor.tsx`, `src/main/ssh/configBackup.ts`, `src/main/ipc/backupTunnel.ts`, `src/renderer/src/stores/backupStore.ts`, `src/renderer/src/components/backup/BackupPanel.tsx`): Preserve variable `defaultValue`/`required` during edit hydration and wire `BACKUP_CANCEL` with `CancellationToken`.
+
 ## [2.5.4] - 2026-11-28
 
 <!-- release-notes:start -->
