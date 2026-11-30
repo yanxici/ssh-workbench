@@ -8,6 +8,7 @@ import { dialogDefaultPath, rememberDialogPick } from '../util/dialogDirs'
 import { handle } from './handle'
 import { backupStore } from '../store/backups'
 import { createBackup, diffBackup, restoreBackup } from '../ssh/configBackup'
+import { createCancelToken, type CancellationToken } from '../ssh/exec'
 import { deleteTunnel, listTunnels, saveTunnel } from '../store/repository'
 import { buildSafeLocalTunnelUrl, tunnelManager } from '../ssh/portForward'
 import { discoverRemotePorts } from '../ssh/remotePorts'
@@ -22,18 +23,40 @@ import {
 /** 配置备份对比 + 端口转发/隧道 + 会话日志（录制/回放） */
 export function registerBackupTunnelIpc(): void {
   /* ---------------- 配置备份对比 ---------------- */
+  /** 正在采集/回写的备份：按 sessionId 定位（同一会话同时只允许一份同类任务） */
+  const createTokens = new Map<string, CancellationToken & { cancel: () => void }>()
+  const restoreTokens = new Map<string, CancellationToken & { cancel: () => void }>()
   handle(IPC.BACKUP_LIST, () => backupStore.list())
-  handle(IPC.BACKUP_CREATE, (sessionId: string, name: string, paths: string[]) =>
-    createBackup(sessionId, name, paths)
-  )
+  handle(IPC.BACKUP_CREATE, async (sessionId: string, name: string, paths: string[]) => {
+    // 同一会话重复点「开始备份」：先取消上一份，避免两份采集互相拖慢
+    createTokens.get(sessionId)?.cancel()
+    const token = createCancelToken()
+    createTokens.set(sessionId, token)
+    try {
+      return await createBackup(sessionId, name, paths, token)
+    } finally {
+      if (createTokens.get(sessionId) === token) createTokens.delete(sessionId)
+    }
+  })
+  handle(IPC.BACKUP_CANCEL, (sessionId: string) => {
+    createTokens.get(sessionId)?.cancel()
+    restoreTokens.get(sessionId)?.cancel()
+  })
   handle(IPC.BACKUP_DELETE, (id: string) => backupStore.remove(id))
   handle(IPC.BACKUP_DETAIL, (id: string) => backupStore.detail(id))
   handle(IPC.BACKUP_DIFF, (id: string, path: string, sessionId: string) =>
     diffBackup(id, path, sessionId)
   )
-  handle(IPC.BACKUP_RESTORE, (id: string, sessionId: string, paths: string[]) =>
-    restoreBackup(id, sessionId, paths)
-  )
+  handle(IPC.BACKUP_RESTORE, async (id: string, sessionId: string, paths: string[]) => {
+    restoreTokens.get(sessionId)?.cancel()
+    const token = createCancelToken()
+    restoreTokens.set(sessionId, token)
+    try {
+      return await restoreBackup(id, sessionId, paths, token)
+    } finally {
+      if (restoreTokens.get(sessionId) === token) restoreTokens.delete(sessionId)
+    }
+  })
   handle(IPC.BACKUP_OPEN_DIR, () => backupStore.openDir())
 
   /* ---------------- 端口转发 / 隧道 ---------------- */

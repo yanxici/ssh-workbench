@@ -9,6 +9,7 @@ import { tNow } from '@/i18n/core'
 import { call } from '@/lib/ipc'
 import { useSessionStore, type SessionUi } from './sessionStore'
 import { useToastStore } from './toastStore'
+import { onSessionClosed } from '@/lib/sessionLifecycle'
 
 /**
  * 端口转发 / 隧道面板状态。
@@ -286,3 +287,9 @@ export function describeEndpoint(tunnel: TunnelConfig, info?: TunnelRuntimeInfo)
   }
   return tNow('panel.tunnel.endpointDynamic', { bindHost: tunnel.bindHost, port })
 }
+
+/*
+ * 会话关闭时清掉端口探测结果与「探测中」标记。
+ * 不清的话文件面板会永久转圈；id 复用后还会显示上一台设备的端口表。
+ */
+onSessionClosed((sessionId) => useTunnelStore.getState().clearSessionDiscovery(sessionId))

@@ -2,6 +2,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useToastStore, type ToastKind } from '@/stores/toastStore'
 import { uid } from '@/lib/utils'
+import { onSessionClosed } from '@/lib/sessionLifecycle'
 import { tNow } from '../i18n/core'
 import {
   buildNotifyText,
@@ -257,6 +258,17 @@ export function noteSessionOutput(sessionId: string): void {
 export function forgetNotifySession(sessionId: string): void {
   idleSince.delete(sessionId)
 }
+
+/*
+ * 会话关闭时清掉静默记账。
+ *
+ * 以前是 sessionStore.close() 反向 import 本模块来调 forgetNotifySession，
+ * 而本模块又 import sessionStore 取连接信息 —— 两者形成真实运行时环。
+ * 把「谁清理」交给关心方自己订阅，sessionStore 不再需要知道 taskNotify。
+ * id 若被复用（重连沿用），残留的 lastOutputAt 会让新会话一上线就被判成
+ * 「静默很久」，凭空收到一条疑似完成通知。
+ */
+onSessionClosed(forgetNotifySession)
 
 /**
  * 低频巡检（2 秒一次）：找出"静默超过阈值且窗口失焦"的会话，各提醒一次。

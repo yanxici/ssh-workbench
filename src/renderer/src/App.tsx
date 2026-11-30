@@ -49,6 +49,8 @@ import { useTrzszStore } from '@/stores/trzszStore'
 import { layoutPaneTree, leafIds, neighbor } from '@/lib/paneTree'
 import { paneOwnerOf, isNestedPane } from '@/lib/paneRegistry'
 import { shouldMarkUnread } from '@/lib/tabUnread'
+import { pushSessionData, setSessionDataSink } from '@/lib/sessionDataBus'
+import { prefetchTerminalChunkIdle } from '@/lib/terminalChunk'
 
 /**
  * 重量级功能面板改为按需加载。
@@ -67,6 +69,7 @@ import { shouldMarkUnread } from '@/lib/tabUnread'
  */
 import { PanelSkeleton } from './components/panels/PanelSkeleton'
 import { panelIdFor } from './lib/panelPrefetch'
+import { PANEL_BY_ID, PANELS, usePanelOpenState } from './lib/panelRegistry'
 import { tNow, useI18n } from '@/i18n'
 
 const ConnectionEditor = lazy(() =>
@@ -83,34 +86,6 @@ const RemoteEditorDialog = lazy(() =>
 )
 const SettingsPanel = lazy(() =>
   import('@/components/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel }))
-)
-
-const FileManagerPanel = lazy(() =>
-  import('@/components/files/FileManagerPanel').then((m) => ({ default: m.FileManagerPanel }))
-)
-const DiagnosticsPanel = lazy(() =>
-  import('@/components/diagnostics/DiagnosticsPanel').then((m) => ({ default: m.DiagnosticsPanel }))
-)
-const BatchPanel = lazy(() =>
-  import('@/components/batch/BatchPanel').then((m) => ({ default: m.BatchPanel }))
-)
-const ProfilesPanel = lazy(() =>
-  import('@/components/profiles/ProfilesPanel').then((m) => ({ default: m.ProfilesPanel }))
-)
-const MetricsPanel = lazy(() =>
-  import('@/components/metrics/MetricsPanel').then((m) => ({ default: m.MetricsPanel }))
-)
-const FirmwarePanel = lazy(() =>
-  import('@/components/firmware/FirmwarePanel').then((m) => ({ default: m.FirmwarePanel }))
-)
-const DiscoveryPanel = lazy(() =>
-  import('@/components/discovery/DiscoveryPanel').then((m) => ({ default: m.DiscoveryPanel }))
-)
-const BackupPanel = lazy(() =>
-  import('@/components/backup/BackupPanel').then((m) => ({ default: m.BackupPanel }))
-)
-const TransferPanel = lazy(() =>
-  import('@/components/transfer/TransferPanel').then((m) => ({ default: m.TransferPanel }))
 )
 
 /**
@@ -153,6 +128,7 @@ export function App(): React.JSX.Element {
   // 全局错误上报只需装一次；放在最外层组件的挂载期
   useEffect(() => {
     installErrorReporter()
+    return prefetchTerminalChunkIdle()
   }, [])
 
   const sessions = useSessionStore((s) => s.sessions)
@@ -175,46 +151,16 @@ export function App(): React.JSX.Element {
   const setSettingsOpen = useLayoutStore((s) => s.setSettingsOpen)
   const { sizes: paneSizes, setLive: setPaneLive, commit: commitPane } = usePaneSizes()
 
-  // 按需加载面板的挂载条件（这些都是轻量布尔，真正的模块等打开时才拉）
-  const sftpOpen = useSftpStore((s) => s.open)
-  const diagOpen = useDiagStore((s) => s.panelOpen)
-  const batchOpen = useBatchStore((s) => s.panelOpen)
-  const profileOpen = useProfileStore((s) => s.panelOpen)
-  const metricsOpen = useMetricsStore((s) => s.panelOpen)
-  const firmwareOpen = useFirmwareStore((s) => s.panelOpen)
-  const discoveryOpen = useDiscoveryStore((s) => s.panelOpen)
-  const backupOpen = useBackupStore((s) => s.panelOpen)
-  const transferOpen = useTransferStore((s) => s.panelOpen)
+  // 按需加载面板的挂载条件：唯一来源在 panelRegistry（usePanelOpenState）
+  const openState = usePanelOpenState()
   /*
    * 骨架标题：从「当前打开的面板」反推，让兜底时不出现「加载中…」这种无信息文案。
    * 用 panelIdFor 而不是自己判断顺序，保证与下面的挂载顺序是同一份真相。
    */
-  const openMap = {
-    sftp: sftpOpen,
-    diag: diagOpen,
-    batch: batchOpen,
-    profile: profileOpen,
-    metrics: metricsOpen,
-    firmware: firmwareOpen,
-    discovery: discoveryOpen,
-    backup: backupOpen,
-    transfer: transferOpen
-  }
   const { t } = useI18n()
-  const currentPanel = panelIdFor(openMap)
+  const currentPanel = panelIdFor(openState)
   const commandCenterOpen = useUiStore((s) => s.commandCenterOpen)
-  const PANEL_TITLES: Record<string, string> = {
-    sftp: t('common.panel.sftp'),
-    diag: t('common.panel.diag'),
-    batch: t('common.panel.batch'),
-    profile: t('common.panel.profile'),
-    metrics: t('common.panel.metrics'),
-    firmware: t('common.panel.firmware'),
-    discovery: t('common.panel.discovery'),
-    backup: t('common.panel.backup'),
-    transfer: t('common.panel.transfer')
-  }
-  const panelSkeletonTitle = currentPanel ? PANEL_TITLES[currentPanel] : undefined
+  const panelSkeletonTitle = currentPanel ? t(PANEL_BY_ID[currentPanel].titleKey) : undefined
 
   const connEditorOpen = useUiStore((s) => s.connEditorOpen)
   const editingConn = useUiStore((s) => s.editingConn)
@@ -452,6 +398,19 @@ export function App(): React.JSX.Element {
 
   /* ---------- 主进程事件 -> 终端写入 / 会话状态 ---------- */
   useEffect(() => {
+    /*
+     * 终端派发器只注册一次。它由 sessionDataBus 在终端就绪后调用，
+     * 既服务实时输出，也服务「挂载前积压、就绪后排空」的帧。
+     * ZMODEM 的判定必须放在派发这一刻：缓冲期间 Sentry 可能还没挂上，
+     * 入队时判定会把协议帧误当普通文本写进终端。
+     */
+    setSessionDataSink((sessionId, frame) => {
+      if (isZmodemAttached(sessionId)) {
+        feedZmodem(sessionId, frame.raw, frame.data)
+        return
+      }
+      writeSessionData(sessionId, terminalRegistry.get(sessionId)?.term, frame.data)
+    })
     const offData = window.api.on.sessionData(({ sessionId, data, raw }) => {
       /*
        * 先记账再写终端：启发式"终端静默即疑似结束"靠这个时间戳判定。
@@ -482,19 +441,13 @@ export function App(): React.JSX.Element {
       ) {
         unreadState.markUnread(unreadOwner)
       }
-      // ZMODEM 的 Sentry 挂在每个会话上（见 ensureZmodem），
-      // 它的 to_terminal 负责把「非协议字节」写进终端；
-      // 因此这里只把原始字节交给 Sentry，不再直接写终端，避免重复输出。
-      if (isZmodemAttached(sessionId)) {
-        feedZmodem(sessionId, raw, data)
-        return
-      }
       /*
-       * 走 writeSessionData 而不是直接 term.write：
-       * 它内部先跑高亮规则（剥 ANSI、切行、匹配），命中行再挂 xterm 装饰，
-       * 最后统一写终端。写与染色共用同一次 write 的回调，marker 偏移才不会错行。
+       * 交给会话总线：终端已就绪就直通上面的派发器；未就绪（首屏、
+       * TerminalView 懒加载中、StrictMode 重挂）先入每个会话自己的
+       * 有界 FIFO，等 registry.set + ensureZmodem 完成后再按序排空。
+       * 这样「字节先到、终端后到」不再静默丢失。
        */
-      writeSessionData(sessionId, terminalRegistry.get(sessionId)?.term, data)
+      pushSessionData(sessionId, { data, raw })
     })
     const offStatus = window.api.on.sessionStatus(({ sessionId, status, error, phase }) => {
       useSessionStore.getState().updateStatus(sessionId, status, error, phase)
@@ -598,6 +551,7 @@ export function App(): React.JSX.Element {
       }
     })
     return () => {
+      setSessionDataSink(null)
       offData()
       offStatus()
       offSftpMode()
@@ -891,15 +845,11 @@ export function App(): React.JSX.Element {
         className="contents"
       >
       <Suspense fallback={<PanelSkeleton title={panelSkeletonTitle} />}>
-        {sftpOpen && <FileManagerPanel />}
-        {diagOpen && <DiagnosticsPanel />}
-        {batchOpen && <BatchPanel />}
-        {profileOpen && <ProfilesPanel />}
-        {metricsOpen && <MetricsPanel />}
-        {firmwareOpen && <FirmwarePanel />}
-        {discoveryOpen && <DiscoveryPanel />}
-        {backupOpen && <BackupPanel />}
-        {transferOpen && <TransferPanel />}
+        {PANELS.map((panel) => {
+          if (!openState[panel.id]) return null
+          const Panel = panel.component
+          return <Panel key={panel.id} />
+        })}
       </Suspense>
       </div>
       {editing && (

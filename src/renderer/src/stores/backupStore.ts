@@ -197,10 +197,27 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
       useToastStore.getState().push({ kind: 'warning', title: tNow('panel.backup.createMissing') })
       return false
     }
-    const detail = await call(window.api.backups.create(sessionId, name, cleanPaths), {
-      errorTitle: tNow('panel.backup.createError')
-    })
-    if (!detail) return false
+    const res = await window.api.backups.create(sessionId, name, cleanPaths)
+    if (!res.ok) {
+      /*
+       * 取消不是错误：用户点了「取消」，不该弹一条红色失败提示。
+       * 哨兵字符串与主进程 ssh/configBackup.ts 的 BACKUP_CANCELED 保持一致。
+       */
+      if (res.error === 'BACKUP_CANCELED') {
+        useToastStore.getState().push({
+          kind: 'warning',
+          title: tNow('panel.backup.createCanceled')
+        })
+      } else {
+        useToastStore.getState().push({
+          kind: 'error',
+          title: tNow('panel.backup.createError'),
+          detail: res.error
+        })
+      }
+      return false
+    }
+    const detail = res.data
     await get().load()
     set({
       selectedId: detail.id,

@@ -65,7 +65,7 @@ export function registerCommandIpc(): void {
     return { canceled: false, path: res.filePath, count: cmds.length }
   })
 
-  handle(IPC.HIST_LIST, (filter: HistoryFilter) => listHistory(filter))
+  handle(IPC.HIST_LIST, (filter?: HistoryFilter) => listHistory(filter))
   handle(IPC.HIST_ADD, (entry: Parameters<typeof addHistory>[0]) => addHistory(entry))
   handle(IPC.HIST_CLEAR, (connectionId?: string) => clearHistory(connectionId))
 }

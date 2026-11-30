@@ -11,18 +11,10 @@ import { isNestedPane, paneOwnerOf } from '@/lib/paneRegistry'
 import { useToastStore } from './toastStore'
 import { forgetCwd } from './cwdStore'
 import { forgetSession as forgetHighlight } from '@/lib/highlightRuntime'
-import { forgetNotifySession } from '@/lib/taskNotify'
 import { invalidateDir } from '@/lib/dirCache'
 import { forgetUploadDir } from '@/lib/uploadDir'
-import { useTunnelStore } from './tunnelStore'
-import { useTrzszStore } from './trzszStore'
-import { useSftpStore } from './sftpStore'
-/*
- * batchStore 也 import 本文件（取 sessions），是循环引用。
- * 安全的原因：两边都只在函数体内取 useXStore.getState()，模块顶层没有
- * 互相求值，谁先加载都能拿到完整的 store 对象。
- */
-import { useBatchStore } from './batchStore'
+import { forgetSessionData } from '@/lib/sessionDataBus'
+import { emitSessionClosed } from '@/lib/sessionLifecycle'
 
 /**
  * 终端实例注册表：TerminalView 挂载时注册，卸载时注销。
@@ -321,34 +313,16 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     // 高亮同理：半行缓冲 + 已挂的装饰都必须跟着会话一起消失，否则 id 复用
     // 会把上一台机器的半行拼到新会话的第一行前面，染色位置全错。
     forgetHighlight(id)
-    // 关会话同时清 trzsz 状态：id 会被重连复用，留着会让新会话一上线就显示"传输中"
-    useTrzszStore.getState().clear(id)
-    // 文件通道模式同理：id 被复用后残留的 'shell' 会让新会话一上线就顶着兼容角标
-    useSftpStore.getState().clearMode(id)
-    /*
-     * 批量执行面板的勾选也要跟着摘掉。
-     * 会话关了还留在已选集合里，那台设备既不在列表里出现（列表只列活会话），
-     * 也就没有地方能取消勾选 —— 只能整批清空重选。
-     */
-    const batch = useBatchStore.getState()
-    if (batch.selectedSessionIds.includes(id)) {
-      useBatchStore.setState({
-        selectedSessionIds: batch.selectedSessionIds.filter((x) => x !== id)
-      })
-    }
+    // 输出总线同理：id 复用时残留的积压帧会被新会话重放，必须一起清掉
+    forgetSessionData(id)
     /*
      * 这几项原来跟着会话一起泄漏（id 复用后还会串味）：
      * - 目录缓存：不失效的话新会话进同一路径直接看到上一台机器的列表；
      * - 上次上传目录：会默认传到对端不存在的路径；
-     * - 隧道端口探测结果 + 「探测中」标记：面板会永久转圈；
      * - 延迟/重连进度：新会话一上线就顶着一个旧数字。
      */
     invalidateDir(id)
     forgetUploadDir(id)
-    useTunnelStore.getState().clearSessionDiscovery(id)
-    // 静默记账同理：id 若被复用（重连沿用），残留的 lastOutputAt 会让新会话
-    // 一上线就被判成"静默很久"，凭空收到一条疑似完成通知。
-    forgetNotifySession(id)
     // 未读与「离开时刻」同理：id 复用后残留的 true 会让新标签一出生就带个圆点
     const { unreadById, tabLeftAt, latencyById, reconnectById } = get()
     const patch: Partial<SessionState> = {}
@@ -372,6 +346,12 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
       patch.reconnectById = next
     }
     if (Object.keys(patch).length > 0) set(patch)
+    /*
+     * 跨 store 清理走订阅，而不是在 sessionStore 里反向 import 四个 store。
+     * 订阅者在各自模块初始化时注册（trzsz / sftp / batch / tunnel），
+     * 这里只管在「本会话的本地状态都清完」之后广播一次。
+     */
+    emitSessionClosed(id)
   },
 
   closeOthers: (id) => {

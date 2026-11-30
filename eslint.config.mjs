@@ -45,6 +45,25 @@ export default tseslint.config(
       globals: { ...globals.node }
     },
     rules: {
+      /* 主进程边界：不得反向 import 渲染层，也不得使用渲染层别名 @/ */
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '../renderer',
+                '../renderer/**',
+                '**/renderer',
+                '**/renderer/**',
+                '**/src/renderer/**',
+                '@/**'
+              ],
+              message: '主进程不得 import 渲染层模块：跨进程只能走 IPC'
+            }
+          ]
+        }
+      ],
       // ---- 能抓真 bug 的类型感知规则 ----
       // 项目里 IPC 调用约定是「void call(...)」显式丢弃 promise，这条能抓出忘写 void 的
       '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: true }],
@@ -83,6 +102,46 @@ export default tseslint.config(
     }
   },
 
+  /* ---------------- 共享契约层：只能依赖自身 ---------------- */
+  {
+    files: ['src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                'electron',
+                'electron/*',
+                'node:*',
+                'fs',
+                'fs/*',
+                'path',
+                'os',
+                'child_process',
+                '**/main',
+                '**/main/**',
+                '**/preload',
+                '**/preload/**',
+                '**/renderer',
+                '**/renderer/**',
+                '**/src/main/**',
+                '**/src/preload/**',
+                '**/src/renderer/**',
+                '../main/**',
+                '../preload/**',
+                '../renderer/**',
+                '@/**'
+              ],
+              message: 'shared 必须保持两端可安全引用：不得依赖 Electron/Node 或任一端代码'
+            }
+          ]
+        }
+      ]
+    }
+  },
+
   /* ---------------- 渲染层 ---------------- */
   {
     files: ['src/renderer/**/*.{ts,tsx}'],
@@ -100,6 +159,33 @@ export default tseslint.config(
       globals: { ...globals.browser }
     },
     rules: {
+      /* 渲染层边界：不得直连 Electron/Node，也不得 import 主进程 */
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['electron', 'electron/*', 'node:*', 'fs', 'fs/*', 'path', 'os', 'child_process'],
+              message: '渲染层不得直接使用 Electron/Node API，请走 preload 暴露的 window.api'
+            },
+            {
+              group: [
+                '../main',
+                '../main/**',
+                '**/main',
+                '**/main/**',
+                '**/src/main/**',
+                '../preload',
+                '../preload/**',
+                '**/preload',
+                '**/preload/**',
+                '**/src/preload/**'
+              ],
+              message: '渲染层不得 import 主进程/预加载模块：跨进程只能走 IPC'
+            }
+          ]
+        }
+      ],
       // ---- React Hooks：这两条是本项目最需要的 ----
       // rules-of-hooks 抓「hook 写在条件/循环/错误组件里」——
       // 本次重构就踩过：把 useSftpStore 放进了 TreeLevel 却在 TreeRow 里用。

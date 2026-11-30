@@ -1,8 +1,8 @@
 import type * as React from 'react'
-import { useRef, type DragEvent } from 'react'
+import { Suspense, useEffect, useRef, type DragEvent } from 'react'
 import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
-import { TerminalView } from '@/components/terminal/TerminalView'
+import { LazyTerminalView as TerminalView, loadTerminalChunk } from '@/lib/terminalChunk'
 import { ZmodemOverlay } from '@/components/terminal/ZmodemOverlay'
 import { useSplitStore } from '@/stores/splitStore'
 import { WelcomeQuickLaunch } from './WelcomeQuickLaunch'
@@ -195,6 +195,12 @@ export function MainWorkspace({
   const tabs = sessions.filter((s) => !isNestedPane(s.id))
   const byId = new Map(sessions.map((s) => [s.id, s]))
 
+  // 首个会话出现时立刻预热终端 chunk，与「打开会话」的 IPC 并行，不等渲染
+  const hasTabs = tabs.length > 0
+  useEffect(() => {
+    if (hasTabs) void loadTerminalChunk()
+  }, [hasTabs])
+
   /*
    * 摊平成「所有窗格」的单一列表。
    *
@@ -301,7 +307,13 @@ export function MainWorkspace({
                       p.multi && !p.focused && 'ring-1 ring-edge/70'
                     )}
                   >
-                    <TerminalView session={s} active={p.focused} />
+                    {/*
+                      * fallback 用纯色铺满格子：不能白屏、不能有布局跳动，
+                      * 也不能用 backdrop-filter（xterm 重绘时 Windows 会发虚）。
+                      */}
+                    <Suspense fallback={<div className="h-full w-full bg-app" />}>
+                      <TerminalView session={s} active={p.focused} />
+                    </Suspense>
                   </div>
                 </div>
               )

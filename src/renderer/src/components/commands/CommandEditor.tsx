@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, Braces, Loader2 } from 'lucide-react'
 import type { Command, CommandInput, CommandVariable, ConnKind } from '@shared/types'
 import { normalizeEnvs } from '@shared/commandEnv'
@@ -10,8 +10,7 @@ import { COLORS, COMMAND_ICONS, DynamicIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { Combobox, Field, Modal, Segmented, Toggle } from '@/components/ui'
 import { useI18n } from '@/i18n'
-
-const VAR_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g
+import { syncCommandVariables } from '@/lib/commandVariables'
 
 /**
  * 命令编辑器：命令文本中写 {{变量名}} 会自动生成变量表，
@@ -55,31 +54,10 @@ export function CommandEditor({
     setColor(initial?.color ?? '')
     setConfirmRequired(initial?.confirmRequired ?? false)
     setEnvs(normalizeEnvs(initial?.envs))
-    setVariables(initial?.variables ?? [])
+    setVariables(syncCommandVariables(initial?.command ?? '', initial?.variables ?? []))
     setSaving(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initial, presetGroup])
-
-  /** 从命令文本提取变量名（按出现顺序去重） */
-  const detectedNames = useMemo(() => {
-    const found: string[] = []
-    for (const m of command.matchAll(VAR_RE)) {
-      if (!found.includes(m[1])) found.push(m[1])
-    }
-    return found
-  }, [command])
-
-  // 命令文本变化时同步变量表：保留已配置项，补新增、去移除
-  const detectedKey = detectedNames.join('\u0000')
-  useEffect(() => {
-    setVariables((prev) => {
-      const byName = new Map(prev.map((v) => [v.name, v]))
-      return detectedNames.map(
-        (n) => byName.get(n) ?? { name: n, type: 'text' as const, required: false }
-      )
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detectedKey])
 
   const updateVar = (varName: string, patch: Partial<CommandVariable>): void => {
     setVariables((prev) => prev.map((v) => (v.name === varName ? { ...v, ...patch } : v)))
@@ -177,7 +155,11 @@ export function CommandEditor({
           <textarea
             className="input scroll-thin h-20 resize-none selectable py-2 font-mono text-xs leading-relaxed"
             value={command}
-            onChange={(e) => setCommand(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value
+              setCommand(next)
+              setVariables((prev) => syncCommandVariables(next, prev))
+            }}
             placeholder={t('cmd.editor.cmdPlaceholder')}
             spellCheck={false}
           />

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { IPC } from '@shared/ipc'
+import { IPC, type IpcEventChannel, type IpcInvokeChannel } from '@shared/ipc'
+import type { IpcEventContract, IpcInvokeContract } from '@shared/ipcContract'
 import type {
   AppSettings,
   BackupDetail,
@@ -30,6 +31,7 @@ import type {
   DiscoverProgressEvent,
   ErrorEntry,
   ErrorLogStats,
+  ExportCommandsResult,
   ExternalImportPreview,
   ExternalImportResult,
   ExternalImportSource,
@@ -38,7 +40,11 @@ import type {
   FirmwareUpgradeResult,
   FirmwareVerifyResult,
   HistoryFilter,
+  ImportCommandsResult,
   IpcResult,
+  KnownHostInfo,
+  KnownHostProbe,
+  LatencyEvent,
   LocalFile,
   MdnsService,
   MetricsEvent,
@@ -57,6 +63,7 @@ import type {
   SftpBackendMode,
   SftpModeEvent,
   SshExecResult,
+  StorePaths,
   TaskNotifyPayload,
   TestConnectionInput,
   TestConnectionResult,
@@ -73,6 +80,19 @@ import type {
   UploadScanResult
 } from '@shared/types'
 
+/*
+ * 这 6 个类型原先定义在本文件。为了让 shared/ipcContract.ts 能引用，
+ * 已上移到 @shared/types；这里保留 re-export，外部历史 import 不断。
+ */
+export type {
+  ExportCommandsResult,
+  ImportCommandsResult,
+  KnownHostInfo,
+  KnownHostProbe,
+  LatencyEvent,
+  StorePaths
+} from '@shared/types'
+
 /**
  * 预加载桥 —— 渲染进程与主进程之间的唯一通道。
  *
@@ -81,49 +101,35 @@ import type {
  * 将来若替换底层（如迁移 Tauri），只需重写本文件与主进程，渲染层不动。
  */
 
-export interface KnownHostInfo {
-  host: string
-  port: number
-  fingerprint: string
-  addedAt: number
+type InvokeArgs<C extends IpcInvokeChannel> =
+  IpcInvokeContract[C] extends { args: infer A extends unknown[] } ? A : never
+type InvokeResult<C extends IpcInvokeChannel> = IpcInvokeContract[C]['result']
+
+/**
+ * 强类型 invoke：参数元组与返回类型都来自 IpcInvokeContract。
+ *
+ * 注意这里没有把 `channel` 放宽成 string —— 放宽会让契约覆盖断言形同虚设。
+ */
+function invoke<C extends IpcInvokeChannel>(
+  channel: C,
+  ...args: InvokeArgs<C>
+): Promise<IpcResult<InvokeResult<C>>> {
+  return ipcRenderer.invoke(channel, ...args) as Promise<IpcResult<InvokeResult<C>>>
 }
 
-/** 现场探测到的指纹（与已知记录对比用） */
-export interface KnownHostProbe {
-  host: string
-  port: number
-  fingerprint: string
+/** 少数窗口控制通道不包 IpcResult（返回值就是裸的 void/boolean）。 */
+function invokeRaw<C extends IpcInvokeChannel>(
+  channel: C,
+  ...args: InvokeArgs<C>
+): Promise<InvokeResult<C>> {
+  return ipcRenderer.invoke(channel, ...args) as Promise<InvokeResult<C>>
 }
 
-export interface StorePaths {
-  dataDir: string
-  userData: string
-}
-
-export interface ImportCommandsResult {
-  canceled: boolean
-  imported: number
-  skipped: number
-  path?: string
-}
-
-export interface ExportCommandsResult {
-  canceled: boolean
-  count: number
-  path?: string
-}
-
-export interface LatencyEvent {
-  sessionId: string
-  ms: number
-}
-
-function invoke<T>(channel: string, ...args: unknown[]): Promise<IpcResult<T>> {
-  return ipcRenderer.invoke(channel, ...args) as Promise<IpcResult<T>>
-}
-
-function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
-  const listener = (_event: IpcRendererEvent, payload: T): void => cb(payload)
+function subscribe<C extends IpcEventChannel>(
+  channel: C,
+  cb: (payload: IpcEventContract[C]) => void
+): () => void {
+  const listener = (_event: IpcRendererEvent, payload: IpcEventContract[C]): void => cb(payload)
   ipcRenderer.on(channel, listener)
   return () => {
     ipcRenderer.removeListener(channel, listener)
@@ -664,15 +670,17 @@ export const api = {
       paths: string[]
     ): Promise<IpcResult<{ restored: number; failed: Array<{ path: string; error: string }> }>> =>
       invoke(IPC.BACKUP_RESTORE, id, sessionId, paths),
+    /** 取消该会话正在进行的配置采集；没有在采集时是空操作 */
+    cancel: (sessionId: string): Promise<IpcResult<void>> => invoke(IPC.BACKUP_CANCEL, sessionId),
     openDir: (): Promise<IpcResult<void>> => invoke(IPC.BACKUP_OPEN_DIR)
   },
 
   win: {
-    minimize: (): Promise<void> => ipcRenderer.invoke(IPC.WIN_MINIMIZE) as Promise<void>,
-    toggleMax: (): Promise<void> => ipcRenderer.invoke(IPC.WIN_TOGGLE_MAX) as Promise<void>,
-    close: (): Promise<void> => ipcRenderer.invoke(IPC.WIN_CLOSE) as Promise<void>,
+    minimize: (): Promise<void> => invokeRaw(IPC.WIN_MINIMIZE),
+    toggleMax: (): Promise<void> => invokeRaw(IPC.WIN_TOGGLE_MAX),
+    close: (): Promise<void> => invokeRaw(IPC.WIN_CLOSE),
     /** 提到前台并聚焦（点系统通知时主进程也会自己调，这里是手动入口） */
-    focus: (): Promise<void> => ipcRenderer.invoke(IPC.WIN_FOCUS) as Promise<void>,
+    focus: (): Promise<void> => invokeRaw(IPC.WIN_FOCUS),
     /**
      * 窗口当前是否聚焦。
      *
@@ -681,7 +689,7 @@ export const api = {
      * false（Chromium 按"页面可见性"算），而我们要判断的是"用户是不是在看别的
      * 应用"—— 那是窗口级语义，只有主进程的 BrowserWindow.isFocused() 说得准。
      */
-    isFocused: (): Promise<boolean> => ipcRenderer.invoke(IPC.WIN_IS_FOCUSED) as Promise<boolean>
+    isFocused: (): Promise<boolean> => invokeRaw(IPC.WIN_IS_FOCUSED)
   },
 
   /**

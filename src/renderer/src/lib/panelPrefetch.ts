@@ -17,29 +17,9 @@
  * 与本项目「轻」的第一目标冲突。
  */
 
-export type PanelId =
-  | 'sftp'
-  | 'diag'
-  | 'batch'
-  | 'profile'
-  | 'metrics'
-  | 'firmware'
-  | 'discovery'
-  | 'backup'
-  | 'transfer'
+import { PANEL_BY_ID, PANEL_IDS, type PanelId } from './panelRegistry'
 
-/** 每个面板的 loader。与 App.tsx 里的 lazy() 指向同一模块，避免两处漂移。 */
-const LOADERS: Record<PanelId, () => Promise<unknown>> = {
-  sftp: () => import('@/components/files/FileManagerPanel'),
-  diag: () => import('@/components/diagnostics/DiagnosticsPanel'),
-  batch: () => import('@/components/batch/BatchPanel'),
-  profile: () => import('@/components/profiles/ProfilesPanel'),
-  metrics: () => import('@/components/metrics/MetricsPanel'),
-  firmware: () => import('@/components/firmware/FirmwarePanel'),
-  discovery: () => import('@/components/discovery/DiscoveryPanel'),
-  backup: () => import('@/components/backup/BackupPanel'),
-  transfer: () => import('@/components/transfer/TransferPanel')
-}
+export type { PanelId } from './panelRegistry'
 
 /** 已完成的 id：同步可读，供 Suspense 的 fallback 判断要不要起骨架 */
 const resolved = new Set<PanelId>()
@@ -55,7 +35,7 @@ export function loadPanel(id: PanelId): Promise<unknown> {
   if (resolved.has(id)) return Promise.resolve()
   const existing = inflight.get(id)
   if (existing) return existing
-  const p = LOADERS[id]()
+  const p = PANEL_BY_ID[id].loader()
     .then((m) => {
       resolved.add(id)
       return m
@@ -83,9 +63,7 @@ type IdleHandle = { cancel: () => void }
  * 返回的 cancel 在组件卸载时调用，避免在已卸载的树上继续拉数据。
  */
 export function prefetchPanelsIdle(exclude?: PanelId): IdleHandle {
-  const queue: PanelId[] = (Object.keys(LOADERS) as PanelId[]).filter(
-    (id) => id !== exclude && !resolved.has(id)
-  )
+  const queue: PanelId[] = PANEL_IDS.filter((id) => id !== exclude && !resolved.has(id))
   let cancelled = false
   let handle = 0
 
@@ -119,5 +97,5 @@ export function prefetchPanelsIdle(exclude?: PanelId): IdleHandle {
 
 export function panelIdFor(open: Record<PanelId, boolean>, current?: PanelId): PanelId | undefined {
   if (current && open[current]) return current
-  return (Object.keys(open) as PanelId[]).find((k) => open[k])
+  return PANEL_IDS.find((id) => open[id])
 }

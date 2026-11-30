@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { TrzszTransferState } from '@shared/types'
+import { onSessionClosed } from '@/lib/sessionLifecycle'
 
 /**
  * trzsz 传输状态的渲染层镜像（只用于状态条与提示）。
@@ -50,3 +51,10 @@ export const useTrzszStore = create<TrzszState>((set) => ({
 export function useTrzszOf(sessionId: string | null): TrzszTransferState | undefined {
   return useTrzszStore((s) => (sessionId ? s.bySession[sessionId] : undefined))
 }
+
+/*
+ * 会话关闭时清掉该会话的 trzsz 状态。
+ * id 会被重连复用，残留状态会让新会话一上线就显示「传输中」。
+ * clear 本身幂等，重复注册（HMR / 重复求值）不会造成行为差异。
+ */
+onSessionClosed((sessionId) => useTrzszStore.getState().clear(sessionId))

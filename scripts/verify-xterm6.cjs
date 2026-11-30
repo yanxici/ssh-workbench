@@ -108,17 +108,27 @@ async function main() {
   check('侧栏出现连接行', rows > 0, 'rows=' + rows)
   const opened = await p.evaluate(`(() => { const r = document.querySelector('[data-conn-id]'); if(!r) return 'no-row'; r.dispatchEvent(new MouseEvent('dblclick', { bubbles:true, cancelable:true })); return 'ok' })()`)
   check('双击打开会话', opened === 'ok', opened)
-  const dom = await p.evaluate(`(() => {
-    const x = document.querySelector('.xterm')
-    const s = document.querySelector('.xterm-screen')
-    const r = s ? s.getBoundingClientRect() : null
-    return {
-      hasXterm: !!x,
-      canvases: document.querySelectorAll('.xterm canvas').length,
-      rows: document.querySelectorAll('.xterm-rows > div').length,
-      screenH: r ? Math.round(r.height) : 0
-    }
-  })()`)
+  /*
+   * TerminalView（含 xterm）已改为 React.lazy：双击会话后先出现的是
+   * 同尺寸的纯色 fallback，chunk 下载/求值完成后才挂上 .xterm。
+   * 这里必须轮询等待，不能像静态导入时代那样「下一帧就断言」。
+   */
+  let dom = null
+  for (let i = 0; i < 40; i++) {
+    dom = await p.evaluate(`(() => {
+      const x = document.querySelector('.xterm')
+      const s = document.querySelector('.xterm-screen')
+      const r = s ? s.getBoundingClientRect() : null
+      return {
+        hasXterm: !!x,
+        canvases: document.querySelectorAll('.xterm canvas').length,
+        rows: document.querySelectorAll('.xterm-rows > div').length,
+        screenH: r ? Math.round(r.height) : 0
+      }
+    })()`)
+    if (dom.hasXterm && dom.screenH > 0) break
+    await sleep(250)
+  }
   console.log('dom: ' + JSON.stringify(dom))
   /*
    * 阶段 7 引入过 WebGL 默认路径，2.1.1 又把它翻回 DOM（字形被画小，见 verify-webgl.cjs

@@ -34,6 +34,7 @@ import { MAX_PANES, countLeaves, leafIds } from '@/lib/paneTree'
 import { ensureZmodem, detachZmodem, bytesToBase64, requestZmodemConfirm } from '@/lib/zmodem'
 import { writeSessionData } from '@/lib/highlightRuntime'
 import { isCanvasFontApplied } from '@/lib/canvasFont'
+import { forgetSessionData, markSessionReady } from '@/lib/sessionDataBus'
 import { isImeComposing } from '@/lib/ime'
 import { hasOpenOverlay } from '@/lib/overlayKeys'
 import { useI18n } from '@/i18n'
@@ -564,8 +565,15 @@ export function TerminalView({
         term.write('\r\n')
       }
     })
+    /*
+     * 就绪点必须在 registry.set 与 ensureZmodem 都完成之后：
+     * 先置 ready 会把缓冲里的 ZMODEM 帧当作普通输出写进终端，
+     * 协议数据（以及紧随其后的非协议字节）就全乱了。
+     */
+    markSessionReady(sessionId)
 
     return () => {
+      forgetSessionData(sessionId)
       terminalRegistry.delete(sessionId)
       detachZmodem(sessionId)
       if (webglRef.current) {

@@ -1547,6 +1547,49 @@ export interface SessionLogFile {
 /** 统一 IPC 返回结构：主进程永不抛异常给渲染层，统一包装 */
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string }
 
+/*
+ * 以下 6 个类型原先定义在 preload/index.ts。IPC 契约层（shared）需要引用
+ * 它们，而 shared 不能反向 import preload，所以上移到共享类型；
+ * preload 继续 re-export，外部按 `@preload` 路径引用的历史代码不受影响。
+ */
+
+export interface KnownHostInfo {
+  host: string
+  port: number
+  fingerprint: string
+  addedAt: number
+}
+
+/** 现场探测到的指纹（与已知记录对比用） */
+export interface KnownHostProbe {
+  host: string
+  port: number
+  fingerprint: string
+}
+
+export interface StorePaths {
+  dataDir: string
+  userData: string
+}
+
+export interface ImportCommandsResult {
+  canceled: boolean
+  imported: number
+  skipped: number
+  path?: string
+}
+
+export interface ExportCommandsResult {
+  canceled: boolean
+  count: number
+  path?: string
+}
+
+export interface LatencyEvent {
+  sessionId: string
+  ms: number
+}
+
 /** 会话状态推送 */
 export interface SessionStatusEvent {
   sessionId: string

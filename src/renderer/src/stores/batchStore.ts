@@ -6,6 +6,7 @@ import { uid } from '@/lib/utils'
 import { useToastStore } from './toastStore'
 import { notifyTask } from '@/lib/taskNotify'
 import { useSessionStore } from './sessionStore'
+import { onSessionClosed } from '@/lib/sessionLifecycle'
 
 /**
  * 多设备批量执行面板状态。
@@ -186,3 +187,16 @@ export const useBatchStore = create<BatchState>()((set, get) => ({
       return { statuses }
     })
 }))
+
+/*
+ * 会话关闭时把该会话从批量勾选里摘掉。
+ * 会话关了还留在已选集合里，那台设备既不在列表出现、也没有地方取消勾选，
+ * 只能整批清空重选。过滤是幂等的，重复注册安全。
+ */
+onSessionClosed((sessionId) => {
+  const { selectedSessionIds } = useBatchStore.getState()
+  if (!selectedSessionIds.includes(sessionId)) return
+  useBatchStore.setState({
+    selectedSessionIds: selectedSessionIds.filter((id) => id !== sessionId)
+  })
+})

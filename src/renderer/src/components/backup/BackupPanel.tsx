@@ -505,10 +505,23 @@ function CreateBackupModal(): React.JSX.Element {
     <Modal
       open={open}
       title={t('panel.backup.modalTitle')}
-      onClose={() => useBackupStore.getState().setCreateOpen(false)}
+      onClose={() => {
+        // 采集期间不允许用 Esc/遮罩关掉弹层，否则「取消」按钮会失去落点
+        if (!saving) useBackupStore.getState().setCreateOpen(false)
+      }}
       footer={
         <>
-          <button className="btn h-7 px-3 text-xs" onClick={() => useBackupStore.getState().setCreateOpen(false)}>
+          <button
+            className="btn h-7 px-3 text-xs"
+            onClick={() => {
+              /*
+               * 采集中这个按钮就是真正的「取消采集」；否则只是关闭弹层。
+               * 取消后主进程会在下一个文件边界停下，create 返回 false 并弹提示。
+               */
+              if (saving) void window.api.backups.cancel(sessionId)
+              else useBackupStore.getState().setCreateOpen(false)
+            }}
+          >
             {t('panel.backup.cancel')}
           </button>
           <button className="btn btn-primary h-7 px-3.5 text-xs" disabled={saving} onClick={() => void submit()}>

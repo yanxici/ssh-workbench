@@ -1,13 +1,4 @@
-import { useSftpStore } from '@/stores/sftpStore'
-import { useDiagStore } from '@/stores/diagStore'
-import { useBatchStore } from '@/stores/batchStore'
-import { useProfileStore } from '@/stores/profileStore'
-import { useMetricsStore } from '@/stores/metricsStore'
-import { useFirmwareStore } from '@/stores/firmwareStore'
-import { useDiscoveryStore } from '@/stores/discoveryStore'
-import { useBackupStore } from '@/stores/backupStore'
-import { useTransferStore } from '@/stores/transferStore'
-import type { PanelId } from './panelPrefetch'
+import { PANELS, type PanelId } from './panelRegistry'
 
 /**
  * 面板互斥开关。
@@ -19,21 +10,9 @@ import type { PanelId } from './panelPrefetch'
  *
  * 所有"跨面板跳转"都走这里：先关掉其余全部，再打开目标。
  */
-const CLOSERS: Record<PanelId, () => void> = {
-  sftp: () => useSftpStore.getState().close(),
-  diag: () => useDiagStore.setState({ panelOpen: false }),
-  batch: () => useBatchStore.setState({ panelOpen: false }),
-  profile: () => useProfileStore.setState({ panelOpen: false }),
-  metrics: () => useMetricsStore.setState({ panelOpen: false }),
-  firmware: () => useFirmwareStore.setState({ panelOpen: false }),
-  discovery: () => useDiscoveryStore.setState({ panelOpen: false }),
-  backup: () => useBackupStore.setState({ panelOpen: false }),
-  transfer: () => useTransferStore.setState({ panelOpen: false })
-}
-
 /** 关掉除 keep 以外的所有功能面板 */
 export function closePanelsExcept(keep: PanelId): void {
-  for (const id of Object.keys(CLOSERS) as PanelId[]) {
-    if (id !== keep) CLOSERS[id]()
+  for (const panel of PANELS) {
+    if (panel.id !== keep) panel.close()
   }
 }

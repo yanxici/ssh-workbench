@@ -251,7 +251,12 @@ function makeSentry() {
 
   const app = fs.readFileSync(path.join(ROOT, 'src/renderer/src/App.tsx'), 'utf8')
   check('App 数据路径按 ZMODEM 分支', /isZmodemAttached\(sessionId\)/.test(app))
-  check('App 喂入原始字节', /feedZmodem\(sessionId, raw, data\)/.test(app))
+  // 派发器已收进 sessionDataBus 的 sink：raw 仍原样交给 feedZmodem，不能被文本替换
+  check('App 喂入原始字节', /feedZmodem\(sessionId, frame\.raw, frame\.data\)/.test(app))
+  check(
+    'App 输出经 sessionDataBus 解耦终端挂载',
+    /pushSessionData\(sessionId, \{ data, raw \}\)/.test(app)
+  )
   // 浮层已从 App.tsx 移到 MainWorkspace.tsx，两处都认，避免再次因搬家误报
   const workspace = fs.readFileSync(
     path.join(ROOT, 'src/renderer/src/components/layout/MainWorkspace.tsx'),

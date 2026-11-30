@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Download, FolderOpen, Play, RefreshCw, ScrollText, Search, Trash2 } from 'lucide-react'
 import type { SessionLogFile } from '@shared/types'
 import { useI18n } from '@/i18n'
@@ -7,7 +7,14 @@ import { call } from '@/lib/ipc'
 import { cn, formatBytes, formatTime } from '@/lib/utils'
 import { ConfirmDialog, EmptyState } from '@/components/ui'
 import { useToastStore } from '@/stores/toastStore'
-import { LogPlayerDialog } from './LogPlayerDialog'
+/*
+ * 回放器是 xterm 的第二个静态入口。不拆它的话，即使 TerminalView 已经
+ * lazy，xterm 仍会从 SideNav → SessionLogsPanel → LogPlayerDialog 被拖进首包。
+ * 回放只在用户点「回放」时发生，拆成按需 chunk 与终端共享同一份 xterm 模块。
+ */
+const LogPlayerDialog = lazy(() =>
+  import('./LogPlayerDialog').then((m) => ({ default: m.LogPlayerDialog }))
+)
 
 /** 文件名 → 会话名与录制时间：20261014-155401-A区.cast / .log */
 function parseLogName(name: string): { title: string; time: string } {
@@ -173,7 +180,11 @@ export function SessionLogsPanel(): React.JSX.Element {
         })}
       </div>
 
-      {playing && <LogPlayerDialog log={playing} onClose={() => setPlaying(null)} />}
+      {playing && (
+        <Suspense fallback={null}>
+          <LogPlayerDialog log={playing} onClose={() => setPlaying(null)} />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={pendingDelete !== null}

@@ -15,6 +15,7 @@ import { invalidateDir, loadDir, peekDir } from '@/lib/dirCache'
 import { useToastStore } from './toastStore'
 import { useFirmwareStore } from './firmwareStore'
 import { queueTransferNotify } from '@/lib/taskNotify'
+import { onSessionClosed } from '@/lib/sessionLifecycle'
 
 /**
  * 已经发过完成通知的 taskId。
@@ -834,3 +835,10 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
     if (done !== null) await get().refreshLocal()
   }
 }))
+
+/*
+ * 会话关闭时清掉文件通道模式。
+ * id 复用后残留的 'shell' 会让新会话一上线就顶着兼容角标。
+ * 这里只接管 close 清理，sftp→firmware 的业务依赖保持不变。
+ */
+onSessionClosed((sessionId) => useSftpStore.getState().clearMode(sessionId))

@@ -288,6 +288,8 @@ export const IPC = {
   BACKUP_DETAIL: 'backup:detail',
   BACKUP_DIFF: 'backup:diff',
   BACKUP_RESTORE: 'backup:restore',
+  /** 取消正在进行的配置采集（按会话 id 定位；采集完成/失败后自动失效） */
+  BACKUP_CANCEL: 'backup:cancel',
   BACKUP_OPEN_DIR: 'backup:open-dir',
 
   /* ---------------- 窗口控制（无边框自绘标题栏） ---------------- */
@@ -374,3 +376,12 @@ export const IPC = {
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]
+
+/*
+ * 把通道集合拆成 invoke / event 两个子集，供 ipcContract.ts 做覆盖断言。
+ * 用 key 前缀而不是手写名单：新增 EVT_* 常量会自动归到事件侧，
+ * 不需要再维护第二份清单。
+ */
+export type IpcEventKey = Extract<keyof typeof IPC, `EVT_${string}`>
+export type IpcEventChannel = (typeof IPC)[IpcEventKey]
+export type IpcInvokeChannel = Exclude<IpcChannel, IpcEventChannel>
