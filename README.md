@@ -1,164 +1,180 @@
-# Portix
+<div align="center">
+  <img src="build/icon.png" width="88" height="88" alt="Portix 图标">
+  <h1>Portix</h1>
+  <p><strong>现代、克制、零遥测的 SSH 与串口终端工作台</strong></p>
+  <p><code>Electron 33</code> · <code>React 18</code> · <code>xterm.js 5</code> · <code>Tailwind CSS 3</code> · <code>Vite 5</code></p>
+  <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+  <p>
+    <a href="https://github.com/yanxici/ssh-workbench/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/yanxici/ssh-workbench?style=flat-square&color=34d399&label=release"></a>
+    <img alt="平台" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square">
+    <img alt="Electron 33" src="https://img.shields.io/badge/Electron-33-47848F?style=flat-square&logo=electron&logoColor=white">
+    <img alt="许可证" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
+  </p>
+</div>
 
-English | [简体中文](./README.zh-CN.md)
+<p align="center">
+  <img src="docs/ui/overview.png" alt="Portix 主界面：连接、终端与常用命令栏" width="960">
+</p>
 
-Open-source, zero-telemetry desktop SSH & Serial terminal workbench for embedded engineers, SREs, and field operations (MobaXterm / Xshell alternative built with Electron, React, and TypeScript).
+Portix 是一个面向嵌入式研发、现场运维与 SRE 的 Windows 桌面 SSH / 串口工作台。它把交互式终端、SFTP / ShellFS 文件树、串口刷机、内置 TFTP、端口转发和一键巡检收进同一个会话里，不依赖外部工具，也不发送遥测。
 
-> **Naming & repository note:** Starting from **v2.5.1**, the application has been rebranded to **Portix** (window title, app icon, and `Portix.exe`). To keep in-app auto-update feeds and existing user data compatible across upgrades, this canonical public repository (`yanxici/ssh-workbench`), release installer filenames (`ssh-workbench-Setup-*.exe` / `ssh-workbench-*-win.zip`), and local data directory (`%APPDATA%/ssh-workbench/data/`) keep the original `ssh-workbench` identifier. They belong to the exact same project.
+Portix v2.5.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
 
-![Portix overview](docs/ui/overview.png)
+当前版本：**v2.5.5** · [更新日志](./CHANGELOG.md)
 
-## Live demos
+> [!NOTE]
+> **品牌与仓库命名。** 自 v2.5.1 起，产品名统一为 **Portix**（窗口标题、图标与 `Portix.exe`）。为保证自动更新链路和历史数据兼容，安装包文件名、仓库标识与本地数据目录仍沿用 `ssh-workbench`。
 
-### 1. Serial U-Boot Auto-Burst & Built-in TFTP Flashing
-Countdown burst (`2`) catches the 2-second U-Boot boot window automatically, serves firmware via the built-in RFC 1350 TFTP server (`blksize=1468`), and switches baud rate live (`57600 → 115200`) without reopening the port.
+<p align="center">
+  <a href="#为什么是-portix">为什么是 Portix</a> ·
+  <a href="#功能">功能</a> ·
+  <a href="#场景演示">场景演示</a> ·
+  <a href="#下载">下载</a> ·
+  <a href="#最近更新">最近更新</a> ·
+  <a href="#快捷键">快捷键</a> ·
+  <a href="#从源码运行">从源码运行</a> ·
+  <a href="#隐私与安全">隐私与安全</a> ·
+  <a href="#已知限制">已知限制</a>
+</p>
 
-![Serial U-Boot auto-burst and built-in TFTP flashing](docs/ui/demo-serial-tftp.gif)
+## 为什么是 Portix
 
-### 2. Zero-SFTP BusyBox Fallback (ShellFS) & Remote Editor
-When `sftp-server` is missing on embedded OpenWrt / BusyBox devices, Portix falls back automatically to POSIX Shell (`Shell 兼容`), tracks terminal `cd`, and edits remote config files with automatic `.bak` backup.
+- **一个窗口跑完现场流程。** SSH 终端、串口控制台、SFTP / ShellFS、ZMODEM / trzsz、端口转发、固件升级和诊断报告都在同一套会话界面里，不需要在 MobaXterm、串口助手、TFTP 工具和文件管理器之间来回切。
+- **为 BusyBox 和“不听话”的老设备准备。** 没有 `sftp-server` 时自动降级到 POSIX Shell；串口可以在不断连的情况下切换波特率；U-Boot 倒计时连发用 250 ms 脉冲盖住 2 秒窗口；DTR 自动复位默认关闭，避免一插线就把板子重启。
+- **零遥测，而且可验证。** 没有统计 SDK、没有崩溃上报、没有账号。`npm run verify:privacy` 会把“承诺”变成可执行断言；凭据只进系统密钥，错误日志也只留在本机。
+- **信息密度高，但不吵。** 纯白 / 纯黑表面配翡翠绿强调，4 套主题各有明暗双版；终端与右侧命令栏都可拖拽调宽，2900+ 条连接仍能保持清晰，中英文界面可实时切换。
 
-![BusyBox ShellFS fallback and remote editor](docs/ui/demo-shellfs-editor.gif)
+## 功能
 
-### 3. Command Center (`Ctrl+K`) & 31-Check Diagnostics HTML Export
-Jump to saved commands via fuzzy `Ctrl+K` search, run all 31 BusyBox-friendly diagnostics checks with live progress, and export a self-contained HTML report for field handoff.
+| 模块 | 能力 |
+| --- | --- |
+| **连接与终端** | 分组、标签、颜色；密码 / 私钥（PEM、OpenSSH、PuTTY `.ppk`）/ SSH Agent / keyboard-interactive；ProxyJump、SOCKS5、HTTP CONNECT；多标签终端、搜索、自定义快捷键、ZMODEM 与 trzsz |
+| **串口与刷机** | USB 转串口；波特率、数据位、校验、停止位、流控、换行与 UTF-8 / GBK / GB18030 编码；不断连切波特率、发送 BREAK、双格式录制；U-Boot 自动连发、内置 RFC 1350 TFTP、7628 预设 |
+| **文件与传输** | SFTP 文件树、ShellFS 自动降级、终端 `cd` 跟随、远程编辑自动 `.bak`、双栏传输、文件夹上传、队列暂停 / 续传 / 取消、本地 / 远程 / 动态 SOCKS5 转发 |
+| **命令与效率** | 右侧常驻命令栏、`{{变量}}`、危险命令确认、分组拖拽、收藏与历史；`Ctrl+K` 命令中心支持中英同义模糊搜索、使用热度排序和全键盘操作 |
+| **现场支持** | 31 项 BusyBox 友好巡检、Markdown / 单文件 HTML 报告、多设备批量执行、客户 / 设备档案、实时资源仪表盘、固件双端 SHA-256 校验、网段扫描 / ARP / mDNS、配置备份与行级 diff |
+| **界面与语言** | 标题栏 + 活动栏 + 可调侧栏 + 命令栏；4 套高对比主题 × 明暗双版；快速启动页、Zen 专注模式；简体中文 / English 实时切换，渲染层硬编码中文基线为 0 |
+| **安全与隐私** | 系统密钥库加密凭据；OpenSSH 兼容的 `SHA256:base64` 主机指纹校验与就地更新；零遥测、零崩溃上报，出站域名由脚本审计 |
+| **下载与更新** | NSIS 安装包、便携 exe、免安装 zip；GitHub 与 Gitee 同源发布；安装版支持 Gitee / GitHub / 加速站多通道回退更新 |
 
-![Command Center and 31-check diagnostics HTML export](docs/ui/demo-cmd-diag.gif)
+## 场景演示
 
-## Download & install
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/ui/demo-serial-tftp.gif" alt="串口倒计时连发抢 U-Boot 与内置 TFTP 刷机"><br><sub>U-Boot 倒计时连发 + 内置 TFTP + 不重连切波特率</sub></td>
+    <td width="50%" align="center"><img src="docs/ui/demo-shellfs-editor.gif" alt="无 SFTP 的 BusyBox 设备自动降级与远程编辑"><br><sub>ShellFS 自动降级 + 跟随终端目录 + 远程 `.bak` 编辑</sub></td>
+  </tr>
+</table>
 
-Windows 10/11 (x64) only. Pick one of the three packages — **use the [Gitee mirror](https://gitee.com/w3554334905/ssh-workbench/releases) from mainland China**, [GitHub Releases](https://github.com/yanxici/ssh-workbench/releases) everywhere else. Same files, same version:
+<p align="center">
+  <img src="docs/ui/demo-cmd-diag.gif" alt="命令中心与 31 项巡检导出 HTML 报告" width="900"><br>
+  <sub><code>Ctrl+K</code> 命令中心 + 31 项 BusyBox 巡检 + 单文件 HTML 报告</sub>
+</p>
 
-| Package | File name | Best for |
+## 下载
+
+[**下载最新版 v2.5.5 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+
+正式发布只针对 Windows 10/11（x64）。三个包任选一个：
+
+| 方式 | 文件 | 说明 |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.5.5.exe` | Installs into the system, supports in-app auto-update |
-| Portable | `ssh-workbench-2.5.5-portable.exe` | Run from a USB stick / jump host, writes no registry keys |
-| Zip bundle | `ssh-workbench-2.5.5-win.zip` | Unzip and run; easiest to mirror onto an internal share |
+| 安装版（推荐） | `ssh-workbench-Setup-2.5.5.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
+| 便携版 | `ssh-workbench-2.5.5-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
+| 免安装 zip | `ssh-workbench-2.5.5-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
 
-- Always latest: <https://github.com/yanxici/ssh-workbench/releases/latest>
-- Pinned: <https://github.com/yanxici/ssh-workbench/releases/tag/v2.5.5>
-- Integrity: `latest.yml` in the same release carries the sha512 of each artifact.
+国内优先使用 Gitee 同源镜像；Gitee 不可达时，可改用 GitHub 官方，或给完整 GitHub 下载地址加 `https://gh-proxy.com/` 前缀（第三方透传，可用性不由本项目保证）。应用内更新默认也走多通道：未配置代理时优先 Gitee，失败后回退 GitHub 与内置加速站；配置了更新代理则优先 GitHub 差量更新。
 
-**Mainland China**
+> [!WARNING]
+> 发布包未做 Authenticode 签名，Windows SmartScreen 会显示“未知发布者”。首次运行请选择 **更多信息 → 仍要运行**。每个产物的 SHA-512 都记录在同版本 `latest.yml` 中；需要核对时，`Get-FileHash -Algorithm SHA512` 的输出要先从十六进制转成 Base64 再比对。
 
-1. Primary: <https://gitee.com/w3554334905/ssh-workbench/releases> — mirrored in sync with GitHub, no proxy needed.
-2. Pinned: `https://gitee.com/w3554334905/ssh-workbench/releases/download/v2.5.5/` + the file name above.
-3. GitHub + proxy prefix (third-party relay, availability not guaranteed): `https://gh-proxy.com/https://github.com/yanxici/ssh-workbench/releases/download/v2.5.5/` + file name.
-4. Internal mirror (most reliable): copy `ssh-workbench-2.5.5-win.zip` to a company share or artifact store and link it here — `<internal mirror URL>`.
+## 最近更新
 
-> In-app auto-update now uses an automatic multi-channel feed: without a proxy it tries the official Gitee mirror first and falls back to GitHub Releases and built-in mirrors (verifying the first-party sha512 before downloading from any third-party relay); with an update proxy configured it prefers GitHub first for differential updates. You can also pick a specific channel or custom feed URL under Settings → Updates.
+### v2.5.5 · 2026-11-30
 
-> UI language: Full bilingual **Simplified Chinese / English** UI (`verify-i18n` enforced at **0** hardcoded UI lines), switchable live under Settings → General.
+- **IPC 契约单源化**：`ipcContract.ts` 成为 invoke / event 的唯一类型来源，主进程与 preload 双向编译期约束，高危通道补齐零依赖入参校验。
+- **终端数据不丢帧**：新增每会话 256 KB 有界 FIFO `sessionDataBus`，终端尚未挂载时到达的字节与 ZMODEM 原始帧不再静默丢失；`TerminalView` 与日志回放按需加载。
+- **架构边界收紧**：开启 `noImplicitAny` 与三端 `no-restricted-imports` 门禁，全仓循环依赖归零，9 个功能面板收口到 `panelRegistry.ts`。
+- **命令与备份修复**：编辑命令时变量 `defaultValue` / `required` 不再被闭包覆盖；配置备份采集与恢复支持中途取消。
 
-## Features
+[查看完整更新日志 →](./CHANGELOG.md)
 
-**Connections & terminal**
-- Connection manager with groups (create, rename, delete, drag-to-reorder), tags and colors; password, private key (PEM / OpenSSH / PuTTY `.ppk`), SSH agent and keyboard-interactive auth
-- ProxyJump chains, SOCKS5 / HTTP CONNECT proxies
-- Paste an `ssh user@host -p 22` command from the clipboard to create a connection
-- Multi-tab terminal (xterm.js) with search, custom shortcuts and ZMODEM (`rz` / `sz`; `sz` downloads stream in chunks to a folder you pick)
-- Encrypted connection export / import between machines
-- Auto-reconnect on connection drop with visible error logs
-- In-app auto update: a badge in the title bar advertises new versions, with a version diff, the release notes and a one-click install (differential download, usually a few MB)
-  > Only the NSIS installer supports auto-update. The portable exe and zip builds ship no update metadata — upgrade them by downloading the new version and overwriting.
+## 快捷键
 
-**Serial console** (v2.0.0)
-- Connect a device over USB-to-serial and type commands in the same tabbed terminal — no second tool needed for a field visit
-- Baud rate, data bits, parity, stop bits and flow control; line ending (CR / LF / CRLF, default CR) and encoding (UTF-8 / GBK / GB18030)
-- Optional per-character and post-newline send delays: pasting a long command into U-Boot or a 9600-baud device no longer has bytes swallowed
-- Switch baud rate without reconnecting: `port.update()` changes the UART divider only, so the port object and its event subscriptions survive — the boot log you were reading does not vanish mid-line, and a board with an auto-download circuit is not reset by a reopen (115200 at power-up, 9600 once the system is up; or jump to 57600 to catch a U-Boot prompt)
-- Send BREAK (`port.set({ brk })`, 50–2000 ms): the only way to interrupt a board that is already auto-booting into a maintenance prompt, with the release always executed so TX never stays pinned low
-- Every recording is written twice: the asciinema `.cast` for playback, plus a plain-text `.log` with ANSI stripped, `[HH:MM:SS.mmm]` timestamps and a `> ` prefix on what you typed — grep-able, paste-able into a chat, ready to line up against device logs and captures; both are optional and each has its own 50 MB cap
-- Port list refreshes itself (2 s poll): unplugging a cable shows "waiting for device", plugging it back reconnects automatically without burning a retry backoff
-- Devices are matched by USB identity (`serialNumber` → `pnpId` → COM number), so a device that comes back on a different COM port is still the same device — and a different device on the old COM port is never mistaken for it
-- DTR auto-reset is off by default (pulling DTR reboots ESP32 / STM32 boards with an auto-download circuit)
-- Serial sessions deliberately expose only the terminal: metrics, diagnostics, firmware, batch, SFTP and tunnels all run remote commands and stay SSH-only
-- Serial connections export / import like SSH ones; the USB identity travels with them, and a port that does not exist on the target machine is flagged "needs confirmation" instead of failing at connect time
-- A "7628 U-Boot console" preset in the connection editor (57600 8N1, no flow control, CR) so flashing needs no memorised parameters
-- A flashing guide bar above every serial session: U-Boot's 2-second window no longer needs luck — one click counts down 6 s, then bursts `2` every 250 ms for 16 shots to cover the whole window, with one button each for `Y`, Enter and the firmware name
-- A built-in TFTP server (RFC 1350, read-only, `blksize` / `tsize` negotiation): pick the firmware, start it, and the pane shows the local NIC address plus transfer progress — no external tftp tool
+| 操作 | 默认快捷键 |
+| --- | --- |
+| 命令中心 | `Ctrl+K` |
+| 新建连接 | `Ctrl+N` |
+| 设置 | `Ctrl+,` |
+| 显示 / 隐藏连接侧栏 | `Ctrl+B` |
+| 显示 / 隐藏常用命令栏 | `Ctrl+Alt+B` |
+| Zen 专注模式 | `Ctrl+Shift+Z` |
+| 终端内搜索 | `Ctrl+F` |
+| 关闭当前标签 | `Ctrl+Shift+W` |
+| 分屏焦点移动 | `Ctrl+Alt+方向键` |
 
-**Command panel**
-- One-click saved commands with `{{variables}}`, dangerous-command confirmation, groups, drag-and-drop, search, favorites and history
-- JSON import / export
-- Always-on command rail on the right (`Ctrl+Alt+B` to toggle): column count follows the pane width — 3 columns below 360 px, 4 below 480 px, 5 above — with two-line labels, no per-card icon or command line, and a 2 px accent strip (needs confirmation > pinned > has variables > plain). Arrow keys step by the real column count; hover shows the full command in a self-drawn tooltip
-- Command Center (`Ctrl+K`): fuzzy search with Chinese/English synonyms, usage-based ranking, full keyboard control, scope filtering (all / recent / most used / favorites)
-- Group fields are searchable comboboxes: the full list shows up on open, typing filters it, and a brand-new group name can be created on the spot
+所有可配置动作都能在 **设置 → 快捷键** 中重新绑定，并带冲突检测。
 
-**Files & tunnels**
-- SFTP file tree beside the terminal, dual-pane transfer mode, remote edit with automatic `.bak` backup
-- **Upload folders** (files panel, session file tree, dual-pane remote pane): the remote side keeps the local directory name (`target/<folder>/...`), empty folders included. Dragging a folder still flattens its contents into the target — the two are now separate code paths
-- The file tree follows the terminal: type `cd /var/log` and the sidebar jumps there, expanding parents as it goes (input tracking plus OSC 7; toggle from the chain icon in the panel header)
-- Directories load through one batched IPC call plus a TTL cache, so expanding a deep tree no longer pays one serial round trip per level
-- Right-click menu on the sidebar file tree: edit, download file / download directory (expanded recursively), download straight to the local Downloads folder, upload here, new folder, rename, delete
-- Transfer queue with live progress and speed; pause / resume (continues from the transferred offset) / cancel (partial files are cleaned up)
-- Port forwarding: local (`-L`), remote (`-R`) and dynamic SOCKS5 (`-D`)
+## 从源码运行
 
-**Support workbench**
-- Session recording in asciinema `.cast` format, with a player (speed control, export)
-- One-click diagnostics: 31 built-in BusyBox-friendly checks plus custom items, exported as Markdown / self-contained HTML
-- Batch execution across multiple sessions, with card and side-by-side compare views
-- Customer / device profiles and a live resource dashboard (CPU, memory, disk, temperature, network)
-- Firmware upgrade helper: upload, SHA-256 verification on both ends, upgrade, wait for reboot
-- Device discovery: subnet TCP scan, ARP vendor lookup, reverse DNS, mDNS
-- Config backup with line-level diff and restore
-- Pack reports, logs, history and backups into a single zip
+需要 Node.js 18+ 与 npm。
 
-**Interface**
-- Title bar + activity bar + resizable sidebar and command rail (drag to resize, double-click to reset)
-- 4 curated high-contrast color themes (Portix Default, Monochrome, Solarized, Dracula), each with light and dark variants (all 8 WCAG >= 4.5:1); UI and terminal colors switch together
-- Optimized for large connection lists (2900+ tested): pagination, fold long groups by default, indexed session lookup
-- Long command names and command text truncate with an ellipsis instead of overflowing the card; all 12 views audited for text overflow
-
-**Security**
-- Credentials encrypted with the OS keystore (Electron `safeStorage`)
-- Host key fingerprint verification (OpenSSH-compatible `SHA256:base64`), with **in-place fingerprint update**: probe what the device presents now, review the old → new diff, confirm, done. Reachable from Settings, from the connection editor ("update and retest"), and from the terminal error overlay ("update and reconnect"). Legacy `SHA256:<hex>` records are still recognised and migrated automatically
-
-## Getting started
-
-Requires Node.js 18+.
-
-```bash
-npm install --omit=optional   # skip ssh2's optional native addon (no C++ toolchain needed)
-npm run dev                   # dev mode with hot reload
+```powershell
+git clone https://github.com/yanxici/ssh-workbench.git
+cd ssh-workbench
+npm install --omit=optional
+npm run dev
 ```
 
-`.npmrc` points the Electron binary download at the npmmirror mirror. Remove that line if you have direct access to GitHub.
+常用门禁：
 
-## Scripts
+| 命令 | 作用 |
+| --- | --- |
+| `npm run check` | 主进程 + 渲染层 typecheck 与 ESLint |
+| `npm run test:docs` | README / CHANGELOG 与 `package.json` 版本同步 |
+| `npm run test:ipc` | IPC 通道常量、注册点与错误包装完整性 |
+| `npm run test:features` | 主机指纹、文件夹上传与 TFTP 回归 |
+| `npm run verify:privacy` | 遥测依赖、`crashReporter` 与未登记出站主机 |
+| `npm run test:verify` | 全部 `verify-*.cjs` 回归 |
+| `npm run verify:prepackage` | 打包前的完整门禁 |
+| `npm run build:win` | Windows 安装包、便携版与 zip；前置跑完整性标签检查 |
 
-| Command | Description |
-|---|---|
-| `npm run dev` | Development mode (F12 opens DevTools) |
-| `npm run typecheck` | Type-check main and renderer processes |
-| `npm run lint` / `lint:all` | ESLint (type-aware for main/preload/shared, React Hooks for the renderer) |
-| `npm run check` | `typecheck` + `lint` — run this before committing |
-| `npm run smoke` | Build, launch, take a screenshot, exit |
-| `npm run build:win` | Build the Windows installer (NSIS) and portable exe; runs the integrity-label check first |
-| `npm run build:win:portable` | Build only the portable exe (no install, no registry writes) |
-| `npm run check:integrity` / `fix:integrity` | Inspect / repair the directory integrity label (`Low` makes a double-clicked exe silently do nothing) |
-| `npm run guard:integrity` / `unguard:integrity` | Install / remove a `WRITE_OWNER` deny guard so sandbox tools can no longer re-stamp the tree as `Low` (see [`docs/archive/RELEASE_CHECKLIST.md`](./docs/archive/RELEASE_CHECKLIST.md) §0.1) |
-| `npm run test:cwdfollow` | Regressions for terminal-cwd following (`shellCwd` parser + `cwdStore` session isolation) |
-| `npm run test:ipc` | IPC integrity: every channel constant has a registered handler, `ipcMain` count matches, failures wrapped as `{ ok: false }` |
-| `npm run test:repository` | Persistence behaviour: credential semantics, group defaults, history cap, settings merge, timeout clamping |
-| `npm run test:features` | Host-key fingerprint format/legacy compatibility + folder-upload semantics |
-| `npm run test:stress` / `test:stress:e2e` | Scale stress test / real-Electron directory-read stress test |
-| `npm run icon` | Regenerate the multi-size app icon |
-| `npm run build:mac` / `build:linux` | Build for macOS / Linux |
-| `node scripts/verify-*.cjs` | Standalone test scripts for individual modules |
+## 项目结构
 
-## Data location
+| 路径 | 内容 |
+| --- | --- |
+| `src/main/` | Electron 主进程：SSH、串口、SFTP、TFTP、更新器与本地存储 |
+| `src/preload/` | 类型安全的 `window.api` 桥，渲染层不直接碰 IPC 字符串 |
+| `src/renderer/` | React 18 界面、xterm 5 终端、面板与 i18n 词典 |
+| `src/shared/` | IPC 契约、共享类型与远端路径规则 |
+| `scripts/` | 回归、文档同步、隐私审计、主题与打包检查 |
+| `docs/` | 设计说明、UI 截图、阶段记录与发布检查清单 |
 
-`%APPDATA%/ssh-workbench/data/` on Windows (the exact path is shown in Settings).
+## 隐私与安全
 
-## Docs
+- **零遥测。** 不引入统计 / 崩溃上报 SDK，源码里没有 `crashReporter`；`npm run verify:privacy` 会扫描依赖、源码和所有 http(s) 主机。
+- **离开本机的只有必要连接。** 启动时读取一次 Gitee 或 GitHub 的更新清单；其余是你主动连接的 SSH / 串口主机。项目没有自己的遥测服务器。
+- **凭据留在本机。** 密码与私钥口令通过 Electron `safeStorage` 交给系统密钥库；连接、历史、设置和传输记录存放在 `%APPDATA%\ssh-workbench\data\`。
+- **主机指纹可更新。** 使用 OpenSSH 兼容的 `SHA256:base64` 指纹；设备换证书时可对比“旧 → 新”后就地确认，遗留 `SHA256:<hex>` 记录会自动迁移。
+- **错误日志不上传。** 运行期异常只写入应用内错误日志，由你自行复制或导出；录制与诊断报告只写进你选择的保存目录。
 
-Architecture, directory layout and roadmap (Chinese): [DESIGN.md](./DESIGN.md)
+## 已知限制
 
-## Version
+- 正式版目前只发布 Windows 10/11（x64）；macOS / Linux 构建脚本存在，但不在 Release 范围。
+- 发布包未做代码签名，SmartScreen 会提示未知发布者。
+- 应用内自动更新只支持 NSIS 安装版；portable 与 zip 需要手动覆盖升级。
+- 串口会话只开放终端能力；指标、诊断、固件、批量、SFTP 和隧道等远程工具仅对 SSH 会话开放。
+- 更新检查依赖 Gitee / GitHub 的 Release 元数据；完全离线的内网环境只能手动分发安装包。
 
-Current: **v2.5.5** — see [GitHub Releases](https://github.com/yanxici/ssh-workbench/releases), [Gitee Releases](https://gitee.com/w3554334905/ssh-workbench/releases), or [CHANGELOG.md](./CHANGELOG.md) for release notes and version history.
+## 文档
 
-## License
+- [设计说明与路线](./DESIGN.md)
+- [UI 截图与阶段记录](./docs/ui/README.md)
+- [完整更新日志](./CHANGELOG.md)
+- [发布检查清单](./docs/archive/RELEASE_CHECKLIST.md)
 
-MIT © 2026 yanxici. Full text in [LICENSE](./LICENSE).
+## 许可证
+
+以 [MIT](./LICENSE) 许可证发布。
+
+<p align="center"><sub>Portix —— 把 SSH、串口和现场排障收进一个窗口。</sub></p>

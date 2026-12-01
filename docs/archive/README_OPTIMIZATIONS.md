@@ -1,7 +1,7 @@
 # 优化任务完成总结
 
 > 历史文档：记录 v1.3.0 那一批优化（ASAR / 批量标签 / 虚拟滚动 / 会话恢复 / 快捷键冲突检测）的落地过程。
-> 当前版本的功能与用法请看 [README.zh-CN.md](./README.zh-CN.md) 与 [USAGE_GUIDE.md](./USAGE_GUIDE.md)，逐版变更见 [CHANGELOG.md](./CHANGELOG.md)。
+> 当前版本的功能与用法请看 [README.md](./README.md) 与 [USAGE_GUIDE.md](./USAGE_GUIDE.md)，逐版变更见 [CHANGELOG.md](./CHANGELOG.md)。
 > 文中 `dist-v11` 若出现，均为当时的产物目录；现在由 `electron-builder.yml` 的 `directories.output` 决定（当前 `dist-v13`）。
 
 ## ✅ 已完成的 5 项优化

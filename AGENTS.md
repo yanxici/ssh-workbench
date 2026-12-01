@@ -98,8 +98,8 @@ node scripts/run-all-verify.cjs --list
   `<button>` 内纵向 flex 子项必须配 `w-full min-w-0`。
   `src/main/smoke.ts` 把 `blurCount` / `longTransitionCount` / `transitionAllCount`
   写进 `smoke-result.json`，但**只上报、不判退出码** —— 违反了不会报错，改完自己看这三个数。
-- **文档同步**：改 version 要同步 `README.md` 的 `Current: **vX.Y.Z**`、
-  `README.zh-CN.md` 的 `当前版本：**vX.Y.Z**`、`CHANGELOG.md` 的
+- **文档同步**：改 version 要同步 `README.md` 的 `当前版本：**vX.Y.Z**`、
+  `README.en.md` 的 `Current: **vX.Y.Z**`、`CHANGELOG.md` 的
   `## [X.Y.Z] - YYYY-MM-DD`（正文 ≥ 200 字符）。两份 README 的「最近更新」
   第一条必须是新版本，追加到末尾不算数。
 - **`sandbox: false` 保持不变**（既定决策）。

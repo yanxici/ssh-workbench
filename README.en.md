@@ -1,0 +1,180 @@
+<div align="center">
+  <img src="build/icon.png" width="88" height="88" alt="Portix icon">
+  <h1>Portix</h1>
+  <p><strong>A focused, zero-telemetry SSH and serial workbench for Windows</strong></p>
+  <p><code>Electron 33</code> · <code>React 18</code> · <code>xterm.js 5</code> · <code>Tailwind CSS 3</code> · <code>Vite 5</code></p>
+  <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
+  <p>
+    <a href="https://github.com/yanxici/ssh-workbench/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/yanxici/ssh-workbench?style=flat-square&color=34d399&label=release"></a>
+    <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square">
+    <img alt="Electron 33" src="https://img.shields.io/badge/Electron-33-47848F?style=flat-square&logo=electron&logoColor=white">
+    <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
+  </p>
+</div>
+
+<p align="center">
+  <img src="docs/ui/overview.png" alt="Portix workspace with connections, terminal, and command rail" width="960">
+</p>
+
+Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
+
+Portix v2.5.5 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+
+Current: **v2.5.5** · [Changelog](./CHANGELOG.md)
+
+> [!NOTE]
+> **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
+
+<p align="center">
+  <a href="#why-portix">Why Portix</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#demos">Demos</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#recent-updates">Updates</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#privacy-and-security">Privacy</a> ·
+  <a href="#known-limitations">Limitations</a>
+</p>
+
+## Why Portix
+
+- **One window for the whole field workflow.** SSH terminals, serial consoles, SFTP / ShellFS, ZMODEM / trzsz, port forwarding, firmware upgrades, and diagnostic reports live in one workspace instead of MobaXterm, a serial tool, a TFTP server, and File Explorer.
+- **Built for BusyBox and stubborn hardware.** If `sftp-server` is missing, Portix falls back to a POSIX shell. Serial baud rates can change without reconnecting. A 250 ms burst covers U-Boot's two-second window. DTR auto-reset is off by default so plugging in a board does not reboot it.
+- **Zero telemetry, enforced.** No analytics SDK, no crash uploader, no account. `npm run verify:privacy` turns the claim into a build assertion. Credentials go through the OS keystore; error logs stay local.
+- **Dense, but calm.** Pure white / black surfaces with jade accents, four themes with light and dark variants, resizable sidebar and command rail, and a UI that still reads clearly with 2,900+ connections. Simplified Chinese and English switch live.
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Connections and terminal** | Groups, tags, colors; password / private key (PEM, OpenSSH, PuTTY `.ppk`) / SSH Agent / keyboard-interactive; ProxyJump, SOCKS5, HTTP CONNECT; multi-tab terminal, search, rebindable shortcuts, ZMODEM and trzsz |
+| **Serial and flashing** | USB-to-serial; baud rate, data bits, parity, stop bits, flow control, line ending, and UTF-8 / GBK / GB18030 encoding; live baud switching, BREAK, dual-format recording; U-Boot auto-burst, built-in RFC 1350 TFTP, 7628 preset |
+| **Files and transfer** | SFTP tree, automatic ShellFS fallback, terminal `cd` following, remote edit with `.bak`, dual-pane transfer, folder upload, pause / resume / cancel queue, local / remote / dynamic SOCKS5 forwarding |
+| **Commands and speed** | Always-on command rail, `{{variables}}`, dangerous-command confirmation, groups, favorites, history; `Ctrl+K` Command Center with fuzzy Chinese / English search, usage ranking, and full keyboard control |
+| **Field support** | 31 BusyBox-friendly checks, Markdown / self-contained HTML reports, multi-device batch execution, customer / device profiles, live resource dashboard, two-sided SHA-256 firmware verification, subnet / ARP / mDNS discovery, config backup and line-level diff |
+| **Interface and language** | Title bar, activity bar, resizable sidebar and command rail; four high-contrast themes with light and dark variants; Quick Launch and Zen mode; live Simplified Chinese / English switching with a zero-hardcoded-Chinese renderer baseline |
+| **Security and privacy** | Credentials in the OS keystore; OpenSSH-compatible `SHA256:base64` host fingerprints with in-place update; zero telemetry and zero crash upload, with outbound hosts audited by script |
+| **Download and updates** | NSIS installer, portable exe, and zip bundle; mirrored on GitHub and Gitee; installer builds support multi-channel fallback across Gitee, GitHub, and acceleration mirrors |
+
+## Demos
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/ui/demo-serial-tftp.gif" alt="U-Boot auto-burst and built-in TFTP flashing"><br><sub>U-Boot auto-burst + built-in TFTP + live baud switch</sub></td>
+    <td width="50%" align="center"><img src="docs/ui/demo-shellfs-editor.gif" alt="ShellFS fallback and remote editing on BusyBox"><br><sub>ShellFS fallback + cwd following + remote `.bak` edits</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/ui/demo-cmd-diag.gif" alt="Command Center and 31-check diagnostics HTML report" width="900"><br>
+  <sub><code>Ctrl+K</code> Command Center + 31 BusyBox checks + self-contained HTML report</sub>
+</p>
+
+## Download
+
+[**Download the latest v2.5.5 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+
+Production releases target Windows 10/11 x64 only. Pick one of three packages:
+
+| Option | File | Notes |
+| --- | --- | --- |
+| Installer (recommended) | `ssh-workbench-Setup-2.5.5.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.5.5-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.5.5-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+
+Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
+
+> [!WARNING]
+> Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
+
+## Recent updates
+
+### v2.5.5 · 2026-11-30
+
+- **Single-source IPC contract:** `ipcContract.ts` is now the only source of invoke and event types, with compile-time checks on both the main process and preload, plus dependency-free runtime guards on high-risk channels.
+- **No lost terminal bytes:** a bounded 256 KB per-session `sessionDataBus` keeps bytes and raw ZMODEM frames that arrive before the terminal mounts; `TerminalView` and log playback load on demand.
+- **Tighter architecture:** `noImplicitAny` and cross-layer `no-restricted-imports` are enforced, the repository has zero import cycles, and nine panel definitions moved into `panelRegistry.ts`.
+- **Command and backup fixes:** editing a command no longer loses variable `defaultValue` / `required` through a stale closure, and config backup / restore can now be cancelled.
+
+[Read the full changelog →](./CHANGELOG.md)
+
+## Keyboard shortcuts
+
+| Action | Default shortcut |
+| --- | --- |
+| Command Center | `Ctrl+K` |
+| New connection | `Ctrl+N` |
+| Settings | `Ctrl+,` |
+| Toggle connection sidebar | `Ctrl+B` |
+| Toggle command rail | `Ctrl+Alt+B` |
+| Zen focus mode | `Ctrl+Shift+Z` |
+| Terminal search | `Ctrl+F` |
+| Close current tab | `Ctrl+Shift+W` |
+| Move pane focus | `Ctrl+Alt+Arrow keys` |
+
+Every configurable action can be rebound under **Settings → Shortcuts**, with conflict detection.
+
+## Build from source
+
+Requires Node.js 18+ and npm.
+
+```powershell
+git clone https://github.com/yanxici/ssh-workbench.git
+cd ssh-workbench
+npm install --omit=optional
+npm run dev
+```
+
+Common gates:
+
+| Command | What it does |
+| --- | --- |
+| `npm run check` | Type-check main and renderer plus ESLint |
+| `npm run test:docs` | README / CHANGELOG version sync with `package.json` |
+| `npm run test:ipc` | IPC constants, registrations, and error-envelope completeness |
+| `npm run test:features` | Host-key, folder-upload, and TFTP regressions |
+| `npm run verify:privacy` | Telemetry dependencies, `crashReporter`, and unlisted outbound hosts |
+| `npm run test:verify` | The full `verify-*.cjs` regression suite |
+| `npm run verify:prepackage` | Complete pre-packaging gate |
+| `npm run build:win` | Windows installer, portable exe, and zip; runs the integrity-label check first |
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/main/` | Electron main process: SSH, serial, SFTP, TFTP, updater, local storage |
+| `src/preload/` | Typed `window.api` bridge; the renderer never uses raw IPC strings |
+| `src/renderer/` | React 18 UI, xterm 5 terminal, panels, and i18n dictionaries |
+| `src/shared/` | IPC contract, shared types, remote-path rules |
+| `scripts/` | Regressions, docs sync, privacy audit, theme and packaging checks |
+| `docs/` | Design notes, UI captures, milestone records, release checklist |
+
+## Privacy and security
+
+- **Zero telemetry.** No analytics or crash-reporting SDK and no `crashReporter` in the source. `npm run verify:privacy` scans dependencies, source, and every http(s) host.
+- **Only necessary traffic leaves the machine.** Startup reads the update manifest once from Gitee or GitHub; everything else goes to the SSH / serial host you choose. The project has no telemetry server of its own.
+- **Credentials stay local.** Passwords and key passphrases go through Electron `safeStorage` and the OS keystore. Connections, history, settings, and transfer records live under `%APPDATA%\ssh-workbench\data\`.
+- **Host keys can be updated.** Fingerprints use OpenSSH-compatible `SHA256:base64`. When a device changes its key, review the old → new diff and confirm in place; legacy `SHA256:<hex>` records migrate automatically.
+- **Error logs are never uploaded.** Runtime errors go to the in-app error log for you to copy or export. Recordings and diagnostic reports are written only where you choose.
+
+## Known limitations
+
+- Production releases currently cover Windows 10/11 x64 only; macOS and Linux build scripts exist but are outside the release scope.
+- Release files are not code-signed, so SmartScreen may warn about an unknown publisher.
+- In-app auto-update works only with the NSIS installer; portable and zip builds must be replaced manually.
+- Serial sessions expose only the terminal. Metrics, diagnostics, firmware, batch, SFTP, and tunnels are SSH-only because they run remote commands.
+- Update checks rely on Gitee / GitHub release metadata; fully offline environments must distribute installers manually.
+
+## Documentation
+
+- [Architecture and roadmap](./DESIGN.md)
+- [UI captures and milestone notes](./docs/ui/README.md)
+- [Full changelog](./CHANGELOG.md)
+- [Release checklist](./docs/archive/RELEASE_CHECKLIST.md)
+
+## License
+
+[MIT](./LICENSE).
+
+<p align="center"><sub>Portix — SSH, serial, and field support in one window.</sub></p>

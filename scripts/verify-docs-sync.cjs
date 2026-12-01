@@ -16,8 +16,8 @@
  *
  * 判据（必须能在文档未同步时红，也就是现在这个状态）：
  *
- *   1. README.md 的 `Current: **v<ver>**` 等于 package.json 的 version
- *   2. README.zh-CN.md 的 `当前版本：**v<ver>**` 同上
+ *   1. README.md（中文主页）的 `当前版本：**v<ver>**` 等于 package.json 的 version
+ *   2. README.en.md 的 `Current: **v<ver>**` 同上
  *   3. CHANGELOG.md 有 `## [<ver>] - YYYY-MM-DD` 条目
  *   4. 两份 README 的「最近更新 / Recent updates」第一条就是当前版本
  *   5. 那一条不能只有版本号：正文长度有下限（占位符等于没写）
@@ -64,12 +64,12 @@ function readLines(rel) {
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const VER = pkg.version
 
-// ── 1. README.md 当前版本 ────────────────────────────────────────────
+// ── 1. README.md（中文主页）当前版本 ──────────────────────────────────
 check(`README.md 当前版本 = v${VER}`, () => {
   const lines = readLines('README.md')
-  const idx = lines.findIndex((l) => /^Current:\s*\*\*v/.test(l))
-  assert(idx >= 0, 'README.md 找不到 `Current: **vX.Y.Z**` 行')
-  const m = /^Current:\s*\*\*v([0-9.]+)\*\*/.exec(lines[idx])
+  const idx = lines.findIndex((l) => /^当前版本：\s*\*\*v/.test(l))
+  assert(idx >= 0, 'README.md 找不到 `当前版本：**vX.Y.Z**` 行')
+  const m = /^当前版本：\s*\*\*v([0-9.]+)\*\*/.exec(lines[idx])
   assert(m, `README.md:${idx + 1} 版本行格式不对：${lines[idx]}`)
   assert(
     m[1] === VER,
@@ -78,18 +78,28 @@ check(`README.md 当前版本 = v${VER}`, () => {
   return `README.md:${idx + 1} v${m[1]}`
 })
 
-// ── 2. README.zh-CN.md 当前版本 ──────────────────────────────────────
-check(`README.zh-CN.md 当前版本 = v${VER}`, () => {
-  const lines = readLines('README.zh-CN.md')
-  const idx = lines.findIndex((l) => /^当前版本：\s*\*\*v/.test(l))
-  assert(idx >= 0, 'README.zh-CN.md 找不到 `当前版本：**vX.Y.Z**` 行')
-  const m = /^当前版本：\s*\*\*v([0-9.]+)\*\*/.exec(lines[idx])
-  assert(m, `README.zh-CN.md:${idx + 1} 版本行格式不对：${lines[idx]}`)
+// ── 2. README.en.md 当前版本 ─────────────────────────────────────────
+check(`README.en.md 当前版本 = v${VER}`, () => {
+  const lines = readLines('README.en.md')
+  const idx = lines.findIndex((l) => /^Current:\s*\*\*v/.test(l))
+  assert(idx >= 0, 'README.en.md 找不到 `Current: **vX.Y.Z**` 行')
+  const m = /^Current:\s*\*\*v([0-9.]+)\*\*/.exec(lines[idx])
+  assert(m, `README.en.md:${idx + 1} 版本行格式不对：${lines[idx]}`)
   assert(
     m[1] === VER,
-    `README.zh-CN.md:${idx + 1} 写的是 v${m[1]}，package.json 是 v${VER}（发版忘了同步）`
+    `README.en.md:${idx + 1} 写的是 v${m[1]}，package.json 是 v${VER}（发版忘了同步）`
   )
-  return `README.zh-CN.md:${idx + 1} v${m[1]}`
+  return `README.en.md:${idx + 1} v${m[1]}`
+})
+
+// 旧语言入口仍保留，避免历史链接 404；真正的版本同步只看上面两份主页。
+check('README.zh-CN.md 仍跳转到中文主页', () => {
+  const lines = readLines('README.zh-CN.md')
+  assert(
+    lines.some((l) => /\[README\.md\]\(\.\/README\.md\)/.test(l)),
+    'README.zh-CN.md 不再指向 ./README.md'
+  )
+  return '兼容跳转正常'
 })
 
 // ── 3. CHANGELOG 有本版条目 ──────────────────────────────────────────
