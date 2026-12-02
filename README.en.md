@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.5.6 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.5.7 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.5.6** · [Changelog](./CHANGELOG.md)
+Current: **v2.5.7** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -73,15 +73,15 @@ Current: **v2.5.6** · [Changelog](./CHANGELOG.md)
 
 ## Download
 
-[**Download the latest v2.5.6 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**Download the latest v2.5.7 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.5.6.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.5.6-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.5.6-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.5.7.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.5.7-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.5.7-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
 
@@ -89,6 +89,11 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.5.7 · 2026-12-02
+
+- **Fixed terminal `cd` following for real-world shell workflows:** directory tracking now works reliably with Tab completion, arrow-key history, focus events, `cd -`, aliases/scripts, and failed-`cd` recovery across standard Linux hosts and minimal BusyBox/Alpine shells.
+- **No unwanted sidebar jumps plus reconnect/snippet coverage:** running non-`cd` commands like `ls` no longer pulls the file tree away when browsing another folder; also added CWD reset on reconnect, quick-command `cd` tracking, and split-pane sync follow.
 
 ### v2.5.6 · 2026-12-02
 

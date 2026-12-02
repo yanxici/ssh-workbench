@@ -5,6 +5,23 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.7] - 2026-12-02
+
+<!-- release-notes:start -->
+### 这一版更新了什么
+
+- **修复文件面板「跟随终端 cd」在常见用法下失效的问题**：此前只要在终端里按 Tab 自动补全目录名、用上下方向键翻历史记录执行 `cd`，或者鼠标在窗口内外切换焦点，侧栏文件树就会漏掉这次切目录、一直停在原位置。现在无论手动输入、Tab 补全、方向键翻历史、`cd -` 切回上一目录，还是通过别名与脚本切目录，左侧文件面板都能准确跟上；如果 `cd` 到不存在的目录失败，也会自动退回终端当前真实目录。
+- **浏览其他目录时不再被无关命令拽回，重连与常用命令也同步跟进**：在侧栏手动逛其他目录时，终端里执行 `ls` 等不切目录的命令不会再把文件树强行拉回；同时补齐了断线重连后目录自动归位、点击右侧常用命令执行 `cd` 以及分屏同步输入时的目录跟随。
+<!-- release-notes:end -->
+
+### Fixed
+
+- **Terminal CWD Following Across Tab Completion, History, OSC 0/2 Titles & Reconnect** (`src/renderer/src/lib/shellCwd.ts`, `src/renderer/src/stores/cwdStore.ts`, `src/renderer/src/components/terminal/TerminalView.tsx`, `src/renderer/src/App.tsx`, `src/renderer/src/stores/sessionStore.ts`, `src/renderer/src/stores/executionStore.ts`, `scripts/verify-shellcwd.cjs`, `scripts/verify-cwdstore.cjs`):
+  - Consume non-editing terminal protocol replies (`FocusIn`/`FocusOut`, CPR, DA1/DA2, DSR, OSC color replies) in `InputTracker` without poisoning `unknown`.
+  - Listen to `term.onTitleChange` (`OSC 0` / `OSC 2`) with strict `user@host: <path>` parsing (`parseOscTitlePath` / `resolveDisplayPath`) and passive deduplication (`syncPassiveCwd`) plus async `eventGen` race guards so Tab completion, history, `cd -`, aliases, scripts, and failed `cd` recovery work on default Ubuntu/Debian/RHEL SSH shells without yanking the sidebar on `ls`.
+  - Fall back to xterm's active normal-buffer logical line (`readActiveNormalLine` + `parsePromptLine`) on Enter when Tab completion or arrow-key history marks `InputTracker` unknown, covering BusyBox/Alpine/OpenWrt shells with no OSC support.
+  - Add `resetSessionCwd` on disconnect/reconnect (clearing stale path while keeping `seq` monotonic so `FileExplorer.followedSeqRef` never drops post-reconnect jumps), and wire `feedTerminalInput` into quick commands (`executionStore`) and split-pane sync broadcast (`sendTerminalInput`).
+
 ## [2.5.6] - 2026-12-02
 
 <!-- release-notes:start -->
