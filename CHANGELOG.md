@@ -5,6 +5,20 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.6] - 2026-12-02
+
+<!-- release-notes:start -->
+### 这一版更新了什么
+
+- **输出高亮规则支持导入与导出**：在「设置 → 终端与通知 → 输出高亮」工具栏新增「导入」与「导出」按钮，可以把自己配好的一整套日志配色与关键词规则保存为 JSON 文件，方便团队内共享或换机迁移。导入时支持选择「追加合并（自动跳过重复规则）」或「覆盖当前规则」，导入后立即在打开的终端中生效，并会自动过滤格式错误的条目与无效色值，同时给出新增、跳过与截断条数提示。
+- **修复输出高亮规则删除按钮难以点中的问题**：修正颜色选择器透明点击区向右溢出、遮挡紧邻删除按钮大半区域的问题。现在直接点击每条规则右侧的删除图标任意位置都能正常响应，不再需要把鼠标挪到按钮右下角边缘才能触发；同时两个颜色块彼此之间也不再互相误触。
+<!-- release-notes:end -->
+
+### Added & Fixed
+
+- **Highlight Rules Import / Export** (`src/shared/ipc.ts`, `src/shared/ipcContract.ts`, `src/shared/types.ts`, `src/main/ipc/settings.ts`, `src/main/ipc/handle.ts`, `src/main/ipc/validators.ts`, `src/preload/index.ts`, `src/renderer/src/lib/highlight.ts`, `src/renderer/src/components/settings/OutputHighlightSection.tsx`, `src/renderer/src/i18n/locales/settings.ts`): Add `highlight:export` and `highlight:import` IPC channels backed by `dialogDirs` with a 1 MB file size guard, pure `parseHighlightImport` / `mergeHighlightRules` helpers supporting `merge` (pattern+flags dedup and unique ID allocation) and `replace` modes capped at `MAX_RULES`, bilingual locale entries, and unit assertions in `scripts/verify-highlight.cjs`.
+- **ColorPicker Hitbox Overflow Fix** (`src/renderer/src/components/settings/OutputHighlightSection.tsx`, `scripts/verify-highlight-e2e.cjs`): Constrain `<input type="color">` to `h-full w-full min-w-0 border-0 p-0` inside an `overflow-hidden` 24×24px `<label>` so Chromium's intrinsic ~50px color input box no longer overlaps the adjacent swatch and delete button, with real-Chromium `elementFromPoint` assertions in `scripts/verify-highlight-e2e.cjs`.
+
 ## [2.5.5] - 2026-11-30
 
 <!-- release-notes:start -->

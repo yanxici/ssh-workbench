@@ -18,9 +18,9 @@
 
 Portix 是一个面向嵌入式研发、现场运维与 SRE 的 Windows 桌面 SSH / 串口工作台。它把交互式终端、SFTP / ShellFS 文件树、串口刷机、内置 TFTP、端口转发和一键巡检收进同一个会话里，不依赖外部工具，也不发送遥测。
 
-Portix v2.5.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
+Portix v2.5.6 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
 
-当前版本：**v2.5.5** · [更新日志](./CHANGELOG.md)
+当前版本：**v2.5.6** · [更新日志](./CHANGELOG.md)
 
 > [!NOTE]
 > **品牌与仓库命名。** 自 v2.5.1 起，产品名统一为 **Portix**（窗口标题、图标与 `Portix.exe`）。为保证自动更新链路和历史数据兼容，安装包文件名、仓库标识与本地数据目录仍沿用 `ssh-workbench`。
@@ -73,15 +73,15 @@ Portix v2.5.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 
 ## 下载
 
-[**下载最新版 v2.5.5 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**下载最新版 v2.5.6 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 正式发布只针对 Windows 10/11（x64）。三个包任选一个：
 
 | 方式 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装版（推荐） | `ssh-workbench-Setup-2.5.5.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
-| 便携版 | `ssh-workbench-2.5.5-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
-| 免安装 zip | `ssh-workbench-2.5.5-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
+| 安装版（推荐） | `ssh-workbench-Setup-2.5.6.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
+| 便携版 | `ssh-workbench-2.5.6-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
+| 免安装 zip | `ssh-workbench-2.5.6-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
 
 国内优先使用 Gitee 同源镜像；Gitee 不可达时，可改用 GitHub 官方，或给完整 GitHub 下载地址加 `https://gh-proxy.com/` 前缀（第三方透传，可用性不由本项目保证）。应用内更新默认也走多通道：未配置代理时优先 Gitee，失败后回退 GitHub 与内置加速站；配置了更新代理则优先 GitHub 差量更新。
 
@@ -90,12 +90,10 @@ Portix v2.5.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 
 ## 最近更新
 
-### v2.5.5 · 2026-11-30
+### v2.5.6 · 2026-12-02
 
-- **IPC 契约单源化**：`ipcContract.ts` 成为 invoke / event 的唯一类型来源，主进程与 preload 双向编译期约束，高危通道补齐零依赖入参校验。
-- **终端数据不丢帧**：新增每会话 256 KB 有界 FIFO `sessionDataBus`，终端尚未挂载时到达的字节与 ZMODEM 原始帧不再静默丢失；`TerminalView` 与日志回放按需加载。
-- **架构边界收紧**：开启 `noImplicitAny` 与三端 `no-restricted-imports` 门禁，全仓循环依赖归零，9 个功能面板收口到 `panelRegistry.ts`。
-- **命令与备份修复**：编辑命令时变量 `defaultValue` / `required` 不再被闭包覆盖；配置备份采集与恢复支持中途取消。
+- **输出高亮规则支持导入导出**：可在设置页把规则保存为 JSON 文件分享给同事或换机迁移，导入时支持「追加合并（跳过重复）」和「覆盖当前规则」两种方式并即时生效。
+- **修复删除按钮热区遮挡**：修正颜色选择器透明点击区向右溢出盖住删除图标的问题，现在点击删除按钮任意位置都能正常响应，相邻色块也不再误触。
 
 [查看完整更新日志 →](./CHANGELOG.md)
 
