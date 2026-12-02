@@ -3,6 +3,7 @@ import type { Command, CommandVariable } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { tNow } from '@/i18n/core'
 import { useCommandStore } from './commandStore'
+import { feedTerminalInput } from './cwdStore'
 import { useSessionStore } from './sessionStore'
 import { useSettingsStore } from './settingsStore'
 import { useToastStore } from './toastStore'
@@ -104,6 +105,7 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
       errorTitle: tNow('cmd.exec.sendFailed')
     })
     if (written === null) return
+    feedTerminalInput(session.id, `${finalText}\r`)
 
     // 热度打点：「最近 / 最常用」的数据全靠这里。
     // 先本地自增让命令中心的排序立刻反映本次执行，再异步落盘（不阻塞发送）。

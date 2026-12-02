@@ -25,7 +25,10 @@ const {
   normalizePosix,
   resolveCdPath,
   containsCdCommand,
-  parseOsc7
+  parseOsc7,
+  parseOscTitlePath,
+  resolveDisplayPath,
+  parsePromptLine
 } = mod.exports
 
 let pass = 0
@@ -73,6 +76,14 @@ const HOME = '/home/dev'
   // 方向键翻历史 → 不可信（我们看不到翻出来的是什么）
   eq(t.feed('cd /ho\x1b[Ame\r'), null, 'T12 方向键后整行不可信')
   eq(t.feed('cd /srv\r'), 'cd /srv', 'T13 方向键只污染当行')
+  // 终端协议自动回包（FocusIn/Out、CPR、DA1/DA2、DSR、OSC 颜色应答）不应污染下一条命令
+  eq(t.feed('\x1b[Icd /var\r'), 'cd /var', 'T13b FocusIn 序列不污染 cd')
+  eq(t.feed('\x1b[O\x1b[Icd /etc\r'), 'cd /etc', 'T13c FocusOut+FocusIn 不污染 cd')
+  eq(t.feed('\x1b[24;1Rcd /tmp\r'), 'cd /tmp', 'T13d CPR 光标报告不污染 cd')
+  eq(t.feed('\x1b[?1;2ccd /opt\r'), 'cd /opt', 'T13e DA1 应答不污染 cd')
+  eq(t.feed('\x1b[>0;276;0ccd /srv\r'), 'cd /srv', 'T13f DA2 应答不污染 cd')
+  eq(t.feed('\x1b[0ncd /usr\r'), 'cd /usr', 'T13g DSR 应答不污染 cd')
+  eq(t.feed('\x1b]10;rgb:ffff/ffff/ffff\x07cd /bin\r'), 'cd /bin', 'T13h OSC 颜色应答不污染 cd')
 }
 {
   const t = createInputTracker()
@@ -183,7 +194,84 @@ eq(parseOsc7('file://host'), null, 'O5b 只有 host 没有路径 → null')
 eq(parseOsc7('http://host/x'), null, 'O6 非 file scheme → null')
 eq(parseOsc7(''), null, 'O7 空载荷 → null')
 
-/* ---------------- 6. 端到端：敲一行 → 得到目录 ---------------- */
+/* ---------------- 6. parseOscTitlePath + resolveDisplayPath ---------------- */
+eq(typeof parseOscTitlePath, 'function', 'OT0 导出 parseOscTitlePath')
+eq(typeof resolveDisplayPath, 'function', 'OT0b 导出 resolveDisplayPath')
+if (typeof parseOscTitlePath === 'function' && typeof resolveDisplayPath === 'function') {
+  eq(parseOscTitlePath('yjy@yjy: ~'), '~', 'OT1 Ubuntu 默认登录标题')
+  eq(parseOscTitlePath('yjy@yjy: ~/dataEMB'), '~/dataEMB', 'OT2 Ubuntu cd 后的标题')
+  eq(parseOscTitlePath('yjy@yjy: ~/my app/sub'), '~/my app/sub', 'OT3 带空格的目录标题')
+  eq(parseOscTitlePath('root@web-01.prod:/etc/nginx'), '/etc/nginx', 'OT4 RHEL 无空格冒号标题')
+  eq(parseOscTitlePath('root@web-01:/'), '/', 'OT5 根目录标题')
+  eq(parseOscTitlePath('(venv) yjy@yjy: ~/proj'), '~/proj', 'OT6 带虚拟环境前缀的标题')
+  eq(parseOscTitlePath('(chroot)yjy@yjy: /var/log'), '/var/log', 'OT7 带 chroot 前缀的标题')
+  eq(parseOscTitlePath('yjy@yjy: ~/.../sub'), null, 'OT8 PROMPT_DIRTRIM 截断路径拒绝')
+  eq(parseOscTitlePath('yjy@yjy: ~other/sub'), null, 'OT9 其它用户 ~user 拒绝')
+  eq(parseOscTitlePath('foo.ts (~/proj) - VIM'), null, 'OT10 VIM 标题拒绝')
+  eq(parseOscTitlePath('yjy@yjy: ~/proj - VIM'), null, 'OT11 带工具尾巴的标题拒绝')
+  eq(parseOscTitlePath('scp a.txt yjy@yjy:/tmp'), null, 'OT12 preexec 里的 scp 命令拒绝')
+  eq(parseOscTitlePath('/usr/bin/htop'), null, 'OT13 裸路径拒绝（防 preexec 命令误判）')
+  eq(parseOscTitlePath('0:bash*'), null, 'OT14 tmux 标题拒绝')
+  eq(resolveDisplayPath('~', HOME), '/home/dev', 'OT15 ~ 展开为 home')
+  eq(resolveDisplayPath('~/dataEMB', HOME), '/home/dev/dataEMB', 'OT16 ~/sub 展开')
+  eq(resolveDisplayPath('~/dataEMB', ''), null, 'OT17 缺 home 时 ~ 返回 null')
+  eq(resolveDisplayPath('/var/log/', ''), '/var/log', 'OT18 绝对路径无需 home')
+}
+
+/* ---------------- 7. parsePromptLine（xterm 缓冲区兜底提取） ---------------- */
+eq(typeof parsePromptLine, 'function', 'PL0 导出 parsePromptLine')
+if (typeof parsePromptLine === 'function') {
+  eq(
+    parsePromptLine('yjy@yjy:~$ cd dataEMB/'),
+    { command: 'cd dataEMB/', promptPath: '~' },
+    'PL1 Ubuntu Tab 补全 cd 行'
+  )
+  eq(
+    parsePromptLine('yjy@yjy:~/dataEMB$ cd log/'),
+    { command: 'cd log/', promptPath: '~/dataEMB' },
+    'PL2 Ubuntu 子目录提示符 + cd'
+  )
+  eq(
+    parsePromptLine('yjy@yjy:~/dataEMB$ ls'),
+    { command: 'ls', promptPath: '~/dataEMB' },
+    'PL3 非 cd 行仍提取提示符路径'
+  )
+  eq(
+    parsePromptLine('root@openwrt:/etc/config# cd ..'),
+    { command: 'cd ..', promptPath: '/etc/config' },
+    'PL4 BusyBox/OpenWrt root 提示符'
+  )
+  eq(
+    parsePromptLine('[root@web01 /var/log]# cd nginx/'),
+    { command: 'cd nginx/', promptPath: '/var/log' },
+    'PL5 RHEL 方括号绝对路径提示符'
+  )
+  eq(
+    parsePromptLine('[root@web01 dataEMB]$ cd log/'),
+    { command: 'cd log/', promptPath: null },
+    'PL6 RHEL 方括号仅基名不误当路径'
+  )
+  eq(
+    parsePromptLine('/ # cd /etc/'),
+    { command: 'cd /etc/', promptPath: '/' },
+    'PL7 极简 Alpine/BusyBox 提示符'
+  )
+  eq(
+    parsePromptLine('❯ cd dataEMB/'),
+    { command: 'cd dataEMB/', promptPath: null },
+    'PL8 Starship/P10k 第二行提示符'
+  )
+  eq(
+    parsePromptLine('➜  ~/dataEMB git:(main) ✗ cd log/'),
+    { command: 'cd log/', promptPath: '~/dataEMB' },
+    'PL9 oh-my-zsh robbyrussell 提示符'
+  )
+  eq(parsePromptLine('>>> cd /tmp'), null, 'PL10 Python REPL 提示符拒绝')
+  eq(parsePromptLine('sftp> cd /tmp'), null, 'PL11 sftp 子程序提示符拒绝')
+  eq(parsePromptLine('mysql> cd /tmp'), null, 'PL12 mysql 子程序提示符拒绝')
+}
+
+/* ---------------- 8. 端到端：敲一行 → 得到目录 ---------------- */
 {
   const t = createInputTracker()
   const line = t.feed('cd /var/log\r')

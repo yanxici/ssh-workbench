@@ -9,7 +9,7 @@ import { uid } from '@/lib/utils'
 import { tNow } from '@/i18n/core'
 import { isNestedPane, paneOwnerOf } from '@/lib/paneRegistry'
 import { useToastStore } from './toastStore'
-import { forgetCwd } from './cwdStore'
+import { forgetCwd, resetSessionCwd } from './cwdStore'
 import { forgetSession as forgetHighlight } from '@/lib/highlightRuntime'
 import { invalidateDir } from '@/lib/dirCache'
 import { forgetUploadDir } from '@/lib/uploadDir'
@@ -209,6 +209,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
   reconnect: (id) => {
     const s = get().sessions.find((x) => x.id === id)
     if (!s || s.status === 'connecting' || s.status === 'connected') return
+    resetSessionCwd(id)
     get().updateStatus(id, 'connecting')
     terminalRegistry
       .get(id)

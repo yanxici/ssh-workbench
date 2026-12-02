@@ -70,7 +70,17 @@ async function main() {
   })
 
   // zustand 在 node 里能直接跑；window 只在 call() 内部被摸到，用桩兜住
-  globalThis.window = globalThis.window || {}
+  const homeResolvers = []
+  globalThis.window = {
+    api: {
+      sftp: {
+        home: (id) =>
+          new Promise((resolve) => {
+            homeResolvers.push({ id, resolve })
+          })
+      }
+    }
+  }
   const mod = { exports: {} }
   new Function('module', 'exports', 'require', 'window', out.outputFiles[0].text)(
     mod,
@@ -78,12 +88,18 @@ async function main() {
     require,
     globalThis.window
   )
-  const { useCwdStore, seedCwdFromHome, applyOsc7 } = mod.exports
-
-  run(useCwdStore, seedCwdFromHome, applyOsc7)
+  await run(mod.exports, homeResolvers)
 }
 
-function run(useCwdStore, seedCwdFromHome, applyOsc7) {
+async function run(exports, homeResolvers) {
+const {
+  useCwdStore,
+  seedCwdFromHome,
+  applyOsc7,
+  applyOscTitle,
+  feedTerminalInput,
+  resetSessionCwd
+} = exports
 let pass = 0
 const fails = []
 function eq(actual, expected, label) {
@@ -154,6 +170,68 @@ unsub()
 st().setPath('s3', '/c')
 eq(jumps, ['/a', '/a', '/b'], 'S18 每次 cd 都触发一次跟随（含重复路径）')
 eq(followed, 3, 'S19 退订后不再跟随')
+
+/* 9. Tab 补全 + 方向键历史：经由 xterm 缓冲区行兜底（复现 Ubuntu cd dataEMB/ 失效现场） */
+seedCwdFromHome('s4', '/home/yjy')
+feedTerminalInput('s4', 'cd data\t')
+feedTerminalInput('s4', '\r', 'yjy@yjy:~$ cd dataEMB/')
+await Promise.resolve()
+eq(pathOf('s4'), '/home/yjy/dataEMB', 'S20 Tab 补全 cd dataEMB/ 仍能更新 cwd')
+eq(seqOf('s4'), 1, 'S21 Tab 补全 cd 递增 seq 触发跟随')
+
+// 方向键翻历史
+feedTerminalInput('s4', '\x1b[A')
+feedTerminalInput('s4', '\r', 'yjy@yjy:~/dataEMB$ cd log/')
+await Promise.resolve()
+eq(pathOf('s4'), '/home/yjy/dataEMB/log', 'S22 方向键历史 cd log/ 基于当前目录解析')
+eq(seqOf('s4'), 2, 'S23 方向键历史 cd 递增 seq')
+
+/* 10. OSC 0/2 标题与被动上报去重：变了才跳，不变（如执行 ls）绝不把侧栏拽走 */
+eq(typeof applyOscTitle, 'function', 'S24 导出 applyOscTitle')
+if (typeof applyOscTitle === 'function') {
+  const seqBefore = seqOf('s4')
+  applyOscTitle('s4', 'yjy@yjy: /home/yjy/dataEMB/log')
+  await Promise.resolve()
+  eq(seqOf('s4'), seqBefore, 'S25 同目录重复 OSC 0 标题不递增 seq（执行 ls 不拽走侧栏）')
+
+  applyOscTitle('s4', 'yjy@yjy: /var/log')
+  await Promise.resolve()
+  eq(pathOf('s4'), '/var/log', 'S26 OSC 0 标题变化时更新路径（覆盖 cd - / pushd / 脚本）')
+  eq(seqOf('s4'), seqBefore + 1, 'S27 OSC 0 路径变化递增 seq')
+
+  // OSC 7 同样：同目录重复上报不应递增 seq
+  applyOsc7('s4', 'file://host/var/log')
+  eq(seqOf('s4'), seqBefore + 1, 'S28 同目录重复 OSC 7 不递增 seq')
+
+  // 缺 home 缓存时收到 ~ 标题：异步拉 home，且被更新的并发事件抢占时旧回调不回写
+  applyOscTitle('s5', 'yjy@yjy: ~')
+  applyOscTitle('s5', 'yjy@yjy: ~/dataEMB')
+  eq(homeResolvers.length, 2, 'S29 缺 home 时发起 sftp.home 查询')
+  // 故意让后发的先回来、先发的后回来，验证代际守卫
+  homeResolvers[1].resolve('/home/yjy')
+  await Promise.resolve()
+  await Promise.resolve()
+  homeResolvers[0].resolve('/home/yjy')
+  await Promise.resolve()
+  await Promise.resolve()
+  eq(pathOf('s5'), '/home/yjy/dataEMB', 'S30 乱序 home 回调不会用旧标题覆盖新目录')
+}
+
+/* 11. 重连复用同一 sessionId：清旧目录但保留单调 seq，防 FileExplorer 吞掉重连后首次 cd */
+eq(typeof resetSessionCwd, 'function', 'S31 导出 resetSessionCwd')
+if (typeof resetSessionCwd === 'function') {
+  st().setPath('s6', '/opt/old')
+  st().setPath('s6', '/opt/older')
+  const seqBeforeReset = seqOf('s6')
+  resetSessionCwd('s6')
+  eq(pathOf('s6'), '', 'S32 重连清空过期路径')
+  eq(seqOf('s6'), seqBeforeReset, 'S33 重连保持 seq 单调不归零')
+  seedCwdFromHome('s6', '/home/yjy')
+  feedTerminalInput('s6', 'cd work\r')
+  await Promise.resolve()
+  eq(pathOf('s6'), '/home/yjy/work', 'S34 重连后相对 cd 基于新 home 解析')
+  eq(seqOf('s6'), seqBeforeReset + 1, 'S35 重连后首次 cd 仍大于旧游标')
+}
 
 if (fails.length) {
   console.error(`\n✗ ${fails.length} 项失败，${pass} 项通过\n`)

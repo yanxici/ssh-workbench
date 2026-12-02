@@ -16,6 +16,7 @@ import {
   stopHeuristicSweep
 } from '@/lib/taskNotify'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
+import { resetSessionCwd } from '@/stores/cwdStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { runCommand } from '@/stores/executionStore'
 import { useSftpStore } from '@/stores/sftpStore'
@@ -460,6 +461,8 @@ export function App(): React.JSX.Element {
        */
       if (status === 'disconnected' || status === 'error') {
         clearHighlight(sessionId)
+        // 断线后重连拿到的是全新 shell（回到 home），清掉旧目录但保留单调 seq
+        resetSessionCwd(sessionId)
         // 会话没了，它上面探测到的远端端口也就没有意义了；留着只会在下次连同一台设备时
         // 显示一份可能已经过期的端口表 —— 重新探测一次的成本只有一条命令。
         useTunnelStore.getState().clearSessionDiscovery(sessionId)

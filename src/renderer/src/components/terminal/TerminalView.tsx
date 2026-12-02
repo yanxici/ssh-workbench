@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import type { SessionUi } from '@/stores/sessionStore'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
-import { applyOsc7, feedTerminalInput, useCwdStore } from '@/stores/cwdStore'
+import { applyOsc7, applyOscTitle, feedTerminalInput, useCwdStore } from '@/stores/cwdStore'
 import { resolveDark, useSettingsStore } from '@/stores/settingsStore'
 import { matchShortcut, resolveShortcuts } from '@/lib/shortcuts'
 import { getXtermTheme } from '@/theme/colorThemes'
@@ -245,6 +245,35 @@ function EnableLegacyAlgoButton({
  * （依赖只有 sessionId），捕获到的 syncByTab / trees 会一直是首次渲染那份，
  * 用户开了同步开关却要重开标签才生效 —— 那种 bug 在真机上极难复现。
  */
+/**
+ * 读取 xterm 正常缓冲区中光标所在的逻辑行（自动合并自动换行）。
+ *
+ * 只在回车瞬间调用：Tab 补全与方向键历史会让 InputTracker 标成不可信，
+ * 但此时远端 shell 已经把补全后的完整命令回显到屏幕上；只读 normal 缓冲，
+ * 避免在 vim / less / htop 的备用屏里误读正文。
+ */
+function readActiveNormalLine(term: Terminal): string | null {
+  const buf = term.buffer.active
+  if (buf.type !== 'normal') return null
+  const cursorRow = buf.baseY + buf.cursorY
+  if (cursorRow < 0 || cursorRow >= buf.length) return null
+  let start = cursorRow
+  while (start > 0 && cursorRow - start < 16 && buf.getLine(start)?.isWrapped === true) {
+    start--
+  }
+  let end = cursorRow
+  while (end + 1 < buf.length && end - start < 16 && buf.getLine(end + 1)?.isWrapped === true) {
+    end++
+  }
+  let out = ''
+  for (let y = start; y <= end; y++) {
+    const line = buf.getLine(y)
+    if (!line) break
+    out += line.translateToString(y === end)
+  }
+  return out
+}
+
 function sendTerminalInput(sessionId: string, data: string): void {
   const split = useSplitStore.getState()
   const owner = paneOwnerOf(sessionId)
@@ -255,6 +284,13 @@ function sendTerminalInput(sessionId: string, data: string): void {
     sessionId
   )
   if (targets.length > 1) {
+    const hasEnter = /[\r\n]/.test(data)
+    for (const targetId of targets) {
+      if (targetId === sessionId) continue
+      const peerTerm = terminalRegistry.get(targetId)?.term
+      const peerLine = peerTerm && hasEnter ? readActiveNormalLine(peerTerm) : null
+      feedTerminalInput(targetId, data, peerLine)
+    }
     void window.api.session.broadcast(targets, data)
     return
   }
@@ -426,9 +462,11 @@ export function TerminalView({
       /*
        * 顺手把用户敲的这一行喂给 cwd 追踪器（见 @/lib/shellCwd）。
        * 放在发送之前：侧栏跟随的目标以「用户想去的目录」为准，
-       * 不必等远端命令真的执行完 —— 失败了侧栏也停下而已，无害。
+       * 不必等远端命令真的执行完 —— 失败了也会由后续 OSC 0/7 校正。
+       * 回车时附带正常缓冲区当前逻辑行，让 Tab 补全与方向键翻历史也能识别。
        */
-      feedTerminalInput(sessionId, data)
+      const activeLine = /[\r\n]/.test(data) ? readActiveNormalLine(term) : null
+      feedTerminalInput(sessionId, data, activeLine)
       sendTerminalInput(sessionId, data)
     })
 
@@ -439,6 +477,15 @@ export function TerminalView({
     const oscDisposer = term.parser.registerOscHandler(7, (payload) => {
       applyOsc7(sessionId, payload)
       return true
+    })
+
+    /*
+     * OSC 0 / OSC 2 窗口标题：Ubuntu / Debian / RHEL / CentOS / Fedora 默认 bash
+     * 都会在每次提示符发 `user@host: ~/dir`（而 SSH 下默认不发 OSC 7）。
+     * 用它补齐 Tab 补全、方向键历史、`cd -`、别名/脚本切目录，以及失败 cd 的回正。
+     */
+    const titleDisposer = term.onTitleChange((title) => {
+      applyOscTitle(sessionId, title)
     })
 
     // 搜索计数
@@ -593,6 +640,7 @@ export function TerminalView({
       resizeObserver.disconnect()
       dataDisposer.dispose()
       oscDisposer.dispose()
+      titleDisposer.dispose()
       searchResultDisposer.dispose()
       term.dispose()
     }
