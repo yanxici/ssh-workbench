@@ -42,8 +42,8 @@ const invokeValues = new Set(
 const eventValues = new Set(
   [...constants].filter(([key]) => key.startsWith('EVT_')).map(([, value]) => value)
 )
-check('ipc.ts 常量总数为 192', constants.size === 192, String(constants.size))
-check('invoke 通道 174 个', invokeValues.size === 174, String(invokeValues.size))
+check('ipc.ts 常量总数为 194', constants.size === 194, String(constants.size))
+check('invoke 通道 176 个', invokeValues.size === 176, String(invokeValues.size))
 check('event 通道 18 个', eventValues.size === 18, String(eventValues.size))
 
 /* ---------- 2. ipcContract.ts 覆盖 ---------- */
@@ -59,7 +59,7 @@ const eventBody = interfaceBody('IpcEventContract')
 const contractInvoke = new Set([...invokeBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 const contractEvent = new Set([...eventBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 
-check('IpcInvokeContract 恰好 174 条', contractInvoke.size === 174, String(contractInvoke.size))
+check('IpcInvokeContract 恰好 176 条', contractInvoke.size === 176, String(contractInvoke.size))
 check('IpcEventContract 恰好 18 条', contractEvent.size === 18, String(contractEvent.size))
 const missingInvoke = [...invokeValues].filter((channel) => !contractInvoke.has(channel))
 const extraInvoke = [...contractInvoke].filter((channel) => !invokeValues.has(channel))
@@ -179,7 +179,8 @@ const bad = [
   ['diag:report-export', ['', 'md']],
   ['transfer:record-upsert', [{ id: 'x' }]],
   ['transfer:record-upsert', [{ id: 'x', direction: 'download', via: 'ftp' }]],
-  ['conn:update-tags', [['id'], ['tag'], 'upsert']]
+  ['conn:update-tags', [['id'], ['tag'], 'upsert']],
+  ['highlight:export', ['not-an-array']]
 ]
 for (const [channel, args] of bad) {
   check(`坏参数被拒：${channel} ${JSON.stringify(args)}`, validateIpcArgs(channel, args) !== null)
@@ -203,7 +204,8 @@ const good = [
   ['conn:import-apply', ['/tmp/a.swconn', 'pwd', 'overwrite']],
   ['conn:ext-import-apply', ['ssh-config', ['/tmp/cfg'], 'overwrite']],
   ['transfer:record-upsert', [{ id: 'x', direction: 'download', via: 'zmodem' }]],
-  ['conn:update-tags', [['id'], ['tag'], 'add']]
+  ['conn:update-tags', [['id'], ['tag'], 'add']],
+  ['highlight:export', [[]]]
 ]
 for (const [channel, args] of good) {
   const problem = validateIpcArgs(channel, args)
