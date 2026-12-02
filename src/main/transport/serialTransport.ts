@@ -12,7 +12,7 @@
  *
  * serialport 走 serialLoader 懒加载：原生模块加载失败时不能连累 SSH。
  */
-import iconv from 'iconv-lite'
+import { loadIconv } from '../util/iconvLoader'
 import type { SerialPort } from 'serialport'
 import type { SerialCharset, SerialConfig, SerialNewline } from '@shared/types'
 import { normalizeBaudRate } from '@shared/serialBaud'
@@ -132,7 +132,7 @@ function isLineBreakAt(text: string, index: number): boolean {
 function makeEncoder(charset: SerialCharset): (text: string) => Buffer | string {
   // UTF-8 直接交给驱动：Node 内部就是 UTF-8，多一次 Buffer.from 纯属浪费
   if (charset === 'utf-8') return (text) => text
-  return (text) => iconv.encode(text, charset)
+  return (text) => loadIconv().encode(text, charset)
 }
 
 /** 取流式解码器；iconv-lite 对未知编码返回 undefined，此处兜底 UTF-8 */
@@ -142,7 +142,7 @@ function makeDecoder(charset: SerialCharset): (buf: Buffer) => string {
     const dec = new TextDecoder('utf-8', { fatal: false })
     return (buf) => dec.decode(buf, { stream: true })
   }
-  const dec = iconv.getDecoder(charset)
+  const dec = loadIconv().getDecoder(charset)
   if (!dec) {
     const fallback = new TextDecoder('utf-8', { fatal: false })
     return (buf) => fallback.decode(buf, { stream: true })

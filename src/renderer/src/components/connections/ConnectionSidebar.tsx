@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownUp,
   ChevronDown,
@@ -29,7 +29,10 @@ import { useI18n } from '@/i18n'
 import { cn, formatRelativeTime } from '@/lib/utils'
 import { call } from '@/lib/ipc'
 import { useTokenFlag } from '@/lib/useTokenFlag'
-import { ConnTransferDialog } from './ConnTransferDialog'
+
+const ConnTransferDialog = lazy(() =>
+  import('./ConnTransferDialog').then((m) => ({ default: m.ConnTransferDialog }))
+)
 import {
   ConfirmDialog,
   ContextMenu,
@@ -1182,7 +1185,11 @@ export function ConnectionSidebar({
           onClose={transferMenu.closeMenu}
         />
       )}
-      <ConnTransferDialog mode={transfer} onClose={() => setTransfer(null)} />
+      {transfer !== null && (
+        <Suspense fallback={null}>
+          <ConnTransferDialog mode={transfer} onClose={() => setTransfer(null)} />
+        </Suspense>
+      )}
 
       {
         /* 批量移到分组：从右键菜单的批量项触发，在原右键位置弹出分组列表 */

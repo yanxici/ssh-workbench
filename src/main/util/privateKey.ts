@@ -1,4 +1,4 @@
-import { utils } from 'ssh2'
+import { loadSsh2 } from '../ssh/ssh2Loader'
 
 /** 私钥文件上限：正常私钥只有几 KB，超过说明选错了文件 */
 export const MAX_KEY_BYTES = 64 * 1024
@@ -23,7 +23,7 @@ export function inspectPrivateKey(data: Buffer): KeyInspectResult {
     throw new Error('这是公钥（.pub），请选择不带 .pub 后缀的私钥文件')
   }
 
-  const parsed = utils.parseKey(data)
+  const parsed = loadSsh2().utils.parseKey(data)
   if (parsed instanceof Error) {
     // 加密私钥未给口令时 ssh2 会报 passphrase 相关错误：文件本身是有效私钥
     if (/passphrase|encrypted/i.test(parsed.message)) {

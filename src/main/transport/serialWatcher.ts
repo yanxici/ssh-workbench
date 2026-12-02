@@ -32,6 +32,11 @@ export class SerialWatcher {
     this.events = events
   }
 
+  /** 是否已启动后台热插拔轮询 */
+  isRunning(): boolean {
+    return this.timer !== null
+  }
+
   /** 启动监听并立刻取一次初值（初值不触发 onPorts，避免启动瞬间误报） */
   async start(): Promise<SerialPortInfo[]> {
     if (this.timer) return this.ports
@@ -59,6 +64,7 @@ export class SerialWatcher {
    * 用户点「刷新端口」按钮时走这里，不必等下一个 2 秒节拍。
    */
   async refresh(): Promise<SerialPortInfo[]> {
+    if (!this.timer) return this.start()
     await this.poll()
     return this.ports
   }

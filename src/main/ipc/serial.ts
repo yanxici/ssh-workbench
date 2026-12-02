@@ -11,7 +11,12 @@ import { getSerialWatcher } from '../transport/serialWatcherHolder'
  * 主动推 EVT_SERIAL_PORTS（见 main/index.ts 里的 watcher 接线）。
  */
 export function registerSerialIpc(): void {
-  handle(IPC.SERIAL_LIST, () => listSerialPorts())
+  handle(IPC.SERIAL_LIST, async (): Promise<SerialPortInfo[]> => {
+    const watcher = getSerialWatcher()
+    // 首次进入串口相关界面时按需拉起热插拔监听，避免纯 SSH 用户在启动期加载 serialport 并常驻轮询
+    if (watcher && !watcher.isRunning()) return watcher.start()
+    return listSerialPorts()
+  })
 
   /*
    * 刷新：除了返回最新列表，还顺手把 watcher 的指纹对齐。

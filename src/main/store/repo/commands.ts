@@ -9,7 +9,11 @@ import { JsonStore, dataDir } from '../jsonStore'
 
 const cmdStore = new JsonStore<Command[]>(join(dataDir(), 'commands.json'), () => [])
 
+/** 首次运行种子写入的在途 Promise：允许启动期不阻塞建窗，同时保证 listCommands 读到已落盘结果 */
+let seedInFlight: Promise<void> | null = null
+
 export async function listCommands(): Promise<Command[]> {
+  if (seedInFlight) await seedInFlight
   return cmdStore.read()
 }
 
@@ -182,7 +186,13 @@ export async function exportCommands(): Promise<Command[]> {
 }
 
 /** 首次运行时注入内置命令 */
-export async function seedCommandsIfNeeded(): Promise<void> {
-  if (await cmdStore.exists()) return
-  await cmdStore.write(buildSeedCommands())
+export function seedCommandsIfNeeded(): Promise<void> {
+  if (seedInFlight) return seedInFlight
+  seedInFlight = (async () => {
+    if (await cmdStore.exists()) return
+    await cmdStore.write(buildSeedCommands())
+  })().finally(() => {
+    seedInFlight = null
+  })
+  return seedInFlight
 }

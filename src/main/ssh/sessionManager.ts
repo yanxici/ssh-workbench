@@ -1,4 +1,4 @@
-import { Client, type ConnectConfig } from 'ssh2'
+import type { Client, ConnectConfig } from 'ssh2'
 import type {
   AppSettings,
   ConnKind,

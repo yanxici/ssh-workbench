@@ -2,20 +2,31 @@
  * 一次性跑完 scripts/ 下所有 verify-*.cjs，并给出汇总。
  *
  * 用法：
- *   node scripts/run-all-verify.cjs              # 跑全部
- *   node scripts/run-all-verify.cjs --only=ipc   # 只跑文件名含 ipc 的
- *   node scripts/run-all-verify.cjs --list       # 只列清单
+ *   node scripts/run-all-verify.cjs                  # 跑全部（默认四阶段安全并发）
+ *   node scripts/run-all-verify.cjs --serial         # 强制严格单线程串行（排障用）
+ *   node scripts/run-all-verify.cjs --jobs=6         # 调整纯 Node 并发数
+ *   node scripts/run-all-verify.cjs --electron-jobs=2 # 调整 Electron/CDP 并发数
+ *   node scripts/run-all-verify.cjs --only=ipc       # 只跑文件名含 ipc 的
+ *   node scripts/run-all-verify.cjs --list           # 只列清单
  *
  * 设计要点：
  *   1. 每个脚本独立子进程，互不污染环境（多个脚本会自己起 ssh2 server / 临时 userData）。
- *   2. 历史失败脚本已全部修复并纳入门禁（KNOWN_FAIL 为空，仍保留 --include-known-fail 兼容旧调用）。
- *   3. 需要 Electron 的脚本自动用 node_modules/electron 的二进制跑（app 对象只在 Electron 里存在）；
- *      verify-zip 需要先把 .tsc-verify 编译出来，这里自动补一步。
- *   4. 退出码：有任一条失败即 1，供 CI 直接使用。
+ *   2. 安全并发分四阶段（隔离 CPU 峰值，避免 Node/esbuild 抢占导致 CDP 时序抖动）：
+ *      - 阶段 1：先并行跑完只读 `.tsc-verify` 的 `NEEDS_TSC` 脚本；
+ *      - 阶段 2：纯 Node 单测池（默认 6 并发）与共用 `.tsc-verify/electron-stub.cjs` 的
+ *        6 个脚本（1 并发独立通道）并行；
+ *      - 阶段 3：Electron/CDP 脚本池（默认 2 并发，重型脚本按耗时降序优先排入避免长尾）；
+ *      - 阶段 4：会 `rmSync('.tsc-verify')`、触发 `electron-vite build`、或依赖全局
+ *        剪贴板 / 系统通知 / 桌面焦点的脚本最后严格逐一串行。
+ *   3. 历史失败脚本已全部修复并纳入门禁（KNOWN_FAIL 为空，仍保留 --include-known-fail 兼容旧调用）。
+ *   4. 需要 Electron 的脚本自动用 node_modules/electron 的二进制跑（app 对象只在 Electron 里存在）；
+ *      `NEEDS_TSC` 脚本依赖 `.tsc-verify`，这里自动补一步编译。
+ *   5. 退出码：有任一条失败即 1，供 CI 直接使用。
  */
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
-const { spawnSync } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 
 const ROOT = path.join(__dirname, '..')
 const SCRIPTS = path.join(ROOT, 'scripts')
@@ -39,7 +50,8 @@ const NEEDS_INTERACTIVE_DESKTOP = new Set(['verify-tabbar-os.cjs', 'verify-tabme
  * notify-e2e / split-e2e / trzsz-e2e）**不在此列**：它们不需要 electron 模块，
  * 只用全局 fetch + WebSocket 连 CDP，而本仓是 Electron 33（内置 Node 20），
  * 没有全局 WebSocket（Node 21+ 才有）——用 Electron 跑会直接
- * `ReferenceError: WebSocket is not defined`。交给裸 node（Node 24）跑。 */
+ * `ReferenceError: WebSocket is not defined`。交给裸 node（Node 24）跑。
+ */
 const NEEDS_ELECTRON = new Set([
   'verify-ipc-registration.cjs',
   'verify-zmodem-e2e.cjs',
@@ -53,6 +65,78 @@ const NEEDS_ELECTRON = new Set([
   // 用裸 node 跑会直接 `Cannot read properties of undefined (reading 'whenReady')`。
   'verify-xcmd-import.cjs'
 ])
+
+/**
+ * 虽然由裸 node 启动，但内部会 spawn Electron/CDP 实例的脚本。
+ * 纳入阶段 3 的 Electron 并发池统一限流，避免拉起过多 Chromium 实例导致超时抖动。
+ */
+const SPAWNS_ELECTRON = new Set([
+  'verify-conn-phase.cjs',
+  'verify-design-tokens.cjs',
+  'verify-experimental-flags.cjs',
+  'verify-highlight-e2e.cjs',
+  'verify-i18n-en.cjs',
+  'verify-motion.cjs',
+  'verify-panel-switch.cjs',
+  'verify-resume-ui.cjs',
+  'verify-split-e2e.cjs',
+  'verify-tabmenu-e2e.cjs',
+  'verify-taskbar-aumid.cjs',
+  'verify-theme-tw4.cjs',
+  'verify-trzsz-e2e.cjs',
+  'verify-webgl.cjs',
+  'verify-xterm6.cjs'
+])
+
+/**
+ * 共用 `.tsc-verify/electron-stub.cjs` 的脚本：彼此不能并发写同一个 stub 文件，
+ * 放进独立 1 并发通道即可（仍与其余无冲突纯 Node 脚本并行）。
+ */
+const SHARED_STUB_SERIAL = new Set([
+  'verify-batch-exec.cjs',
+  'verify-errors-reconnect.cjs',
+  'verify-serial.cjs',
+  'verify-session.cjs',
+  'verify-sftp-resume-e2e.cjs',
+  'verify-tunnel.cjs'
+])
+
+/**
+ * 必须放在最后独占串行的脚本：
+ * - verify-synonyms / verify-transfer-progress 会 rmSync 整个 `.tsc-verify` 目录；
+ * - verify-icon-bundle 会触发 electron-vite build 改写 `out/`；
+ * - verify-clipboard / verify-notify-e2e / OS 鼠标脚本依赖全局剪贴板或前台桌面状态。
+ */
+const EXCLUSIVE_SERIAL = new Set([
+  'verify-synonyms.cjs',
+  'verify-transfer-progress.cjs',
+  'verify-icon-bundle.cjs',
+  'verify-clipboard.cjs',
+  'verify-notify-e2e.cjs',
+  // 对面板切换耗时（<=100ms 空白 / <=700ms 内容）有严格毫秒阈值，避免与重型 Electron 测试并发争抢 CPU
+  'verify-panel-switch.cjs',
+  ...NEEDS_INTERACTIVE_DESKTOP
+])
+
+/** Electron 池内按典型耗时降序排在最前的重型脚本（LPT 调度，避免最慢任务落到尾部拉长总耗时） */
+const ELECTRON_HEAVY_ORDER = [
+  'verify-webgl.cjs',
+  'verify-zmodem-renderer.cjs',
+  'verify-panel-switch.cjs',
+  'verify-tabmenu-e2e.cjs',
+  'verify-highlight-e2e.cjs',
+  'verify-split-e2e.cjs',
+  'verify-trzsz-e2e.cjs',
+  'verify-xterm6.cjs',
+  'verify-resume-ui.cjs',
+  'verify-conn-phase.cjs',
+  'verify-theme-tw4.cjs',
+  'verify-experimental-flags.cjs',
+  'verify-i18n-en.cjs',
+  'verify-design-tokens.cjs',
+  'verify-motion.cjs',
+  'verify-taskbar-aumid.cjs'
+]
 
 /**
  * 需要先生成 .tsc-verify 编译产物。
@@ -76,19 +160,23 @@ const argv = process.argv.slice(2)
 const onlyArg = argv.find((a) => a.startsWith('--only='))
 const ONLY = onlyArg ? onlyArg.slice('--only='.length) : null
 const LIST_ONLY = argv.includes('--list')
+const SERIAL = argv.includes('--serial')
 const INCLUDE_KNOWN = argv.includes('--include-known-fail')
 const INCLUDE_OS_CLICK = argv.includes('--include-os-click')
 const IS_CI = process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true'
 const SKIP_OS_DESKTOP = IS_CI && !INCLUDE_OS_CLICK
 
-/**
- * 必须在最先跑的脚本。
- *
- * verify-synonyms.cjs:154 会 rmSync 整个 .tsc-verify 目录，而所有依赖编译产物的
- * 脚本都 require .tsc-verify 下的文件 —— 按字母序 synonyms 排在多数脚本之前，
- * 跑完就把产物删了，后续表现一律是 MODULE_NOT_FOUND。
- * 名单直接从 NEEDS_TSC 派生：手写清单漏一个就复现一次这个坑。
- */
+function parsePositiveInt(flag, fallback) {
+  const arg = argv.find((a) => a.startsWith(flag + '='))
+  if (!arg) return fallback
+  const n = Number(arg.slice(flag.length + 1))
+  return Number.isInteger(n) && n >= 1 ? n : fallback
+}
+
+const cpuCount = Math.max(2, os.cpus().length)
+const NODE_JOBS = SERIAL ? 1 : parsePositiveInt('--jobs', Math.min(6, Math.max(2, cpuCount - 1)))
+const ELECTRON_JOBS = SERIAL ? 1 : parsePositiveInt('--electron-jobs', 2)
+
 const RUN_FIRST = [...NEEDS_TSC]
 
 let files = fs
@@ -122,7 +210,9 @@ if (LIST_ONLY) {
         ? ' [tsc]'
         : NEEDS_INTERACTIVE_DESKTOP.has(f)
           ? ' [os-desktop]'
-          : ''
+          : EXCLUSIVE_SERIAL.has(f)
+            ? ' [serial]'
+            : ''
     console.log('  RUN   ' + f + tag)
   }
   console.log(`\n共 ${target.length} 个，跳过 ${skippedSet.size} 个`)
@@ -152,57 +242,147 @@ function runTscOnce() {
   return r.status === 0
 }
 
-if (skippedKnown.length) {
-  console.log(`跳过 ${skippedKnown.length} 个已知历史失败：${skippedKnown.join(', ')}`)
-  console.log('（用 --include-known-fail 可纳入）\n')
-}
-if (skippedDesktop.length) {
-  console.log(`跳过 ${skippedDesktop.length} 个无头 CI 不可用的桌面鼠标脚本：${skippedDesktop.join(', ')}`)
-  console.log('（用 --include-os-click 可强制纳入；等价 CDP 用例 verify-tabmenu-e2e.cjs 仍执行）\n')
-}
-
-if (!runTscOnce()) {
-  console.error('tsc 编译失败，verify-zip 无法运行')
-  process.exit(1)
-}
-
-const el = electronBin()
-const results = []
-
-for (const f of target) {
+/** 异步运行单个校验脚本，保持与旧串行模式完全一致的输出格式 */
+function runScript(f, el) {
   const needsEl = NEEDS_ELECTRON.has(f)
   if (needsEl && !el) {
     console.log(`  SKIP  ${f}  （找不到 Electron 二进制）`)
-    results.push({ file: f, ok: false, skipped: true, ms: 0 })
-    continue
+    return Promise.resolve({ file: f, ok: false, skipped: true, ms: 0, out: '' })
   }
-  const t0 = Date.now()
-  // ELECTRON_RUN_AS_NODE 会让 electron 退化成纯 Node（app 变 undefined），必须显式清掉
-  const env = { ...process.env }
-  delete env.ELECTRON_RUN_AS_NODE
 
-  const r = needsEl
-    ? spawnSync(el, [path.join('scripts', f)], { cwd: ROOT, env, stdio: 'pipe', encoding: 'utf8' })
-    : spawnSync(process.execPath, [path.join('scripts', f)], { cwd: ROOT, env, stdio: 'pipe', encoding: 'utf8' })
+  return new Promise((resolve) => {
+    const t0 = Date.now()
+    // ELECTRON_RUN_AS_NODE 会让 electron 退化成纯 Node（app 变 undefined），必须显式清掉
+    const env = { ...process.env }
+    delete env.ELECTRON_RUN_AS_NODE
 
-  const ms = Date.now() - t0
-  const ok = r.status === 0
-  results.push({ file: f, ok, ms, out: (r.stdout || '') + (r.stderr || '') })
-  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${f}  ${ms}ms`)
-  if (!ok) {
-    const text = ((r.stdout || '') + (r.stderr || '')).trim().split('\n')
-    const failLines = text.filter((l) => /\bFAIL\b/.test(l))
-    for (const line of failLines.slice(0, 15)) console.log('        [!] ' + line.trim())
-    for (const line of text.slice(-12)) console.log('        ' + line)
-  }
+    const cmd = needsEl ? el : process.execPath
+    const child = spawn(cmd, [path.join('scripts', f)], {
+      cwd: ROOT,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+
+    let out = ''
+    child.stdout.on('data', (chunk) => {
+      out += chunk.toString('utf8')
+    })
+    child.stderr.on('data', (chunk) => {
+      out += chunk.toString('utf8')
+    })
+
+    const finish = (ok) => {
+      const ms = Date.now() - t0
+      console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${f}  ${ms}ms`)
+      if (!ok) {
+        const text = out.trim().split('\n')
+        const failLines = text.filter((l) => /\bFAIL\b/.test(l))
+        for (const line of failLines.slice(0, 15)) console.log('        [!] ' + line.trim())
+        for (const line of text.slice(-12)) console.log('        ' + line)
+      }
+      resolve({ file: f, ok, skipped: false, ms, out })
+    }
+
+    child.on('error', (err) => {
+      out += '\n' + String(err)
+      finish(false)
+    })
+    child.on('close', (code) => {
+      finish(code === 0)
+    })
+  })
 }
 
-const failed = results.filter((r) => !r.ok && !r.skipped)
-const passed = results.filter((r) => r.ok)
-
-console.log(`\n=== 汇总：${passed.length} 通过 / ${failed.length} 失败 / ${results.filter((r) => r.skipped).length} 跳过 ===`)
-if (failed.length) {
-  console.log('失败清单：')
-  for (const f of failed) console.log('  - ' + f.file)
+async function runPool(list, concurrency, el, results) {
+  if (list.length === 0) return
+  let nextIdx = 0
+  const workers = Array.from({ length: Math.min(concurrency, list.length) }, async () => {
+    while (nextIdx < list.length) {
+      const f = list[nextIdx++]
+      const res = await runScript(f, el)
+      results.push(res)
+    }
+  })
+  await Promise.all(workers)
 }
-process.exit(failed.length === 0 ? 0 : 1)
+
+async function main() {
+  const suiteStart = Date.now()
+
+  if (skippedKnown.length) {
+    console.log(`跳过 ${skippedKnown.length} 个已知历史失败：${skippedKnown.join(', ')}`)
+    console.log('（用 --include-known-fail 可纳入）\n')
+  }
+  if (skippedDesktop.length) {
+    console.log(`跳过 ${skippedDesktop.length} 个无头 CI 不可用的桌面鼠标脚本：${skippedDesktop.join(', ')}`)
+    console.log('（用 --include-os-click 可强制纳入；等价 CDP 用例 verify-tabmenu-e2e.cjs 仍执行）\n')
+  }
+
+  if (!runTscOnce()) {
+    console.error('tsc 编译失败，verify-zip 无法运行')
+    process.exit(1)
+  }
+
+  const el = electronBin()
+  const results = []
+
+  if (SERIAL) {
+    console.log(`[调度] 串行模式（共 ${target.length} 个脚本）`)
+    await runPool(target, 1, el, results)
+  } else {
+    const phase1Tsc = target.filter((f) => NEEDS_TSC.has(f))
+    const phase4Exclusive = target.filter((f) => EXCLUSIVE_SERIAL.has(f) && !NEEDS_TSC.has(f))
+    const middle = target.filter((f) => !NEEDS_TSC.has(f) && !EXCLUSIVE_SERIAL.has(f))
+
+    const phase2SharedStub = middle.filter((f) => SHARED_STUB_SERIAL.has(f))
+    const phase3Electron = middle
+      .filter((f) => !SHARED_STUB_SERIAL.has(f) && (NEEDS_ELECTRON.has(f) || SPAWNS_ELECTRON.has(f)))
+      .sort((a, b) => {
+        const ia = ELECTRON_HEAVY_ORDER.indexOf(a)
+        const ib = ELECTRON_HEAVY_ORDER.indexOf(b)
+        const ra = ia === -1 ? 999 : ia
+        const rb = ib === -1 ? 999 : ib
+        return ra !== rb ? ra - rb : a.localeCompare(b)
+      })
+    const phase2Node = middle.filter(
+      (f) => !SHARED_STUB_SERIAL.has(f) && !NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f)
+    )
+
+    console.log(
+      `[调度] 安全并发（Node=${NODE_JOBS}，Electron=${ELECTRON_JOBS}；阶段1(tsc)=${phase1Tsc.length}，阶段2(node)=${phase2Node.length}+${phase2SharedStub.length}，阶段3(electron)=${phase3Electron.length}，阶段4(独占)=${phase4Exclusive.length}）`
+    )
+
+    // 阶段 1：只读 `.tsc-verify` 的编译产物校验
+    await runPool(phase1Tsc, NODE_JOBS, el, results)
+
+    // 阶段 2：纯 Node 池 + 共享 stub 单通道（与 Electron 池分阶段，避免 esbuild/tsc 峰值拖慢 CDP 时序）
+    await Promise.all([
+      runPool(phase2Node, NODE_JOBS, el, results),
+      runPool(phase2SharedStub, 1, el, results)
+    ])
+
+    // 阶段 3：Electron/CDP 池（默认 2 并发，LPT 降序启动）
+    await runPool(phase3Electron, ELECTRON_JOBS, el, results)
+
+    // 阶段 4：独占串行（删 .tsc-verify / 重建 out/ / 系统剪贴板 / 系统通知 / 桌面点击）
+    await runPool(phase4Exclusive, 1, el, results)
+  }
+
+  const failed = results.filter((r) => !r.ok && !r.skipped)
+  const passed = results.filter((r) => r.ok)
+  const totalSec = ((Date.now() - suiteStart) / 1000).toFixed(1)
+
+  console.log(
+    `\n=== 汇总：${passed.length} 通过 / ${failed.length} 失败 / ${results.filter((r) => r.skipped).length} 跳过（总耗时 ${totalSec}s）===`
+  )
+  if (failed.length) {
+    console.log('失败清单：')
+    for (const f of failed) console.log('  - ' + f.file)
+  }
+  process.exit(failed.length === 0 ? 0 : 1)
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

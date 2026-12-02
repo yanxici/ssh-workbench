@@ -3,7 +3,7 @@ import { existsSync, promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import iconv from 'iconv-lite'
+import { loadIconv } from '../util/iconvLoader'
 import type {
   RemoteFile,
   RemoteText,
@@ -401,7 +401,7 @@ function detectTextEncoding(buf: Buffer): { content: string; encoding: TextEncod
   }
   // GB18030 是 GBK/GB2312 的超集，中文 Windows 上的配置文件基本都是它
   try {
-    const content = iconv.decode(buf, 'gb18030')
+    const content = loadIconv().decode(buf, 'gb18030')
     // 解出来还带替换字符说明也不是 GB18030，别硬认
     if (!content.includes('�')) return { content, encoding: 'gb18030' }
   } catch {
@@ -427,7 +427,7 @@ function encodeText(content: string, encoding: TextEncoding): Buffer {
     buf.swap16()
     return Buffer.concat([Buffer.from([0xfe, 0xff]), buf])
   }
-  return iconv.encode(content, 'gb18030')
+  return loadIconv().encode(content, 'gb18030')
 }
 
 /** 唤醒所有挂在暂停点上的等待者 */

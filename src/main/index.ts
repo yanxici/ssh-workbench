@@ -5,14 +5,14 @@ import { is, optimizer } from '@electron-toolkit/utils'
 import { IPC } from '@shared/ipc'
 import type { TerminalRenderer } from '@shared/types'
 import { registerAllIpc } from './ipc'
-import { getSettings, seedCommandsIfNeeded } from './store/repository'
+import { getSettings, listConnections, seedCommandsIfNeeded } from './store/repository'
 import { updateSettings } from './app/settingsService'
 import { batchRunner } from './ssh/batchExec'
 import { diagnosticsRunner } from './ssh/diagnostics'
 import { firmwareOps } from './ssh/firmware'
 import { metricsSampler } from './ssh/metrics'
 import { netScanner } from './ssh/netScan'
-import { initUpdater } from './updater'
+import { initUpdater, registerDeferredUpdaterInit } from './updater'
 import { tftpServer } from './tftp/server'
 import { sessionManager } from './ssh/sessionManager'
 import { recorder } from './ssh/recorder'
@@ -124,7 +124,7 @@ app.commandLine.appendSwitch('disk-cache-size', '1')
 /** 冒烟自检：--smoke / SSHW_SMOKE=1 启动 → 渲染完成后截图 → 写结果文件（userData + cwd 双落盘）→ 退出 */
 
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 812,
@@ -208,6 +208,7 @@ function createWindow(): void {
   if (process.argv.includes('--smoke') || process.env.SSHW_SMOKE === '1') {
     void import('./smoke').then((m) => m.runSmoke(win))
   }
+  return win
 }
 
 /* ------------------------------------------------------------------ *
@@ -229,7 +230,7 @@ if (!gotLock) {
     }
   })
 
-  void app.whenReady().then(async () => {
+  void app.whenReady().then(() => {
     log('app ready')
     bootLog('app ready')
     const appliedAumid = configureWindowsAppUserModelId()
@@ -269,9 +270,15 @@ if (!gotLock) {
     // 无边框自绘标题栏：去掉默认菜单（菜单的加速键也一并不存在，属预期）
     Menu.setApplicationMenu(null)
 
-    await seedCommandsIfNeeded()
-    log('seed commands done')
-    bootLog('seed commands done')
+    // 首次运行的命令种子改为并发执行、不阻塞建窗；listCommands() 会等待在途种子完成，无竞态
+    void seedCommandsIfNeeded()
+      .then(() => {
+        log('seed commands done')
+        bootLog('seed commands done')
+      })
+      .catch((err) => {
+        console.error('[main] seed commands failed:', err)
+      })
 
     sessionManager.setHandlers({
       onData: (sessionId, data, raw) =>
@@ -420,13 +427,12 @@ if (!gotLock) {
     bootLog('ipc registered')
 
     /*
-     * 串口热插拔监听。
+     * 串口热插拔监听：只先挂好实例引用，不把 serialport 的原生加载（~290ms）堵在 createWindow() 之前。
      *
-     * 启动时机放在 IPC 注册之后：watcher 的第一次枚举是异步的，若在注册前
-     * 完成，渲染层还没订阅 EVT_SERIAL_PORTS，首次通知会丢。
-     *
-     * 失败不阻塞启动：串口是可选能力，监听起不来（原生模块缺失等）时
-     * SSH 全流程必须照常可用。
+     * 实际启动时机分两条路：
+     *   1. 窗口加载完成并空闲 1.5s 后，若用户配置表里存在串口连接，再自动启动后台热插拔轮询；
+     *   2. 纯 SSH 用户在点开连接编辑器 / 刷新串口列表时由 ipc/serial.ts 按需拉起。
+     * 这样既不耽误串口设备的自动恢复，也不让纯 SSH 用户承担 ~290ms 冷启动与常驻轮询开销。
      */
     const serialWatcher = new SerialWatcher({
       onPorts: (ports) => {
@@ -436,41 +442,52 @@ if (!gotLock) {
       }
     })
     setSerialWatcher(serialWatcher)
-    void serialWatcher
-      .start()
-      .then((ports) => log(`serial watcher started, ${ports.length} port(s)`))
-      .catch((err) => log(`serial watcher failed: ${String(err)}`))
 
-    createWindow()
+    const runUpdaterInit = async (): Promise<void> => {
+      try {
+        const settings = await getSettings()
+        initUpdater({
+          log,
+          broadcast: (status) => {
+            sendToMainWindow(IPC.EVT_UPDATE_STATUS, status)
+          },
+          autoCheck: settings.update?.autoCheck !== false,
+          autoDownload: settings.update?.autoDownload === true,
+          proxyUrl: settings.update?.proxyUrl,
+          mirror: settings.update?.mirror,
+          // 窗口就绪后再延迟 1.5s 初始化，把剩余等待对齐到约 8s 首次检查
+          initialDelayMs: 6500
+        })
+        bootLog('updater initialized')
+      } catch (err) {
+        log('[updater] init failed:', err instanceof Error ? err.message : String(err))
+        bootLog('updater init failed')
+      }
+    }
+    registerDeferredUpdaterInit(runUpdaterInit)
+
+    const win = createWindow()
     log('window created')
     bootLog('window created')
 
     /*
-     * 应用内更新。
-     *
-     * 放在 createWindow 之后：更新状态要用 win.webContents.send 推送，
-     * 窗口还没建时 broadcast 全是空操作。而首轮检查本身又延后若干秒
-     * （见 initUpdater 的 initialDelayMs），等渲染层订阅完再推，不会丢事件。
-     *
-     * 配置全部读用户设置，读失败就按默认值走 —— 更新不该成为启动的阻塞项。
+     * 非首屏后台初始化统一挪到渲染层首次加载完成后再延后执行，
+     * 避免 electron-updater 与 serialport 的加载与首屏渲染争抢主线程与磁盘 I/O。
      */
-    try {
-      const settings = await getSettings()
-      initUpdater({
-        log,
-        broadcast: (status) => {
-          sendToMainWindow(IPC.EVT_UPDATE_STATUS, status)
-        },
-        autoCheck: settings.update?.autoCheck !== false,
-        autoDownload: settings.update?.autoDownload === true,
-        proxyUrl: settings.update?.proxyUrl,
-        mirror: settings.update?.mirror
-      })
-      bootLog('updater initialized')
-    } catch (err) {
-      log('[updater] init failed:', err instanceof Error ? err.message : String(err))
-      bootLog('updater init failed')
-    }
+    win.webContents.once('did-finish-load', () => {
+      const deferredTimer = setTimeout(() => {
+        void runUpdaterInit()
+        void listConnections()
+          .then((conns) => {
+            if (!conns.some((c) => c.kind === 'serial')) return
+            return serialWatcher
+              .start()
+              .then((ports) => log(`serial watcher started, ${ports.length} port(s)`))
+          })
+          .catch((err) => log(`serial watcher failed: ${String(err)}`))
+      }, 1500)
+      deferredTimer.unref?.()
+    })
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

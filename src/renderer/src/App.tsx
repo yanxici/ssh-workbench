@@ -6,7 +6,7 @@ import type { Command, ConnectionInput } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useCommandStore } from '@/stores/commandStore'
-import { feedZmodem, isZmodemAttached } from '@/lib/zmodem'
+import { feedZmodem, isZmodemAttached } from '@/lib/zmodemDispatch'
 import { hasOpenOverlay, overlayDepth } from '@/lib/overlayKeys'
 import { clearSession as clearHighlight, writeSessionData } from '@/lib/highlightRuntime'
 import {
@@ -125,10 +125,16 @@ function focusSiblingPane(dir: 'left' | 'right' | 'up' | 'down'): boolean {
  * 终端宽了但「边看主机名边点命令」要来回切视图。现在左侧只留一个可切换的
  * 导航栏，命令栏常驻右侧 —— 两者本来就是并行信息。
  */
+declare const __ZM_TEST__: boolean | undefined
+
 export function App(): React.JSX.Element {
   // 全局错误上报只需装一次；放在最外层组件的挂载期
   useEffect(() => {
     installErrorReporter()
+    // 仅无头 ZMODEM 验证构建（ZM_TEST=1）下提前挂载 window.__zm_test，生产构建由常量折叠剔除
+    if (typeof __ZM_TEST__ !== 'undefined' && __ZM_TEST__) {
+      void import('@/lib/zmodem')
+    }
     return prefetchTerminalChunkIdle()
   }, [])
 

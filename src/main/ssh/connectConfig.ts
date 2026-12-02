@@ -1,15 +1,14 @@
-import {
+import type {
   Client,
-  type CipherAlgorithm,
-  type ClientChannel,
-  type ConnectConfig,
-  type KexAlgorithm,
-  type MacAlgorithm,
-  type ServerHostKeyAlgorithm
+  CipherAlgorithm,
+  ClientChannel,
+  ConnectConfig,
+  KexAlgorithm,
+  MacAlgorithm,
+  ServerHostKeyAlgorithm
 } from 'ssh2'
 import { createHash, getCiphers, getDiffieHellman, getHashes } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
@@ -17,6 +16,7 @@ import type { AppSettings, AuthType, ProxyConfig } from '@shared/types'
 import { getKnownHost, upsertKnownHost } from '../store/repository'
 import type { PlainSecret } from '../store/vault'
 import { openProxySocket } from '../util/proxySockets'
+import { loadSsh2, loadSsh2Constants } from './ssh2Loader'
 
 /**
  * 连接配置构建与建连原语 —— 会话管理（sessionManager）与「测试连接」共用。
@@ -59,11 +59,13 @@ function supportsModp2(): boolean {
   }
 }
 
-const LEGACY_KEX_EXTRA: KexAlgorithm[] = [
-  'diffie-hellman-group-exchange-sha1',
-  'diffie-hellman-group14-sha1',
-  ...(supportsModp2() ? (['diffie-hellman-group1-sha1'] as KexAlgorithm[]) : [])
-]
+function legacyKexExtra(): KexAlgorithm[] {
+  return [
+    'diffie-hellman-group-exchange-sha1',
+    'diffie-hellman-group14-sha1',
+    ...(supportsModp2() ? (['diffie-hellman-group1-sha1'] as KexAlgorithm[]) : [])
+  ]
+}
 const LEGACY_HOSTKEY_EXTRA: ServerHostKeyAlgorithm[] = ['ssh-dss']
 const LEGACY_CIPHER_EXTRA: CipherAlgorithm[] = [
   'aes256-cbc',
@@ -155,7 +157,7 @@ function buildFallbackLegacyAlgorithms(): {
       'diffie-hellman-group16-sha512',
       'diffie-hellman-group17-sha512',
       'diffie-hellman-group18-sha512',
-      ...LEGACY_KEX_EXTRA
+      ...legacyKexExtra()
     ],
     serverHostKey: [
       'ssh-ed25519',
@@ -192,15 +194,16 @@ function buildFallbackLegacyAlgorithms(): {
   }
 }
 
-function buildLegacyAlgorithms(): {
+type LegacyAlgorithms = {
   kex: KexAlgorithm[]
   serverHostKey: ServerHostKeyAlgorithm[]
   cipher: CipherAlgorithm[]
   hmac: MacAlgorithm[]
-} {
+}
+
+function buildLegacyAlgorithms(): LegacyAlgorithms {
   try {
-    const req = createRequire(__filename)
-    const c = req('ssh2/lib/protocol/constants') as Partial<Ssh2ProtocolConstants>
+    const c = loadSsh2Constants() as Partial<Ssh2ProtocolConstants>
     if (
       Array.isArray(c.DEFAULT_KEX) &&
       Array.isArray(c.SUPPORTED_KEX) &&
@@ -212,7 +215,7 @@ function buildLegacyAlgorithms(): {
       Array.isArray(c.SUPPORTED_MAC)
     ) {
       return {
-        kex: mergeWithLegacy(c.DEFAULT_KEX, c.SUPPORTED_KEX, LEGACY_KEX_EXTRA),
+        kex: mergeWithLegacy(c.DEFAULT_KEX, c.SUPPORTED_KEX, legacyKexExtra()),
         serverHostKey: mergeWithLegacy(c.DEFAULT_SERVER_HOST_KEY, c.SUPPORTED_SERVER_HOST_KEY, LEGACY_HOSTKEY_EXTRA),
         cipher: mergeWithLegacy(c.DEFAULT_CIPHER, c.SUPPORTED_CIPHER, LEGACY_CIPHER_EXTRA),
         hmac: mergeWithLegacy(c.DEFAULT_MAC, c.SUPPORTED_MAC, LEGACY_HMAC_EXTRA)
@@ -224,12 +227,42 @@ function buildLegacyAlgorithms(): {
   return buildFallbackLegacyAlgorithms()
 }
 
-export const LEGACY_ALGORITHMS: {
-  kex: KexAlgorithm[]
-  serverHostKey: ServerHostKeyAlgorithm[]
-  cipher: CipherAlgorithm[]
-  hmac: MacAlgorithm[]
-} = buildLegacyAlgorithms()
+/**
+ * 首次访问任意字段时才按需加载 ssh2 协议常量并就地物化为普通数组属性：
+ * 保持导出对象引用恒定（兼容 === 比较与 JSON 序列化），同时避免冷启动阶段
+ * 同步加载 ssh2/lib/protocol/constants 与 modp2 探测。
+ */
+function createLazyLegacyAlgorithms(): LegacyAlgorithms {
+  const target = {} as LegacyAlgorithms
+  let materialized = false
+  const materialize = (): LegacyAlgorithms => {
+    if (!materialized) {
+      materialized = true
+      const built = buildLegacyAlgorithms()
+      for (const key of ['kex', 'serverHostKey', 'cipher', 'hmac'] as const) {
+        Object.defineProperty(target, key, {
+          value: built[key],
+          enumerable: true,
+          configurable: true,
+          writable: true
+        })
+      }
+    }
+    return target
+  }
+  for (const key of ['kex', 'serverHostKey', 'cipher', 'hmac'] as const) {
+    Object.defineProperty(target, key, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        return materialize()[key]
+      }
+    })
+  }
+  return target
+}
+
+export const LEGACY_ALGORITHMS: LegacyAlgorithms = createLazyLegacyAlgorithms()
 
 /**
  * 判断一条建连报错是否是「算法协商失败」。
@@ -259,6 +292,7 @@ export function connectClient(
   onBanner?: (banner: string) => void
 ): Promise<Client> {
   return new Promise((resolve, reject) => {
+    const { Client } = loadSsh2()
     const client = new Client()
     let settled = false
 
@@ -423,6 +457,7 @@ function probeOnce(
   legacy: boolean
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
+    const { Client } = loadSsh2()
     const client = new Client()
     let fingerprint: string | null = null
     let settled = false

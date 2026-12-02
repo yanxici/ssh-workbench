@@ -1,14 +1,24 @@
 import type * as React from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Connection, ConnectionInput } from '@shared/types'
 import { useLayoutStore, type ActivityView } from '@/stores/layoutStore'
 import { useSessionById, useSessionStore } from '@/stores/sessionStore'
 import { ConnectionSidebar } from '@/components/connections/ConnectionSidebar'
-import { HistoryPanel } from '@/components/panels/HistoryPanel'
-import { SessionLogsPanel } from '@/components/panels/SessionLogsPanel'
-import { TunnelPanel } from '@/components/panels/TunnelPanel'
-import { FileExplorer } from '@/components/files/FileExplorer'
 import { useI18n } from '@/i18n'
+
+// 非默认侧栏视图按需拆包：首屏默认在连接视图，文件/历史/日志/隧道只在首次切入时加载
+const HistoryPanel = lazy(() =>
+  import('@/components/panels/HistoryPanel').then((m) => ({ default: m.HistoryPanel }))
+)
+const SessionLogsPanel = lazy(() =>
+  import('@/components/panels/SessionLogsPanel').then((m) => ({ default: m.SessionLogsPanel }))
+)
+const TunnelPanel = lazy(() =>
+  import('@/components/panels/TunnelPanel').then((m) => ({ default: m.TunnelPanel }))
+)
+const FileExplorer = lazy(() =>
+  import('@/components/files/FileExplorer').then((m) => ({ default: m.FileExplorer }))
+)
 
 /**
  * 左侧导航面板（默认 280px，可折叠、可拖拽改宽）。
@@ -89,15 +99,35 @@ export function SideNav({
       {mounted.includes('files') &&
         pane(
           'files',
-          <FileExplorer
-            session={activeSession}
-            onBrowseSessions={() => setActivityView('connections')}
-          />
+          <Suspense fallback={null}>
+            <FileExplorer
+              session={activeSession}
+              onBrowseSessions={() => setActivityView('connections')}
+            />
+          </Suspense>
         )}
 
-      {mounted.includes('history') && pane('history', <HistoryPanel />)}
-      {mounted.includes('logs') && pane('logs', <SessionLogsPanel />)}
-      {mounted.includes('tunnels') && pane('tunnels', <TunnelPanel />)}
+      {mounted.includes('history') &&
+        pane(
+          'history',
+          <Suspense fallback={null}>
+            <HistoryPanel />
+          </Suspense>
+        )}
+      {mounted.includes('logs') &&
+        pane(
+          'logs',
+          <Suspense fallback={null}>
+            <SessionLogsPanel />
+          </Suspense>
+        )}
+      {mounted.includes('tunnels') &&
+        pane(
+          'tunnels',
+          <Suspense fallback={null}>
+            <TunnelPanel />
+          </Suspense>
+        )}
     </aside>
   )
 }

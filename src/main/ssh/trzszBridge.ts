@@ -1,6 +1,20 @@
 import { randomUUID } from 'node:crypto'
-import { TrzszFilter } from 'trzsz'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import type { TrzszFilter } from 'trzsz'
 import type { TransferRecord, TrzszTransferState } from '@shared/types'
+
+type TrzszModule = typeof import('trzsz')
+let cachedTrzsz: TrzszModule | null = null
+
+/** 仅在实际命中 trzsz 握手或主动发起 trzsz 上传时才加载 trzsz 协议库 */
+function loadTrzsz(): TrzszModule {
+  if (cachedTrzsz) return cachedTrzsz
+  const req = createRequire(typeof __filename === 'string' ? __filename : join(process.cwd(), 'package.json'))
+  const name = 'trzsz'
+  cachedTrzsz = req(name) as TrzszModule
+  return cachedTrzsz
+}
 
 /**
  * trzsz（trz / tsz）文件传输的主进程桥接。
@@ -215,6 +229,7 @@ class TrzszSession {
     columns: number,
     private readonly onIdle: () => void
   ) {
+    const { TrzszFilter } = loadTrzsz()
     this.filter = new TrzszFilter({
       writeToTerminal: (output) => this.onWrite(asText(output)),
       sendToServer: (input) => this.hooks.sendToServer(input),

@@ -25,10 +25,58 @@
 
 import { app, shell, session } from 'electron'
 import { readdirSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { autoUpdater, CancellationToken, type UpdateInfo } from 'electron-updater'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import type { AppUpdater, CancellationToken, UpdateInfo } from 'electron-updater'
 import type { UpdatePhase, UpdateStatus } from '@shared/types'
 import { recordError } from './store/errorLog'
+
+type ElectronUpdaterModule = typeof import('electron-updater')
+let cachedUpdaterMod: ElectronUpdaterModule | null = null
+
+/**
+ * 懒加载 electron-updater。
+ *
+ * `electron-updater` 依赖链较重，冷启动同步 require 耗时约 730ms、常驻内存增加约 10MB。
+ * 应用内更新检查本就在窗口就绪数秒后才触发，延迟到真正初始化时再 require 可将开销移出启动路径。
+ */
+function loadElectronUpdater(): ElectronUpdaterModule {
+  if (cachedUpdaterMod) return cachedUpdaterMod
+  const req = createRequire(typeof __filename === 'string' ? __filename : join(process.cwd(), 'package.json'))
+  const name = 'electron-updater'
+  cachedUpdaterMod = req(name) as ElectronUpdaterModule
+  return cachedUpdaterMod
+}
+
+function getAutoUpdater(): AppUpdater {
+  return loadElectronUpdater().autoUpdater
+}
+
+let deferredInitFn: (() => Promise<void>) | null = null
+let deferredInitPromise: Promise<void> | null = null
+
+/**
+ * 登记延迟初始化器：启动时把 initUpdater 挪到窗口渲染完成之后，若用户在此期间
+ * 主动点「检查更新」，checkForUpdates 会立刻触发并等待它完成初始化。
+ */
+export function registerDeferredUpdaterInit(fn: () => Promise<void>): void {
+  deferredInitFn = fn
+}
+
+async function ensureDeferredInit(): Promise<void> {
+  if (initialized) return
+  if (deferredInitPromise) {
+    await deferredInitPromise
+    return
+  }
+  if (!deferredInitFn) return
+  const fn = deferredInitFn
+  deferredInitFn = null
+  deferredInitPromise = fn().finally(() => {
+    deferredInitPromise = null
+  })
+  await deferredInitPromise
+}
 import {
   GITHUB_OWNER,
   GITHUB_REPO,
@@ -414,6 +462,7 @@ async function resolveChannel(spec: UpdateCandidateSpec): Promise<ResolvedChanne
 }
 
 function applyResolvedChannel(resolved: ResolvedChannel): void {
+  const autoUpdater = getAutoUpdater()
   autoUpdater.disableDifferentialDownload = resolved.disableDifferentialDownload
   autoUpdater.setFeedURL(resolved.feed)
   log(
@@ -435,6 +484,7 @@ export function getUpdateStatus(): UpdateStatus {
 
 /** 主动检查（force=true 时即便之前已判定「最新」也重查一次） */
 export async function checkForUpdates(force = false): Promise<UpdateStatus> {
+  await ensureDeferredInit()
   if (!initialized) {
     log('[updater] not initialized, skip check')
     return getUpdateStatus()
@@ -480,7 +530,7 @@ export async function checkForUpdates(force = false): Promise<UpdateStatus> {
         probingContext = { label: spec.label, fallbackNotes: resolved.fallbackNotes }
         activeCheckGen = myGen
 
-        const result = await autoUpdater.checkForUpdates()
+        const result = await getAutoUpdater().checkForUpdates()
         if (!initialized || myGen !== checkGen) return getUpdateStatus()
         if (!result) {
           // updater 在「已禁用」时返回 null（如未打包且没开 forceDevUpdateConfig）
@@ -557,6 +607,7 @@ export async function downloadUpdate(): Promise<UpdateStatus> {
 
   cancelDownload()
   const gen = downloadGen
+  const { autoUpdater, CancellationToken } = loadElectronUpdater()
   downloadToken = new CancellationToken()
   const token = downloadToken
   setPhase('downloading', { percent: 0, transferred: 0, total: undefined, error: undefined })
@@ -681,7 +732,7 @@ export function quitAndInstall(): void {
   // 有正在跑的 SSH 会话时也照常退出：用户点的就是这个按钮，
   // 预期明确。会话日志已落盘，重连由应用重新打开时处理。
   try {
-    autoUpdater.quitAndInstall(false, true)
+    getAutoUpdater().quitAndInstall(false, true)
   } catch (err) {
     fail(err)
   }
@@ -754,7 +805,8 @@ export function initUpdater(options: InitUpdaterOptions): () => void {
 
   if (initialized) return () => undefined
   initialized = true
-  type UpdateEvent = Parameters<typeof autoUpdater.on>[0]
+  const autoUpdater = getAutoUpdater()
+  type UpdateEvent = Parameters<AppUpdater['on']>[0]
   const bound: Array<[UpdateEvent, (...args: never[]) => void]> = []
 
   if (DEV_ENABLED && !app.isPackaged) {

@@ -1,9 +1,8 @@
 import type * as React from 'react'
-import { Suspense, useEffect, useRef, type DragEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, type DragEvent } from 'react'
 import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
 import { LazyTerminalView as TerminalView, loadTerminalChunk } from '@/lib/terminalChunk'
-import { ZmodemOverlay } from '@/components/terminal/ZmodemOverlay'
 import { useSplitStore } from '@/stores/splitStore'
 import { WelcomeQuickLaunch } from './WelcomeQuickLaunch'
 import { isNestedPane } from '@/lib/paneRegistry'
@@ -15,6 +14,10 @@ import {
   type PaneNode,
   type PaneRect
 } from '@/lib/paneTree'
+
+const ZmodemOverlay = lazy(() =>
+  import('@/components/terminal/ZmodemOverlay').then((m) => ({ default: m.ZmodemOverlay }))
+)
 
 /**
  * 主工作区：终端 / 编辑器的容器。
@@ -328,9 +331,13 @@ export function MainWorkspace({
       )}
 
       {/*
-        * ZMODEM 传输确认与进度（跟随当前活动会话）
+        * ZMODEM 传输确认与进度（跟随当前活动会话；无会话时不拉取 zmodem chunk）
         */}
-      <ZmodemOverlay />
+      {tabs.length > 0 && (
+        <Suspense fallback={null}>
+          <ZmodemOverlay />
+        </Suspense>
+      )}
     </main>
   )
 }

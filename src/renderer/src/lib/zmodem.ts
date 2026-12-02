@@ -53,6 +53,7 @@ import {
 // 这个文件跑无头回归，那里只配了 @shared 一个别名，@/ 会直接解析失败
 import { uid } from './utils'
 import { reportZmodemRecord } from './zmodemRecord'
+import { registerZmodemDispatch } from './zmodemDispatch'
 import { tNow } from '../i18n/core'
 
 /** 传输方向：send = 本机发给远端（对端 rz）；receive = 远端发给本机（对端 sz） */
@@ -2859,6 +2860,12 @@ declare global {
     }
   }
 }
+
+// 模块就绪后向 App.tsx 的轻桥注册，使入口包无需静态依赖本模块与 zmodem.js
+registerZmodemDispatch({
+  isAttached: isZmodemAttached,
+  feed: feedZmodem
+})
 
 if (ZM_TEST_ENABLED && typeof window !== 'undefined') {
   window.__zm_test = {
