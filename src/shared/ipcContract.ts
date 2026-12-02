@@ -43,6 +43,7 @@ import type {
   ErrorEntry,
   ErrorLogStats,
   ExportCommandsResult,
+  ExportHighlightRulesResult,
   ExternalImportPreview,
   ExternalImportResult,
   ExternalImportSource,
@@ -50,8 +51,10 @@ import type {
   FirmwareLogEvent,
   FirmwareUpgradeResult,
   FirmwareVerifyResult,
+  HighlightRule,
   HistoryFilter,
   ImportCommandsResult,
+  ImportHighlightRulesResult,
   KnownHostInfo,
   KnownHostProbe,
   LatencyEvent,
@@ -301,6 +304,8 @@ export interface IpcInvokeContract {
   'settings:get': { args: []; result: AppSettings }
   'settings:set': { args: [Partial<AppSettings>]; result: AppSettings }
   'store:paths': { args: []; result: StorePaths }
+  'highlight:export': { args: [HighlightRule[]]; result: ExportHighlightRulesResult }
+  'highlight:import': { args: []; result: ImportHighlightRulesResult }
   'known:list': { args: []; result: KnownHostInfo[] }
   'known:delete': { args: [string]; result: void }
   'known:probe': { args: [string, number]; result: KnownHostProbe }

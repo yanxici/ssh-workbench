@@ -219,7 +219,8 @@ const STRUCTURAL: Partial<Record<IpcInvokeChannel, Guard>> = {
   'conn:update-tags': (args) =>
     args[2] === undefined || args[2] === 'add' || args[2] === 'remove' || args[2] === 'replace'
       ? null
-      : '标签模式必须是 add/remove/replace'
+      : '标签模式必须是 add/remove/replace',
+  'highlight:export': (args) => (Array.isArray(args[0]) ? null : '导出的规则必须是数组')
 }
 
 export function validateIpcArgs(channel: IpcInvokeChannel, args: unknown[]): string | null {

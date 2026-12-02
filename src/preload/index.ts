@@ -32,6 +32,7 @@ import type {
   ErrorEntry,
   ErrorLogStats,
   ExportCommandsResult,
+  ExportHighlightRulesResult,
   ExternalImportPreview,
   ExternalImportResult,
   ExternalImportSource,
@@ -39,8 +40,10 @@ import type {
   FirmwareLogEvent,
   FirmwareUpgradeResult,
   FirmwareVerifyResult,
+  HighlightRule,
   HistoryFilter,
   ImportCommandsResult,
+  ImportHighlightRulesResult,
   IpcResult,
   KnownHostInfo,
   KnownHostProbe,
@@ -296,7 +299,11 @@ export const api = {
     get: (): Promise<IpcResult<AppSettings>> => invoke(IPC.SETTINGS_GET),
     set: (patch: Partial<AppSettings>): Promise<IpcResult<AppSettings>> =>
       invoke(IPC.SETTINGS_SET, patch),
-    paths: (): Promise<IpcResult<StorePaths>> => invoke(IPC.STORE_PATHS)
+    paths: (): Promise<IpcResult<StorePaths>> => invoke(IPC.STORE_PATHS),
+    exportHighlight: (rules: HighlightRule[]): Promise<IpcResult<ExportHighlightRulesResult>> =>
+      invoke(IPC.HIGHLIGHT_EXPORT, rules),
+    importHighlight: (): Promise<IpcResult<ImportHighlightRulesResult>> =>
+      invoke(IPC.HIGHLIGHT_IMPORT)
   },
 
   knownHosts: {

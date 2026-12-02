@@ -101,6 +101,8 @@ export const IPC = {
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
   STORE_PATHS: 'store:paths',
+  HIGHLIGHT_EXPORT: 'highlight:export',
+  HIGHLIGHT_IMPORT: 'highlight:import',
 
   /* ---------------- 已知主机指纹 ---------------- */
   KNOWN_HOSTS_LIST: 'known:list',

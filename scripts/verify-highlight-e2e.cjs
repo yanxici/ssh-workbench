@@ -301,6 +301,41 @@ async function main() {
   const panel = await p.evaluate('(() => document.body.innerText.slice(0, 6000))()')
   check('设置面板出现「输出高亮」分区', String(panel).includes('输出高亮'), String(panel).slice(0, 120))
   check('试匹配框可见', String(panel).includes('试匹配'), null)
+  check('导入/导出按钮可见', String(panel).includes('导入') && String(panel).includes('导出'), null)
+
+  /* ---------- 删除按钮热区与颜色选择器溢出校验 ----------
+   * 回归点：Chromium 中 input[type="color"] 有约 44-50px 固有宽度，未设 w-full h-full 与
+   * 父级 overflow-hidden 时透明热区向右溢出，盖住删除按钮的左侧与中心（仅右下角可点）。 */
+  const hitProbe = await p.evaluate('(() => {' +
+    ' const del = document.querySelector("[data-highlight-delete]");' +
+    ' if (!del) return { found: false };' +
+    ' del.scrollIntoView({ block: "center" });' +
+    ' const r = del.getBoundingClientRect();' +
+    ' const hitCenter = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);' +
+    ' const hitLeft = document.elementFromPoint(r.left + 4, r.top + r.height / 2);' +
+    ' const colorInputs = [...document.querySelectorAll("input[type=\\"color\\"]")].map((inp) => {' +
+    '   const ir = inp.getBoundingClientRect();' +
+    '   const pr = inp.parentElement ? inp.parentElement.getBoundingClientRect() : ir;' +
+    '   return { overflowX: Math.round(ir.right - pr.right), overflowY: Math.round(ir.bottom - pr.bottom), w: Math.round(ir.width), pw: Math.round(pr.width) };' +
+    ' });' +
+    ' return {' +
+    '   found: true,' +
+    '   centerOk: !!hitCenter && del.contains(hitCenter),' +
+    '   leftOk: !!hitLeft && del.contains(hitLeft),' +
+    '   centerTag: hitCenter ? hitCenter.tagName + (hitCenter.getAttribute("type") ? "[type=" + hitCenter.getAttribute("type") + "]" : "") : null,' +
+    '   leftTag: hitLeft ? hitLeft.tagName + (hitLeft.getAttribute("type") ? "[type=" + hitLeft.getAttribute("type") + "]" : "") : null,' +
+    '   colorInputs: colorInputs' +
+    ' };' +
+  '})()')
+  check('删除按钮中心热区未被遮挡', hitProbe.found && hitProbe.centerOk, hitProbe)
+  check('删除按钮左侧热区未被颜色选择器覆盖', hitProbe.found && hitProbe.leftOk, hitProbe)
+  check(
+    '颜色选择器 input 未向右/向下溢出父级色块',
+    Array.isArray(hitProbe.colorInputs) &&
+      hitProbe.colorInputs.length > 0 &&
+      hitProbe.colorInputs.every((c) => c.overflowX <= 1 && c.overflowY <= 1),
+    hitProbe.colorInputs
+  )
 
   const errs = (p.errs || []).filter((e) => !/ResizeObserver|DevTools|Autofill/.test(e))
   check('无渲染层未捕获异常', errs.length === 0, errs.slice(0, 2))

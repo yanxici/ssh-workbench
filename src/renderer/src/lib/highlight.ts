@@ -463,3 +463,131 @@ export function normalizeHighlight(input: OutputHighlightPrefs | undefined): Out
       }))
   }
 }
+
+/* ------------------------------------------------------------------ *
+ *  规则导入解析与合并
+ * ------------------------------------------------------------------ */
+
+export type HighlightImportMode = 'merge' | 'replace'
+
+export interface ParsedHighlightImport {
+  rules: HighlightRule[]
+  /** 数组中缺少有效 pattern 或结构非法的条目数 */
+  invalid: number
+}
+
+export interface MergeHighlightResult {
+  rules: HighlightRule[]
+  added: number
+  /** merge 模式下因 pattern+flags 重复而跳过的条数 */
+  skipped: number
+  /** 超出 MAX_RULES 上限被截断的条数 */
+  truncated: number
+}
+
+/**
+ * 解析导入的 JSON 对象（兼容 `{ version, rules }` 包装与纯 `HighlightRule[]` 数组）。
+ * 结构既不是数组也不含数组形态的 `rules` 时返回 null，交由调用方提示格式错误。
+ */
+export function parseHighlightImport(raw: unknown): ParsedHighlightImport | null {
+  const list: unknown[] | null = Array.isArray(raw)
+    ? (raw as unknown[])
+    : raw && typeof raw === 'object' && Array.isArray((raw as { rules?: unknown }).rules)
+      ? (raw as { rules: unknown[] }).rules
+      : null
+  if (!list) return null
+
+  const rules: HighlightRule[] = []
+  let invalid = 0
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]
+    if (!item || typeof item !== 'object') {
+      invalid++
+      continue
+    }
+    const r = item as Partial<HighlightRule>
+    if (typeof r.pattern !== 'string') {
+      invalid++
+      continue
+    }
+    rules.push({
+      id: typeof r.id === 'string' && r.id ? r.id : 'rule-' + i,
+      name: typeof r.name === 'string' ? r.name : '',
+      pattern: r.pattern,
+      flags: sanitizeFlags(typeof r.flags === 'string' ? r.flags : undefined),
+      enabled: r.enabled !== false,
+      background: sanitizeColor(typeof r.background === 'string' ? r.background : undefined),
+      foreground: sanitizeColor(typeof r.foreground === 'string' ? r.foreground : undefined)
+    })
+  }
+
+  return { rules, invalid }
+}
+
+function ruleDedupKey(rule: Pick<HighlightRule, 'pattern' | 'flags'>): string {
+  return `${rule.pattern}\u0000${sanitizeFlags(rule.flags)}`
+}
+
+function allocateRuleId(preferred: string, used: Set<string>): string {
+  const base = preferred || 'rule'
+  if (!used.has(base)) {
+    used.add(base)
+    return base
+  }
+  let n = 1
+  while (used.has(`${base}-${n}`)) n++
+  const next = `${base}-${n}`
+  used.add(next)
+  return next
+}
+
+/**
+ * 把导入并清洗好的规则合入现有列表。
+ *
+ * - `replace`：整体替换现有规则（保证 id 唯一，超出 MAX_RULES 截断）；
+ * - `merge`：保留现有规则，按 `pattern + flags` 去重追加新规则，id 冲突时重命名。
+ */
+export function mergeHighlightRules(
+  existing: HighlightRule[],
+  incoming: HighlightRule[],
+  mode: HighlightImportMode
+): MergeHighlightResult {
+  if (mode === 'replace') {
+    const usedIds = new Set<string>()
+    const next: HighlightRule[] = []
+    let truncated = 0
+    for (const r of incoming) {
+      if (next.length >= MAX_RULES) {
+        truncated++
+        continue
+      }
+      next.push({ ...r, id: allocateRuleId(r.id, usedIds) })
+    }
+    return { rules: next, added: next.length, skipped: 0, truncated }
+  }
+
+  const next = existing.map((r) => ({ ...r }))
+  const seen = new Set(existing.map(ruleDedupKey))
+  const usedIds = new Set(existing.map((r) => r.id))
+  let added = 0
+  let skipped = 0
+  let truncated = 0
+
+  for (const r of incoming) {
+    const key = ruleDedupKey(r)
+    if (seen.has(key)) {
+      skipped++
+      continue
+    }
+    if (next.length >= MAX_RULES) {
+      truncated++
+      continue
+    }
+    seen.add(key)
+    next.push({ ...r, id: allocateRuleId(r.id, usedIds) })
+    added++
+  }
+
+  return { rules: next, added, skipped, truncated }
+}

@@ -210,6 +210,88 @@ const ESC = '\x1b'
   eq(capped.rules.length, H.MAX_RULES, 'G11 条数被夹到上限')
 }
 
+/* ---------------- 8. parseHighlightImport / mergeHighlightRules ---------------- */
+{
+  eq(H.parseHighlightImport(null), null, 'H1 null 返回 null')
+  eq(H.parseHighlightImport({ version: 1 }), null, 'H2 缺 rules 字段的对象返回 null')
+  eq(H.parseHighlightImport('not-json-obj'), null, 'H3 非对象/数组返回 null')
+
+  const wrapped = H.parseHighlightImport({
+    version: 1,
+    exportedAt: 123,
+    rules: [
+      { id: 'a', name: 'A', pattern: 'err', flags: 'gi', enabled: true, background: '#112233', foreground: 'bad' },
+      { name: 'no-pattern' },
+      null
+    ]
+  })
+  ok(wrapped !== null, 'H4 包装对象可解析')
+  eq(wrapped.rules.length, 1, 'H5 仅保留含 pattern 的有效条目')
+  eq(wrapped.invalid, 2, 'H6 统计无效条目数')
+  eq(wrapped.rules[0].flags, 'i', 'H7 导入时自动剥离 g 标志')
+  eq(wrapped.rules[0].background, '#112233', 'H8 合法背景色保留')
+  eq(wrapped.rules[0].foreground, undefined, 'H9 非法前景色被清洗')
+
+  const bare = H.parseHighlightImport([{ pattern: 'warn', flags: 'i' }])
+  ok(bare !== null && bare.rules.length === 1 && bare.rules[0].enabled === true, 'H10 兼容纯规则数组且默认启用')
+
+  // merge 模式：按 pattern+flags 去重，id 冲突时重命名，保留原有规则顺序
+  const existing = [
+    { id: 'r1', name: '旧一', pattern: 'err', flags: 'i', enabled: true },
+    { id: 'r2', name: '旧二', pattern: 'warn', flags: 'i', enabled: true }
+  ]
+  const incoming = [
+    { id: 'r1', name: '重复', pattern: 'err', flags: 'i', enabled: true },
+    { id: 'r2', name: '新规但撞ID', pattern: 'fatal', flags: 'i', enabled: true },
+    { id: 'r3', name: '同词不同flag', pattern: 'err', flags: '', enabled: true }
+  ]
+  const merged = H.mergeHighlightRules(existing, incoming, 'merge')
+  eq(merged.added, 2, 'H11 merge 仅新增非重复条数')
+  eq(merged.skipped, 1, 'H12 merge 按 pattern+flags 跳过重复')
+  eq(merged.truncated, 0, 'H13 未超上限不截断')
+  eq(merged.rules.length, 4, 'H14 合并后总条数正确')
+  eq(new Set(merged.rules.map((r) => r.id)).size, 4, 'H15 合并后所有 id 唯一（避免 React key 冲突）')
+
+  // merge 模式超上限截断
+  const nearFull = Array.from({ length: H.MAX_RULES - 1 }, (_, i) => ({
+    id: 'e' + i,
+    name: 'E' + i,
+    pattern: 'p' + i,
+    flags: '',
+    enabled: true
+  }))
+  const overflowMerge = H.mergeHighlightRules(
+    nearFull,
+    [
+      { id: 'n1', name: 'N1', pattern: 'new1', flags: '', enabled: true },
+      { id: 'n2', name: 'N2', pattern: 'new2', flags: '', enabled: true },
+      { id: 'n3', name: 'N3', pattern: 'new3', flags: '', enabled: true }
+    ],
+    'merge'
+  )
+  eq(overflowMerge.rules.length, H.MAX_RULES, 'H16 merge 超上限夹到 MAX_RULES')
+  eq(overflowMerge.added, 1, 'H17 仅写入剩余 1 槽')
+  eq(overflowMerge.truncated, 2, 'H18 记录被截断条数')
+
+  // replace 模式：整表替换、id 去重、超上限截断
+  const replaced = H.mergeHighlightRules(
+    existing,
+    Array.from({ length: H.MAX_RULES + 5 }, (_, i) => ({
+      id: 'dup',
+      name: 'R' + i,
+      pattern: 'x' + i,
+      flags: '',
+      enabled: true
+    })),
+    'replace'
+  )
+  eq(replaced.rules.length, H.MAX_RULES, 'H19 replace 夹到 MAX_RULES')
+  eq(replaced.added, H.MAX_RULES, 'H20 replace 返回实际导入条数')
+  eq(replaced.skipped, 0, 'H21 replace 不计跳过')
+  eq(replaced.truncated, 5, 'H22 replace 记录超出截断数')
+  eq(new Set(replaced.rules.map((r) => r.id)).size, H.MAX_RULES, 'H23 replace 对重复 id 自动补唯一后缀')
+}
+
 /* ---------------- 汇总 ---------------- */
 if (fails.length) {
   console.error('\n高亮逻辑回归：' + fails.length + ' 条失败 / 共 ' + (pass + fails.length) + ' 条\n')

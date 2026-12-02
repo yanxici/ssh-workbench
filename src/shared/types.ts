@@ -1585,6 +1585,18 @@ export interface ExportCommandsResult {
   path?: string
 }
 
+export interface ExportHighlightRulesResult {
+  canceled: boolean
+  count: number
+  path?: string
+}
+
+export interface ImportHighlightRulesResult {
+  canceled: boolean
+  data?: unknown
+  path?: string
+}
+
 export interface LatencyEvent {
   sessionId: string
   ms: number

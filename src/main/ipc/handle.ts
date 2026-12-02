@@ -67,6 +67,8 @@ const CHANNEL_TITLES: Record<IpcInvokeChannel, string> = {
   'settings:get': '读取设置失败',
   'settings:set': '保存设置失败',
   'store:paths': '读取存储路径失败',
+  'highlight:export': '导出输出高亮规则失败',
+  'highlight:import': '导入输出高亮规则失败',
   'known:list': '读取已知主机失败',
   'known:delete': '删除已知主机失败',
   'known:probe': '探测主机指纹失败',

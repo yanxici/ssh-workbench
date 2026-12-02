@@ -1,10 +1,17 @@
+import { promises as fs } from 'node:fs'
 import { app, clipboard } from 'electron'
 import { IPC } from '@shared/ipc'
+import type { HighlightRule } from '@shared/types'
+import { showOpenDialog, showSaveDialog } from '../windowRef'
+import { dialogDefaultPath, rememberDialogPick } from '../util/dialogDirs'
 import { handle } from './handle'
 import { dataDir } from '../store/jsonStore'
 import { deleteKnownHost, listKnownHosts, refreshKnownHost } from '../store/repository'
 import { getSettings, updateSettings } from '../app/settingsService'
 import { probeHostFingerprint } from '../ssh/connectConfig'
+
+/** 导入规则文件体积上限：1MB 足以覆盖数千条正则，避免误选大文件卡住主进程 */
+const MAX_HIGHLIGHT_IMPORT_BYTES = 1024 * 1024
 
 /** 应用设置 / 数据目录 / 已知主机指纹 / 剪贴板 */
 export function registerSettingsIpc(): void {
@@ -20,6 +27,48 @@ export function registerSettingsIpc(): void {
     dataDir: dataDir(),
     userData: app.getPath('userData')
   }))
+
+  /* ---------------- 输出高亮规则导入导出 ---------------- */
+  handle(IPC.HIGHLIGHT_EXPORT, async (rules: HighlightRule[]) => {
+    const stamp = new Date().toISOString().slice(0, 10)
+    const res = await showSaveDialog({
+      title: '导出输出高亮规则',
+      defaultPath: dialogDefaultPath('file', `portix-highlight-rules-${stamp}.json`),
+      filters: [{ name: 'JSON 文件', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePath) return { canceled: true, count: 0 }
+    rememberDialogPick('file', res.filePath, false)
+    await fs.writeFile(
+      res.filePath,
+      JSON.stringify({ version: 1, exportedAt: Date.now(), rules }, null, 2),
+      'utf-8'
+    )
+    return { canceled: false, path: res.filePath, count: rules.length }
+  })
+
+  handle(IPC.HIGHLIGHT_IMPORT, async () => {
+    const res = await showOpenDialog({
+      title: '导入输出高亮规则',
+      defaultPath: dialogDefaultPath('file'),
+      filters: [{ name: 'JSON 文件', extensions: ['json'] }],
+      properties: ['openFile']
+    })
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true }
+    const filePath = res.filePaths[0]
+    rememberDialogPick('file', filePath, false)
+    const stat = await fs.stat(filePath)
+    if (stat.size > MAX_HIGHLIGHT_IMPORT_BYTES) {
+      throw new Error('文件超过 1MB，请确认是否为输出高亮规则 JSON 文件')
+    }
+    const raw = await fs.readFile(filePath, 'utf-8')
+    let data: unknown
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      throw new Error('JSON 解析失败，请检查文件内容是否完整')
+    }
+    return { canceled: false, data, path: filePath }
+  })
 
   /* ---------------- 已知主机指纹 ---------------- */
   handle(IPC.KNOWN_HOSTS_LIST, () => listKnownHosts())

@@ -1,9 +1,11 @@
 import type * as React from 'react'
 import { useMemo, useState } from 'react'
-import { Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronDown, Download, ListPlus, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
 import type { HighlightRule } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { Toggle } from '@/components/ui'
+import { useToastStore } from '@/stores/toastStore'
+import { ContextMenu, Toggle } from '@/components/ui'
+import { call } from '@/lib/ipc'
 import { cn } from '@/lib/utils'
 import {
   MAX_RULES,
@@ -11,10 +13,13 @@ import {
   compileRules,
   defaultHighlightPrefs,
   matchRule,
+  mergeHighlightRules,
   normalizeHighlight,
+  parseHighlightImport,
   sanitizeColor,
   sanitizeFlags,
-  type CompiledRule
+  type CompiledRule,
+  type HighlightImportMode
 } from '@/lib/highlight'
 import { Row } from './sectionUi'
 import { useI18n } from '@/i18n'
@@ -56,6 +61,8 @@ export function OutputHighlightSection(): React.JSX.Element {
     commit(prefs.rules.filter((r) => r.id !== id))
   }
 
+  const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null)
+
   const addRule = (): void => {
     if (prefs.rules.length >= MAX_RULES) return
     const id = 'rule-' + Date.now().toString(36)
@@ -71,6 +78,73 @@ export function OutputHighlightSection(): React.JSX.Element {
         foreground: '#cfe3ff'
       }
     ])
+  }
+
+  const handleExport = async (): Promise<void> => {
+    const res = await call(window.api.settings.exportHighlight(prefs.rules), {
+      errorTitle: t('settings.ext.highlight.exportFailed')
+    })
+    if (!res || res.canceled) return
+    useToastStore.getState().push({
+      kind: 'success',
+      title: t('settings.ext.highlight.exportDone', { count: res.count }),
+      detail: res.path
+    })
+  }
+
+  const handleImport = async (mode: HighlightImportMode): Promise<void> => {
+    const res = await call(window.api.settings.importHighlight(), {
+      errorTitle: t('settings.ext.highlight.importFailed')
+    })
+    if (!res || res.canceled) return
+    const parsed = parseHighlightImport(res.data)
+    if (!parsed) {
+      useToastStore.getState().push({
+        kind: 'error',
+        title: t('settings.ext.highlight.importFailed'),
+        detail: t('settings.ext.highlight.importInvalidFormat')
+      })
+      return
+    }
+    if (parsed.rules.length === 0) {
+      useToastStore.getState().push({
+        kind: 'warning',
+        title: t('settings.ext.highlight.importEmptyFile'),
+        detail:
+          parsed.invalid > 0
+            ? t('settings.ext.highlight.importDetailInvalid', { count: parsed.invalid })
+            : undefined
+      })
+      return
+    }
+    const merged = mergeHighlightRules(prefs.rules, parsed.rules, mode)
+    commit(merged.rules)
+    const details: string[] = []
+    if (merged.skipped > 0) {
+      details.push(t('settings.ext.highlight.importDetailSkipped', { count: merged.skipped }))
+    }
+    if (parsed.invalid > 0) {
+      details.push(t('settings.ext.highlight.importDetailInvalid', { count: parsed.invalid }))
+    }
+    if (merged.truncated > 0) {
+      details.push(
+        t('settings.ext.highlight.importDetailTruncated', {
+          count: merged.truncated,
+          max: MAX_RULES
+        })
+      )
+    }
+    useToastStore.getState().push({
+      kind: merged.added > 0 || mode === 'replace' ? 'success' : 'info',
+      title:
+        mode === 'replace'
+          ? t('settings.ext.highlight.importDoneReplace', { added: merged.added })
+          : t('settings.ext.highlight.importDoneMerge', { added: merged.added }),
+      detail:
+        details.length > 0
+          ? details.join(t('settings.ext.highlight.importDetailSep'))
+          : res.path
+    })
   }
 
   return (
@@ -110,8 +184,9 @@ export function OutputHighlightSection(): React.JSX.Element {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
+              type="button"
               className="btn h-7 px-2.5 text-xs"
               onClick={addRule}
               disabled={prefs.rules.length >= MAX_RULES}
@@ -125,6 +200,37 @@ export function OutputHighlightSection(): React.JSX.Element {
               {t('settings.ext.highlight.add')}
             </button>
             <button
+              type="button"
+              className="btn h-7 px-2.5 text-xs"
+              title={t('settings.ext.highlight.importTitle')}
+              onMouseDown={(e) => {
+                if (importMenu) e.stopPropagation()
+              }}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect()
+                setImportMenu((prev) => (prev ? null : { x: rect.left, y: rect.bottom + 4 }))
+              }}
+            >
+              <Upload size={12} />
+              {t('settings.ext.highlight.import')}
+              <ChevronDown size={11} className="text-ink-3" />
+            </button>
+            <button
+              type="button"
+              className="btn h-7 px-2.5 text-xs"
+              disabled={prefs.rules.length === 0}
+              title={
+                prefs.rules.length === 0
+                  ? t('settings.ext.highlight.exportEmptyTitle')
+                  : t('settings.ext.highlight.exportTitle')
+              }
+              onClick={() => void handleExport()}
+            >
+              <Download size={12} />
+              {t('settings.ext.highlight.export')}
+            </button>
+            <button
+              type="button"
               className="btn h-7 px-2.5 text-xs"
               onClick={() => void update({ outputHighlight: defaultHighlightPrefs() })}
               title={t('settings.ext.highlight.resetTitle')}
@@ -145,6 +251,27 @@ export function OutputHighlightSection(): React.JSX.Element {
               )}
             </span>
           </div>
+
+          {importMenu && (
+            <ContextMenu
+              x={importMenu.x}
+              y={importMenu.y}
+              onClose={() => setImportMenu(null)}
+              items={[
+                {
+                  label: t('settings.ext.highlight.importMerge'),
+                  icon: <ListPlus size={12} />,
+                  onClick: () => void handleImport('merge')
+                },
+                {
+                  label: t('settings.ext.highlight.importReplace'),
+                  icon: <RefreshCw size={12} />,
+                  danger: prefs.rules.length > 0,
+                  onClick: () => void handleImport('replace')
+                }
+              ]}
+            />
+          )}
 
           <PreviewPane compiled={compiled} />
         </>
@@ -201,6 +328,8 @@ function RuleRow({
           onChange={(v) => onPatch({ foreground: v })}
         />
         <button
+          type="button"
+          data-highlight-delete={rule.id}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-danger"
           title={t('settings.ext.highlight.deleteTitle')}
           onClick={onRemove}
@@ -259,7 +388,7 @@ function ColorPicker({
   const valid = sanitizeColor(value)
   return (
     <label
-      className="relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-edge"
+      className="relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm border border-edge"
       title={
         valid
           ? t('settings.ext.highlight.colorSet', { title, color: valid })
@@ -272,9 +401,14 @@ function ColorPicker({
       style={valid ? { backgroundColor: valid } : undefined}
     >
       {!valid && <span className="text-2xs text-ink-3">–</span>}
+      {/*
+       * Chromium 里 input[type="color"] 是自带固有宽度（实测 50px）的替换元素，
+       * 只写 absolute inset-0 不会把它压进 24×24 的 label，结果透明点击区向右溢出
+       * 27px、盖住相邻色块与删除按钮。显式 w-full h-full + 外层 overflow-hidden 双重收口。
+       */}
       <input
         type="color"
-        className="absolute inset-0 cursor-pointer opacity-0"
+        className="absolute inset-0 h-full w-full min-w-0 cursor-pointer border-0 p-0 opacity-0"
         value={valid ?? '#808080'}
         onChange={(e) => onChange(e.target.value)}
       />
