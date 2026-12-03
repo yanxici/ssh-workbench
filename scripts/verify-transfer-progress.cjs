@@ -227,6 +227,15 @@ function collect(mgr) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+async function waitForProgress(events, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (events.some((e) => e.status === 'running' && e.transferred > 0)) return true
+    await sleep(30)
+  }
+  return false
+}
+
 /** 生成确定性内容的测试数据 */
 function payload(size) {
   const buf = Buffer.alloc(size)
@@ -297,8 +306,8 @@ async function casePauseResume() {
   const events = collect(mgr)
   const [taskId] = mgr.download('s1', ['/remote/pause.bin'], path.join(TMP, 'dl-pause'))
 
-  // 进度上报按 150ms 节流，首帧是强制发出的 0 字节帧，所以等过节流窗口再看
-  await sleep(320)
+  // 进度上报按 150ms 节流，首帧是强制发出的 0 字节帧；条件等待至少收到一帧 >0 进度，避免 CI 偶发慢几十毫秒抖动
+  await waitForProgress(events, 3000)
   const seen = events.filter((e) => e.status === 'running').map((e) => e.transferred)
   const beforePause = Math.max(0, ...seen)
   check('暂停前已有进度', beforePause > 0, seen)
@@ -338,7 +347,7 @@ async function caseCancel() {
   const dir = path.join(TMP, 'dl-cancel')
   const [taskId] = mgr.download('s1', ['/remote/cancel.bin'], dir)
 
-  await sleep(320)
+  await waitForProgress(events, 3000)
   const seen = events.filter((e) => e.status === 'running').map((e) => e.transferred)
   const before = Math.max(0, ...seen)
   check('终止前已有进度', before > 0, seen)
