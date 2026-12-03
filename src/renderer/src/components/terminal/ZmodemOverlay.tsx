@@ -29,7 +29,11 @@ import {
   watchZmodemConfirm
 } from '@/lib/zmodemState'
 
-export function ZmodemOverlay(): React.JSX.Element | null {
+export function ZmodemOverlay({
+  allowEscAbort = true
+}: {
+  allowEscAbort?: boolean
+} = {}): React.JSX.Element | null {
   const { t } = useI18n()
   const sessions = useSessionStore((s) => s.sessions)
   const activeId = useSessionStore((s) => s.activeId)
@@ -88,7 +92,7 @@ export function ZmodemOverlay(): React.JSX.Element | null {
    * 但别人开着弹窗时绝不能响应。
    */
   useEffect(() => {
-    if (pending || !canAbort || !activeId) return
+    if (pending || !canAbort || !activeId || !allowEscAbort) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
       if (e.isComposing || e.keyCode === 229) return
@@ -101,7 +105,7 @@ export function ZmodemOverlay(): React.JSX.Element | null {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [canAbort, activeId, pending])
+  }, [canAbort, activeId, pending, allowEscAbort])
 
   /*
    * 来源会话关掉/掉线后确认弹窗必须自己作废，否则队首永远不兑现，

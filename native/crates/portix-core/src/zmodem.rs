@@ -12,7 +12,9 @@
 use std::borrow::Cow;
 use std::mem;
 
-use zmodem2::{Action, Event, FileInfo, Position, Receiver, Sender};
+use zmodem2::{Action, Event, FileInfo, Position, Sender};
+
+use crate::zmodem_rx::{RxAction, RxEvent, StreamReceiver};
 
 const ZPAD: u8 = b'*';
 const ZDLE: u8 = 0x18;
@@ -196,7 +198,7 @@ fn parse_header(buf: &[u8]) -> HeaderParse {
     }
 }
 
-fn hex_value(byte: u8) -> Option<u8> {
+pub(crate) fn hex_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -205,7 +207,7 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-fn crc16_xmodem(data: &[u8]) -> u16 {
+pub(crate) fn crc16_xmodem(data: &[u8]) -> u16 {
     let mut crc = 0u16;
     for &byte in data {
         crc ^= u16::from(byte) << 8;
@@ -238,14 +240,14 @@ fn encode_hex_header(frame: u8, count: u32) -> Vec<u8> {
     out
 }
 
-fn hex_char(value: u8) -> u8 {
+pub(crate) fn hex_char(value: u8) -> u8 {
     match value {
         0..=9 => b'0' + value,
         _ => b'a' + (value - 10),
     }
 }
 
-fn decode_name(raw: &[u8]) -> String {
+pub(crate) fn decode_name(raw: &[u8]) -> String {
     match std::str::from_utf8(raw) {
         Ok(text) => text.to_string(),
         Err(_) => {
@@ -256,8 +258,8 @@ fn decode_name(raw: &[u8]) -> String {
 }
 
 enum Machine {
-    Receive(Receiver),
-    Send(Sender),
+    Receive(Box<StreamReceiver>),
+    Send(Box<Sender>),
 }
 
 enum Pumped {
@@ -273,6 +275,17 @@ enum OwnedEvent {
     FileCompleted,
     SessionCompleted,
     Aborted,
+}
+
+impl From<RxEvent> for OwnedEvent {
+    fn from(event: RxEvent) -> Self {
+        match event {
+            RxEvent::Offer(info) => OwnedEvent::Offer(info),
+            RxEvent::FileCompleted => OwnedEvent::FileCompleted,
+            RxEvent::SessionCompleted => OwnedEvent::SessionCompleted,
+            RxEvent::Aborted => OwnedEvent::Aborted,
+        }
+    }
 }
 
 impl From<Event<'_>> for OwnedEvent {
@@ -413,7 +426,7 @@ impl ZmodemSession {
                     .map_err(|err| format!("接收文件失败：{err}"))?;
                 self.receive_offset = offset;
                 self.offer_pending = false;
-                self.pump();
+                self.pump_and_resume();
                 Ok(self.take_result())
             }
             _ => Err("当前会话不是接收方向".to_string()),
@@ -430,7 +443,7 @@ impl ZmodemSession {
                     .skip_file()
                     .map_err(|err| format!("跳过文件失败：{err}"))?;
                 self.offer_pending = false;
-                self.pump();
+                self.pump_and_resume();
                 Ok(self.take_result())
             }
             _ => Err("当前会话不是接收方向".to_string()),
@@ -484,22 +497,28 @@ impl ZmodemSession {
                     .file_written(bytes)
                     .map_err(|err| format!("确认落盘失败：{err}"))?;
                 self.receive_offset = self.receive_offset.saturating_add(bytes as u32);
-                self.ingest(&[]);
-                if self.file_writes.is_empty() && self.read_request.is_none() {
-                    self.pump();
-                }
+                /*
+                 * 必须先 pump 排空 ZACK/WriteWire 解除 outgoing 阻塞，再调 ingest(&[])
+                 * 继续消费同一分片里滞留在 pending_input 中的后续 ZCRCQ/ZCRCW 子包。
+                 */
+                self.pump_and_resume();
                 Ok(self.take_result())
             }
             _ => Err("当前会话不是接收方向".to_string()),
         }
     }
 
+    fn pump_and_resume(&mut self) {
+        self.pump();
+        if self.file_writes.is_empty() && self.read_request.is_none() && !self.done {
+            self.ingest(&[]);
+        }
+    }
+
     pub fn abort(&mut self) -> ZmodemFeedResult {
         if let Some(machine) = self.machine.as_mut() {
             match machine {
-                Machine::Receive(receiver) => {
-                    let _ = receiver.abort();
-                }
+                Machine::Receive(receiver) => receiver.abort(),
                 Machine::Send(sender) => sender.abort(),
             }
         }
@@ -522,7 +541,10 @@ impl ZmodemSession {
         }
         if let Some(machine) = self.machine.as_mut() {
             let result = match machine {
-                Machine::Receive(receiver) => receiver.timeout(),
+                Machine::Receive(receiver) => {
+                    receiver.timeout();
+                    Ok(())
+                }
                 Machine::Send(sender) => sender.timeout(),
             };
             if let Err(err) = result {
@@ -561,15 +583,7 @@ impl ZmodemSession {
     fn start_machine(&mut self, role: ZmodemRole) {
         let machine = match role {
             ZmodemRole::Receive => {
-                let mut receiver = match Receiver::with_flow_control(0, true) {
-                    Ok(receiver) => receiver,
-                    Err(err) => {
-                        self.fail(format!("创建接收会话失败：{err}"));
-                        return;
-                    }
-                };
-                receiver.set_manual_file_accept(self.manual_receive);
-                Machine::Receive(receiver)
+                Machine::Receive(Box::new(StreamReceiver::new(self.manual_receive)))
             }
             ZmodemRole::Send => {
                 let mut sender = match Sender::new() {
@@ -590,7 +604,7 @@ impl ZmodemSession {
                 // SSH/TCP 是可靠有序链路；非停等窗口能去掉大文件传输里
                 // 每个 1KB 子包一次往返的主要成本。
                 sender.set_streaming_window(usize::MAX);
-                Machine::Send(sender)
+                Machine::Send(Box::new(sender))
             }
         };
         self.machine = Some(machine);
@@ -607,7 +621,9 @@ impl ZmodemSession {
             }
             let consumed = match self.machine.as_mut() {
                 Some(Machine::Receive(receiver)) => receiver.submit_wire(&self.pending_input),
-                Some(Machine::Send(sender)) => sender.submit_wire(&self.pending_input),
+                Some(Machine::Send(sender)) => sender
+                    .submit_wire(&self.pending_input)
+                    .map_err(|err| err.to_string()),
                 None => break,
             };
             match consumed {
@@ -774,8 +790,8 @@ impl ZmodemSession {
         if let Some(machine) = self.machine.as_mut() {
             match machine {
                 Machine::Receive(receiver) => {
-                    let _ = receiver.abort();
-                    if let Action::WriteWire(bytes) = receiver.poll() {
+                    receiver.abort();
+                    if let RxAction::WriteWire(bytes) = receiver.poll() {
                         self.to_server.extend_from_slice(bytes);
                     }
                 }
@@ -803,17 +819,16 @@ impl ZmodemSession {
     }
 }
 
-fn pump_receiver(receiver: &mut Receiver, receive_offset: u32) -> Pumped {
+fn pump_receiver(receiver: &mut StreamReceiver, receive_offset: u32) -> Pumped {
     match receiver.poll() {
-        Action::WriteWire(bytes) => Pumped::Wire(bytes.to_vec(), bytes.len()),
-        Action::WriteFile(bytes) => {
+        RxAction::WriteWire(bytes) => Pumped::Wire(bytes.to_vec(), bytes.len()),
+        RxAction::WriteFile(bytes) => {
             let owned = bytes.to_vec();
             let _ = receive_offset;
             Pumped::File(owned)
         }
-        Action::Event(event) => Pumped::Event(event.into()),
-        Action::Idle => Pumped::Idle,
-        _ => Pumped::Idle,
+        RxAction::Event(event) => Pumped::Event(event.into()),
+        RxAction::Idle => Pumped::Idle,
     }
 }
 
@@ -1246,7 +1261,7 @@ mod tests {
     fn timeout_synthesizes_zack_with_file_size_not_submitted_sum() {
         let mut session = ZmodemSession::new(true);
         session.role = Some(ZmodemRole::Send);
-        session.machine = Some(Machine::Send(Sender::new().unwrap()));
+        session.machine = Some(Machine::Send(Box::new(Sender::new().unwrap())));
         session.send_active = true;
         session.send_file_size = 4096;
         /*
@@ -1358,5 +1373,216 @@ mod tests {
     fn hex_value_rejects_non_hex() {
         assert_eq!(hex_value(b'f'), Some(15));
         assert_eq!(hex_value(b'g'), None);
+    }
+
+    fn encode_subpacket16(payload: &[u8], frame_end: u8) -> Vec<u8> {
+        let mut crc = 0u16;
+        let update_crc = |crc: &mut u16, byte: u8| {
+            *crc ^= u16::from(byte) << 8;
+            for _ in 0..8 {
+                *crc = if *crc & 0x8000 != 0 {
+                    (*crc << 1) ^ 0x1021
+                } else {
+                    *crc << 1
+                };
+            }
+        };
+        let push_escaped = |out: &mut Vec<u8>, byte: u8| match byte {
+            0x7f => {
+                out.push(0x18);
+                out.push(0x6c);
+            }
+            0xff => {
+                out.push(0x18);
+                out.push(0x6d);
+            }
+            0x10 | 0x11 | 0x13 | 0x18 | 0x90 | 0x91 | 0x93 => {
+                out.push(0x18);
+                out.push(byte ^ 0x40);
+            }
+            _ => out.push(byte),
+        };
+        let mut out = Vec::with_capacity(payload.len() + 16);
+        for &byte in payload {
+            update_crc(&mut crc, byte);
+            push_escaped(&mut out, byte);
+        }
+        out.push(0x18);
+        out.push(frame_end);
+        update_crc(&mut crc, frame_end);
+        for byte in crc.to_be_bytes() {
+            push_escaped(&mut out, byte);
+        }
+        out
+    }
+
+    #[test]
+    fn receive_zhex_zfile_and_8k_zdata_subpackets() {
+        let payload: Vec<u8> = (0..16384).map(|i| ((i * 31 + 7) & 0xff) as u8).collect();
+        let mut meta = Vec::new();
+        meta.extend_from_slice(b"big.bin\0");
+        meta.extend_from_slice(format!("{} 0 100644 0", payload.len()).as_bytes());
+
+        let mut zrq = encode_hex_header(0, 0);
+        zrq.push(0x11);
+
+        let mut zfile = encode_hex_header(4, 0);
+        zfile.push(0x11);
+        zfile.extend_from_slice(&encode_subpacket16(&meta, b'k'));
+
+        let mut zdata = encode_hex_header(10, 0);
+        zdata.push(0x11);
+        zdata.extend_from_slice(&encode_subpacket16(&payload[..8192], b'j'));
+        zdata.extend_from_slice(&encode_subpacket16(&payload[8192..], b'k'));
+
+        let zeof = encode_hex_header(11, payload.len() as u32);
+        let zfin = encode_hex_header(8, 0);
+
+        for chunk_size in [1usize, 4096usize] {
+            let mut session = ZmodemSession::new(true);
+            let mut received = Vec::new();
+            let mut completed = false;
+
+            let drain_writes = |sess: &mut ZmodemSession, res: ZmodemFeedResult, out: &mut Vec<u8>| {
+                let mut cur = res;
+                loop {
+                    if cur.file_writes.is_empty() {
+                        return cur;
+                    }
+                    let mut written = 0usize;
+                    for chunk in cur.file_writes {
+                        assert_eq!(chunk.offset as usize, out.len());
+                        out.extend_from_slice(&chunk.data);
+                        written += chunk.data.len();
+                    }
+                    cur = sess.file_written(written).unwrap();
+                }
+            };
+
+            let feed_chunked =
+                |sess: &mut ZmodemSession, bytes: &[u8], out: &mut Vec<u8>, done_flag: &mut bool| {
+                    for part in bytes.chunks(chunk_size) {
+                        let r = sess.feed(part);
+                        assert!(r.error.is_none(), "unexpected error: {:?}", r.error);
+                        let r = drain_writes(sess, r, out);
+                        if r.events
+                            .iter()
+                            .any(|e| matches!(e, ZmodemEvent::SessionCompleted))
+                        {
+                            *done_flag = true;
+                        }
+                    }
+                };
+
+            let r0 = session.feed(&zrq);
+            assert_eq!(r0.direction, Some(ZmodemRole::Receive));
+            feed_chunked(&mut session, &zfile, &mut received, &mut completed);
+            let acc = session.accept_receive(0).unwrap();
+            assert!(!acc.to_server.is_empty());
+            feed_chunked(&mut session, &zdata, &mut received, &mut completed);
+            feed_chunked(&mut session, &zeof, &mut received, &mut completed);
+            feed_chunked(&mut session, &zfin, &mut received, &mut completed);
+
+            assert!(completed, "chunk_size={chunk_size} should complete");
+            assert_eq!(received, payload);
+        }
+    }
+
+    #[test]
+    fn receive_corrupt_subpacket_recovers_via_zrpos() {
+        let mut session = ZmodemSession::new(false);
+        let zrq = encode_hex_header(0, 0);
+        assert_eq!(session.feed(&zrq).direction, Some(ZmodemRole::Receive));
+
+        let mut zfile = encode_hex_header(4, 0);
+        zfile.push(0x11);
+        zfile.extend_from_slice(&encode_subpacket16(b"retry.bin\x004 0 100644 0", b'k'));
+        let r = session.feed(&zfile);
+        assert!(r.error.is_none(), "zfile error: {:?}", r.error);
+
+        let mut bad_zdata = encode_hex_header(10, 0);
+        bad_zdata.push(0x11);
+        let mut sub = encode_subpacket16(b"abcd", b'k');
+        let last = sub.len() - 1;
+        sub[last] ^= 0xff;
+        bad_zdata.extend_from_slice(&sub);
+        let r_bad = session.feed(&bad_zdata);
+        assert!(r_bad.error.is_none(), "corrupt subpacket should recover, not fail");
+        assert!(
+            String::from_utf8_lossy(&r_bad.to_server).contains("**\x18B09"),
+            "should emit ZRPOS on corrupt subpacket"
+        );
+
+        let mut good_zdata = encode_hex_header(10, 0);
+        good_zdata.push(0x11);
+        good_zdata.extend_from_slice(&encode_subpacket16(b"abcd", b'k'));
+        let r_good = session.feed(&good_zdata);
+        assert_eq!(r_good.file_writes.len(), 1);
+        assert_eq!(r_good.file_writes[0].data, b"abcd");
+        session.file_written(4).unwrap();
+
+        let zeof = encode_hex_header(11, 4);
+        assert!(session
+            .feed(&zeof)
+            .events
+            .iter()
+            .any(|e| matches!(e, ZmodemEvent::FileCompleted)));
+    }
+
+    #[test]
+    fn receive_five_can_aborts_session() {
+        let mut session = ZmodemSession::new(true);
+        session.feed(b"**\x18B00000000000000\r\n");
+        let r = session.feed(b"\x18\x18\x18\x18\x18");
+        assert!(r.done);
+        assert!(r
+            .events
+            .iter()
+            .any(|e| matches!(e, ZmodemEvent::Aborted)));
+    }
+
+    #[test]
+    fn receive_multiple_zcrcq_subpackets_and_zeof_in_single_feed() {
+        let payload: Vec<u8> = (0..16384).map(|i| ((i * 17 + 3) & 0xff) as u8).collect();
+        let mut session = ZmodemSession::new(false);
+        let zrq = encode_hex_header(0, 0);
+        assert_eq!(session.feed(&zrq).direction, Some(ZmodemRole::Receive));
+
+        let mut zfile = encode_hex_header(4, 0);
+        zfile.push(0x11);
+        zfile.extend_from_slice(&encode_subpacket16(b"multi.bin\x0016384 0 100644 0", b'k'));
+        assert!(session.feed(&zfile).error.is_none());
+
+        // 把两段 8192 字节子包（ZCRCQ 续包 + ZCRCE 结帧）与 ZEOF 拼成一次 feed 投喂，只靠 file_written 排空。
+        let mut batch = encode_hex_header(10, 0);
+        batch.push(0x11);
+        batch.extend_from_slice(&encode_subpacket16(&payload[..8192], b'j'));
+        batch.extend_from_slice(&encode_subpacket16(&payload[8192..], b'h'));
+        batch.extend_from_slice(&encode_hex_header(11, payload.len() as u32));
+
+        let mut cur = session.feed(&batch);
+        let mut received = Vec::new();
+        let mut completed = false;
+        loop {
+            if cur
+                .events
+                .iter()
+                .any(|e| matches!(e, ZmodemEvent::FileCompleted))
+            {
+                completed = true;
+            }
+            if cur.file_writes.is_empty() {
+                break;
+            }
+            let mut n = 0usize;
+            for chunk in cur.file_writes {
+                assert_eq!(chunk.offset as usize, received.len());
+                received.extend_from_slice(&chunk.data);
+                n += chunk.data.len();
+            }
+            cur = session.file_written(n).unwrap();
+        }
+        assert!(completed, "单次投喂内的多段 ZCRCQ + ZEOF 应靠 file_written 完全排空");
+        assert_eq!(received, payload);
     }
 }

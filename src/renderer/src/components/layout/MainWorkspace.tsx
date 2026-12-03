@@ -382,11 +382,13 @@ export function MainWorkspace({
       )}
 
       {/*
-        * ZMODEM 传输确认与进度（跟随当前活动会话；无会话时不拉取 zmodem chunk）
+        * ZMODEM 传输确认与进度（跟随当前活动会话；无会话时不拉取 zmodem chunk）。
+        * 编辑器在前台（z-10）时也要保持挂载，确认弹窗（z-60）与进度条（z-50）才能正常浮出；
+        * 此时传 allowEscAbort=false 避免用户在编辑器按 Esc 误中断后台传输。
         */}
-      {tabs.length > 0 && !editorVisible && (
+      {tabs.length > 0 && (
         <Suspense fallback={null}>
-          <ZmodemOverlay />
+          <ZmodemOverlay allowEscAbort={!editorVisible} />
         </Suspense>
       )}
     </main>
