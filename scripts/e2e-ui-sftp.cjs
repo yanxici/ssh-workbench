@@ -205,6 +205,13 @@ window.__e2e = {
     const s = r ? r.querySelector('[data-editor-find-status]') : null;
     return s ? (s.textContent || '').trim() : null;
   },
+  editorFindNext(){
+    const r = this.editorRoot();
+    const b = r ? r.querySelector('[data-editor-find-next]') : null;
+    if (!b || b.disabled) return 'no-next';
+    b.click();
+    return 'ok';
+  },
   editorCloseFind(){
     const r = this.editorRoot();
     if (!r) return 'no-editor';
@@ -704,9 +711,13 @@ async function main() {
   const findTyped = await page.evalJs(`window.__e2e.editorFind('payload')`)
   const findMatched = await waitFor(async () => {
     const s = await page.evalJs('window.__e2e.editorFindStatus()')
-    return s && /\d+\/\d+/.test(s) && !/搜索中|Searching/.test(s) ? s : null
+    return s && /(?:共\s*1\s*处|1\s+matches?|1\/1)/.test(s) && !/搜索中|Searching/.test(s) ? s : null
   }, 10000)
-  const findStatus = findMatched ? await page.evalJs('window.__e2e.editorFindStatus()') : null
+  const findNext = findMatched ? await page.evalJs('window.__e2e.editorFindNext()') : 'skip'
+  const findJumped = findNext === 'ok'
+    ? await waitFor(async () => (await page.evalJs('window.__e2e.editorFindStatus()')) === '1/1', 3000)
+    : false
+  const findStatus = findJumped ? await page.evalJs('window.__e2e.editorFindStatus()') : null
   const findClosed = await page.evalJs('window.__e2e.editorCloseFind()')
   await page.evalJs(`window.__e2e.editorType(${JSON.stringify(edPayload)})`)
   await sleep(120)
@@ -861,10 +872,14 @@ async function main() {
     )
     const bigFindMatched = await waitFor(async () => {
       const s = await page.evalJs('window.__e2e.editorFindStatus()')
-      return s && /1\/1/.test(s) && !/搜索中|Searching/.test(s)
+      return s && /(?:共\s*1\s*处|1\s+matches?|1\/1)/.test(s) && !/搜索中|Searching/.test(s)
     }, 10000)
     const bigFindMs = Date.now() - bigFindStarted
-    const bigFindStatus = await page.evalJs('window.__e2e.editorFindStatus()')
+    if (bigFindMatched) await page.evalJs('window.__e2e.editorFindNext()')
+    const bigFindJumped = bigFindMatched
+      ? await waitFor(async () => (await page.evalJs('window.__e2e.editorFindStatus()')) === '1/1', 3000)
+      : false
+    const bigFindStatus = bigFindJumped ? await page.evalJs('window.__e2e.editorFindStatus()') : null
     const bigFindClosed = await page.evalJs('window.__e2e.editorCloseFind()')
     check(
       '20MB 日志查找走 Worker（不阻塞输入，命中末尾行）',
