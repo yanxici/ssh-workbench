@@ -1,7 +1,7 @@
 # AGENTS.md — ssh-workbench（发布库）
 
 Portix / ssh-workbench 的**发布库**，GitHub: `yanxici/ssh-workbench`。
-业务功能与实验库同步（当前同为 **v2.5.4**），技术栈保持稳定：
+业务功能与实验库同步（当前同为 **v2.6.1**），技术栈保持稳定：
 Electron 33 / React 18 / xterm 5 / Tailwind 3 / Vite 5。
 
 **这个 checkout 是发布库，不是技术栈升级实验库。** 两条线版本号相同，目录名
@@ -25,7 +25,7 @@ npm run assert:line
 | Gitee | `w3554334905/ssh-workbench`（镜像） | — |
 | 本地目录 | `D:\ssh-workbench` | `D:\ssh-workbench-upgrade-x` |
 | 当前分支 | `main` | `main` |
-| 版本 | v2.5.4 | v2.5.4（同步跟进） |
+| 版本 | v2.6.1 | v2.6.1（同步跟进） |
 | Electron | **33.4.11**（Node 20 / Chromium 130 / ABI 130） | 45.3.1（Node 24 / Chromium 156 / ABI 150） |
 | React | **18.3.1** | 19.3.1 |
 | xterm | **5.5** | 6.0 |
@@ -42,6 +42,10 @@ git fetch https://github.com/yanxici/ssh-workbench-upgrade-x.git main
 git diff FETCH_HEAD origin/main -- <path>
 ```
 
+发布库比实验库多三个发布侧专属主进程文件：`src/main/updaterChannel.ts`、
+`src/main/ipc/support.ts`、`src/main/store/supportBundle.ts`。其余差异大量来自
+发布工具链、文档与各线验证脚本，不能按「少了几个文件」判断业务是否同步。
+
 ## 发版
 
 `.github/workflows/release.yml` 由 `push tag v*` 或手动 `workflow_dispatch` 触发。
@@ -55,9 +59,23 @@ git diff FETCH_HEAD origin/main -- <path>
 发版前至少跑：
 
 ```powershell
+npm run build:native
 npm run test:docs
 npm run verify:prepackage
 ```
+
+## Rust 原生核心
+
+v2.6.0 起两库共用 `native/`（`portix-core` / `portix-napi`，Node-API ABI 对
+Electron 33/45 通用）。`npm install` 不编译它，`.node` 缺失或损坏时运行时会
+静默回退纯 JS —— 测试全绿不代表原生路径真的跑过。
+
+```powershell
+npm run build:native   # 需要 Rust stable；可用 CARGO 指定 cargo
+npm run test:native    # 编译 verify 产物并跑原生/回退对照
+```
+
+打包/发版前必须先 `npm run build:native`，CI 已按这个顺序执行。
 
 ## 门禁
 
@@ -73,6 +91,7 @@ npm run verify:prepackage
 | 跨库同步 / 双栈兼容 | `node scripts/verify-cross-stack-compat.cjs` |
 | 剪贴板相关 | `node scripts/verify-clipboard.cjs` |
 | 对话框落点 | `node scripts/verify-dialog-dirs.cjs` |
+| Rust 原生核心 / `native/` | `npm run test:native` |
 | 版本号 / README / CHANGELOG | `npm run test:docs` |
 | 文件传输 / hostkey / TFTP | `npm run test:features` |
 | 打包前 | `npm run verify:prepackage` |
