@@ -164,16 +164,65 @@ async function main() {
       /rgb\(var\(--c-warning\)/.test(editorSrc) &&
       /rgb\(var\(--c-accent\)\)/.test(editorSrc)
   )
+  check(
+    '活动行与日志高亮使用半透明背景且完整覆写选区层，避免选区被遮挡',
+    /\.cm-activeLine['"]:\s*\{\s*backgroundColor:\s*'rgb\(var\(--c-accent\)\s*\/\s*0\.\d+\)'/.test(
+      editorSrc
+    ) &&
+      /&\.cm-focused > \.cm-scroller > \.cm-selectionLayer \.cm-selectionBackground/.test(
+        editorSrc
+      ) &&
+      /translucentLineBg\(rule\.background\)/.test(editorSrc)
+  )
+  check(
+    '支持选中词同屏高亮与括号配对高亮',
+    /selectionMatchExtension/.test(editorSrc) &&
+      /cm-selectionMatch/.test(editorSrc) &&
+      /bracketMatchExtension/.test(editorSrc) &&
+      /cm-bracketMatch/.test(editorSrc)
+  )
+  check(
+    '支持自动换行、跳转行、多光标与 F3 查找',
+    /EditorView\.lineWrapping/.test(editorSrc) &&
+      /EditorState\.allowMultipleSelections\.of\(true\)/.test(editorSrc) &&
+      /selectNextOccurrence/.test(editorSrc) &&
+      /data-editor-goto-bar/.test(editorSrc) &&
+      /e\.key === 'F3'/.test(editorSrc)
+  )
+  check(
+    '右键菜单与复制路径统一走 window.api.clip 桥（禁止 navigator.clipboard）',
+    /data-editor-context-menu/.test(editorSrc) &&
+      /window\.api\.clip\.write/.test(editorSrc) &&
+      /window\.api\.clip\.read/.test(editorSrc) &&
+      !/navigator\.clipboard/.test(editorSrc)
+  )
+  check(
+    '状态栏展示选区统计与换行符，且撤销回保存点可清脏标',
+    /data-editor-selection/.test(editorSrc) &&
+      /data-editor-eol/.test(editorSrc) &&
+      /isolateHistory\.of\('full'\)/.test(editorSrc) &&
+      /undoDepth\(/.test(editorSrc)
+  )
 
   const bundle = path.join(OUT, 'remote-editor-search.cjs')
   await esbuild.build({
     stdin: {
       contents: `
-        export { stepMatchIndex } from './src/renderer/src/lib/editorText'
+        export {
+          stepMatchIndex,
+          parseGoToLine,
+          summarizeSelection,
+          clampEditorFontSize,
+          translucentLineBg,
+          EDITOR_FONT_MIN,
+          EDITOR_FONT_MAX
+        } from './src/renderer/src/lib/editorText'
         export {
           findLiteralMatches,
           findLiteralMatchesRaw,
           collectVisibleSearchHighlights,
+          collectVisibleSelectionMatches,
+          findMatchingBracket,
           SEARCH_HIGHLIGHT_DECO_LIMIT
         } from './src/renderer/src/lib/editorSearch'
       `,
@@ -189,9 +238,17 @@ async function main() {
 
   const {
     stepMatchIndex,
+    parseGoToLine,
+    summarizeSelection,
+    clampEditorFontSize,
+    translucentLineBg,
+    EDITOR_FONT_MIN,
+    EDITOR_FONT_MAX,
     findLiteralMatches,
     findLiteralMatchesRaw,
     collectVisibleSearchHighlights,
+    collectVisibleSelectionMatches,
+    findMatchingBracket,
     SEARCH_HIGHLIGHT_DECO_LIMIT
   } = require(bundle)
   const matches = [
@@ -278,6 +335,80 @@ async function main() {
     { start: 6, end: 8 }
   )
   check('空查询不产生任何搜索高亮', cleared.length === 0, cleared)
+
+  // 选中词同屏高亮：排除主选区自身，忽略过短或跨行选区
+  const selHits = collectVisibleSelectionMatches(
+    sliceDoc,
+    sampleDoc.length,
+    [{ from: 0, to: sampleDoc.length }],
+    '09',
+    6,
+    8
+  )
+  check(
+    '选中词同屏高亮标出其余 3 处并排除主选区自身',
+    selHits.length === 3 && !selHits.some((h) => h.from === 6 && h.to === 8),
+    selHits
+  )
+  check(
+    '单字符或跨行选区不触发同屏高亮',
+    collectVisibleSelectionMatches(sliceDoc, sampleDoc.length, [{ from: 0, to: sampleDoc.length }], '0', 6, 7)
+      .length === 0 &&
+      collectVisibleSelectionMatches(
+        sliceDoc,
+        sampleDoc.length,
+        [{ from: 0, to: sampleDoc.length }],
+        '09\nline1',
+        6,
+        14
+      ).length === 0
+  )
+
+  // 括号配对：支持嵌套与左右邻近光标
+  const bracketDoc = 'fn({a: [1, (2 + 3)]})'
+  const bSlice = (f, t) => bracketDoc.slice(f, t)
+  const b1 = findMatchingBracket(bSlice, bracketDoc.length, 3)
+  const b2 = findMatchingBracket(bSlice, bracketDoc.length, bracketDoc.length)
+  check(
+    '括号配对正确匹配嵌套花括号与光标左侧右括号',
+    b1 && b1.open === 3 && b1.close === 19 && b2 && b2.open === 2 && b2.close === 20,
+    { b1, b2 }
+  )
+
+  // 跳转到行解析
+  check(
+    '跳转到行支持行号、行:列与越界钳位',
+    parseGoToLine('42', 100)?.line === 42 &&
+      parseGoToLine('42:18', 100)?.col === 18 &&
+      parseGoToLine('999', 100)?.line === 100 &&
+      parseGoToLine('abc', 100) === null
+  )
+
+  // 选区汇总（单选区 / 多光标 / 超大跨行）
+  const sumMulti = summarizeSelection(
+    [
+      { from: 0, to: 5 },
+      { from: 20, to: 26 }
+    ],
+    (pos) => Math.floor(pos / 10) + 1
+  )
+  check(
+    '选区汇总正确统计字符数、行数与多光标数',
+    sumMulti.chars === 11 && sumMulti.lines === 2 && sumMulti.cursors === 2,
+    sumMulti
+  )
+  const sumHuge = summarizeSelection([{ from: 0, to: 50000 }], (pos) => (pos === 0 ? 1 : 2000))
+  check('超大跨行选区 O(1) 估算行数不卡死', sumHuge.chars === 50000 && sumHuge.lines === 2000, sumHuge)
+
+  // 字号钳位 & 日志行背景半透明转换
+  check(
+    '字号缩放钳位在合法区间',
+    clampEditorFontSize(4) === EDITOR_FONT_MIN && clampEditorFontSize(40) === EDITOR_FONT_MAX
+  )
+  check(
+    '日志行背景 hex 转为半透明 rgba 不遮挡底层选区',
+    translucentLineBg('#4a1d1d', 0.28) === 'rgba(74, 29, 29, 0.28)'
+  )
 
   console.log(`\n${failed === 0 ? '远程编辑器回归全部通过' : `${failed} 项失败`}`)
   process.exit(failed === 0 ? 0 : 1)

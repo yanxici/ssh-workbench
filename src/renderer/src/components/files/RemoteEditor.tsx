@@ -2,13 +2,17 @@ import type * as React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
+  CornerDownLeft,
   FileText,
   Loader2,
   Replace,
   Save,
   Search,
+  WrapText,
   X
 } from 'lucide-react'
 import type { TextEncoding } from '@shared/types'
@@ -36,14 +40,30 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
-  indentWithTab
+  indentWithTab,
+  isolateHistory,
+  undoDepth
 } from '@codemirror/commands'
+import { selectNextOccurrence } from '@codemirror/search'
 import { compileRules, matchRule, normalizeHighlight, stripAnsi } from '@/lib/highlight'
-import { collectVisibleSearchHighlights, findLiteralMatches } from '@/lib/editorSearch'
+import {
+  collectVisibleSearchHighlights,
+  collectVisibleSelectionMatches,
+  findLiteralMatches,
+  findMatchingBracket
+} from '@/lib/editorSearch'
 import { useI18n } from '@/i18n'
 import { isImeComposing } from '@/lib/ime'
 import { useOverlayEscape } from '@/lib/overlayKeys'
-import { stepMatchIndex } from '@/lib/editorText'
+import {
+  EDITOR_FONT_DEFAULT,
+  clampEditorFontSize,
+  parseGoToLine,
+  stepMatchIndex,
+  summarizeSelection,
+  translucentLineBg,
+  type SelectionSummary
+} from '@/lib/editorText'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { formatBytes } from '@/lib/utils'
@@ -116,7 +136,8 @@ function logHighlightExtension(rules: ReturnType<typeof compileRules>['compiled'
         const rule = matchRule(rules, stripAnsi(probe))
         if (rule) {
           const style: string[] = []
-          if (rule.background) style.push(`background-color:${rule.background}`)
+          // 日志行背景转半透明，避免不透明 #RRGGBB 把底层 .cm-selectionLayer 选区遮死
+          if (rule.background) style.push(`background-color:${translucentLineBg(rule.background)}`)
           if (rule.foreground) {
             style.push(`color:${rule.foreground}`)
             style.push(`box-shadow:inset 2px 0 0 ${rule.foreground}`)
@@ -156,6 +177,8 @@ function logHighlightExtension(rules: ReturnType<typeof compileRules>['compiled'
 
 const searchMatchMark = Decoration.mark({ class: 'cm-searchMatch' })
 const activeSearchMatchMark = Decoration.mark({ class: 'cm-searchMatch cm-searchMatch-selected' })
+const selectionMatchMark = Decoration.mark({ class: 'cm-selectionMatch' })
+const bracketMatchMark = Decoration.mark({ class: 'cm-bracketMatch' })
 
 /**
  * 视口级搜索命中高亮扩展。
@@ -205,6 +228,97 @@ function searchHighlightExtension(
   )
 }
 
+/**
+ * 选中词同屏高亮：双击或拖选单行词（2–120 字符）时，标出视口内其余相同出现处。
+ * 只扫描 visibleRanges，20MB 日志无卡顿。
+ */
+function selectionMatchExtension(): Extension {
+  const decorate = (view: EditorView): DecorationSet => {
+    const { selection, doc } = view.state
+    if (selection.ranges.length !== 1) return Decoration.none
+    const main = selection.main
+    if (main.empty || main.to - main.from < 2 || main.to - main.from > 120) return Decoration.none
+    const text = doc.sliceString(main.from, main.to)
+    const hits = collectVisibleSelectionMatches(
+      (from, to) => doc.sliceString(from, to),
+      doc.length,
+      view.visibleRanges,
+      text,
+      main.from,
+      main.to
+    )
+    if (hits.length === 0) return Decoration.none
+    const builder = new RangeSetBuilder<Decoration>()
+    for (const hit of hits) {
+      builder.add(hit.from, hit.to, selectionMatchMark)
+    }
+    return builder.finish()
+  }
+
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+
+      constructor(view: EditorView) {
+        this.decorations = decorate(view)
+      }
+
+      update(update: ViewUpdate): void {
+        if (update.selectionSet || update.docChanged || update.viewportChanged) {
+          this.decorations = decorate(update.view)
+        }
+      }
+    },
+    { decorations: (value) => value.decorations }
+  )
+}
+
+/** 光标旁 () [] {} 配对高亮，限定 ±16KB 窗口，兼顾配置编辑体验与大文件性能 */
+function bracketMatchExtension(): Extension {
+  const decorate = (view: EditorView): DecorationSet => {
+    const { selection, doc } = view.state
+    if (!selection.main.empty) return Decoration.none
+    const pair = findMatchingBracket(
+      (from, to) => doc.sliceString(from, to),
+      doc.length,
+      selection.main.head
+    )
+    if (!pair) return Decoration.none
+    const builder = new RangeSetBuilder<Decoration>()
+    const first = Math.min(pair.open, pair.close)
+    const second = Math.max(pair.open, pair.close)
+    builder.add(first, first + 1, bracketMatchMark)
+    builder.add(second, second + 1, bracketMatchMark)
+    return builder.finish()
+  }
+
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+
+      constructor(view: EditorView) {
+        this.decorations = decorate(view)
+      }
+
+      update(update: ViewUpdate): void {
+        if (update.selectionSet || update.docChanged) {
+          this.decorations = decorate(update.view)
+        }
+      }
+    },
+    { decorations: (value) => value.decorations }
+  )
+}
+
+function editorFontTheme(fontSize: number): Extension {
+  return EditorView.theme({
+    '.cm-scroller': {
+      fontSize: `${fontSize}px`,
+      lineHeight: `${Math.round(fontSize * 1.65)}px`
+    }
+  })
+}
+
 // 必须用双库共有的 --c-* 三通道变量与等宽字体兜底，避免同步到 TW3 发布库时 var(--color-*) / var(--font-mono) 失效
 const editorTheme = EditorView.theme({
   '&': {
@@ -215,9 +329,7 @@ const editorTheme = EditorView.theme({
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': {
     overflow: 'auto',
-    fontFamily: "var(--font-mono, 'JetBrains Mono', 'Fira Code', Consolas, monospace)",
-    fontSize: '12px',
-    lineHeight: '20px'
+    fontFamily: "var(--font-mono, 'JetBrains Mono', 'Fira Code', Consolas, monospace)"
   },
   '.cm-content': {
     padding: '10px 0',
@@ -231,12 +343,35 @@ const editorTheme = EditorView.theme({
     minWidth: '48px'
   },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px 0 10px' },
-  '.cm-activeLine': { backgroundColor: 'rgb(var(--c-hover))' },
+  /*
+   * 活动行必须用半透明底色：CodeMirror 的 .cm-selectionLayer 位于 z-index: -2
+   * （在 .cm-content 下方），不透明的 .cm-activeLine 会把当前行的选区彻底遮死。
+   */
+  '.cm-activeLine': { backgroundColor: 'rgb(var(--c-accent) / 0.06)' },
   '.cm-activeLineGutter': {
-    backgroundColor: 'rgb(var(--c-hover))',
+    backgroundColor: 'rgb(var(--c-accent) / 0.1)',
     color: 'rgb(var(--c-ink-2))'
   },
-  '.cm-selectionBackground, ::selection': { backgroundColor: 'rgb(var(--c-select))' },
+  /*
+   * 完整选择器覆盖 drawSelection 的内置 baseTheme 优先级；
+   * 聚焦态用明显强调色半透明、失焦态保留柔和可见底色，浅/暗全主题清晰可辨。
+   */
+  '& .cm-selectionBackground, ::selection': {
+    backgroundColor: 'rgb(var(--c-ink) / 0.14)'
+  },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+    backgroundColor: 'rgb(var(--c-accent) / 0.28)'
+  },
+  '.cm-selectionMatch': {
+    backgroundColor: 'rgb(var(--c-accent) / 0.14)',
+    boxShadow: 'inset 0 0 0 1px rgb(var(--c-accent) / 0.4)',
+    borderRadius: '2px'
+  },
+  '.cm-bracketMatch': {
+    backgroundColor: 'rgb(var(--c-accent) / 0.2)',
+    boxShadow: 'inset 0 0 0 1px rgb(var(--c-accent) / 0.65)',
+    borderRadius: '2px'
+  },
   '.cm-searchMatch': {
     backgroundColor: 'rgb(var(--c-warning) / 0.28)',
     boxShadow: 'inset 0 0 0 1px rgb(var(--c-warning) / 0.45)',
@@ -297,6 +432,8 @@ export function RemoteEditor({
   const initialBytes = size
   const rulesCompartmentRef = useRef(new Compartment())
   const searchCompartmentRef = useRef(new Compartment())
+  const wrapCompartmentRef = useRef(new Compartment())
+  const fontCompartmentRef = useRef(new Compartment())
   const rulesRef = useRef<ReturnType<typeof compileRules>['compiled']>([])
   const onSaveRef = useRef(onSave)
   const onCloseRef = useRef(onClose)
@@ -307,11 +444,18 @@ export function RemoteEditor({
   )
   const requestCloseRef = useRef<() => void>(() => undefined)
   const openFindBarRef = useRef<(withReplace: boolean) => void>(() => undefined)
+  const openGotoBarRef = useRef<() => void>(() => undefined)
+  const jumpMatchRef = useRef<(direction: 'next' | 'prev', stealFocus?: boolean) => void>(
+    () => undefined
+  )
+  const toggleWordWrapRef = useRef<() => void>(() => undefined)
   const scheduleSearchRef = useRef<(delay?: number) => void>(() => undefined)
   const queryRef = useRef('')
   const caseSensitiveRef = useRef(false)
   const findOpenRef = useRef(false)
   const dirtyRef = useRef(false)
+  const savedUndoDepthRef = useRef(0)
+  const historyBranchedRef = useRef(false)
   const savingRef = useRef(false)
   const loadingRef = useRef(initialLoading)
   const loadErrorRef = useRef(false)
@@ -341,9 +485,20 @@ export function RemoteEditor({
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
+  const [pathCopied, setPathCopied] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const [cursor, setCursor] = useState<{ line: number; col: number }>({ line: 1, col: 1 })
+  const [selectionSummary, setSelectionSummary] = useState<SelectionSummary>({
+    chars: 0,
+    lines: 0,
+    cursors: 1
+  })
   const [lineCount, setLineCount] = useState(1)
+  const [wordWrap, setWordWrap] = useState(false)
+  const [fontSize, setFontSize] = useState(EDITOR_FONT_DEFAULT)
+  const [gotoOpen, setGotoOpen] = useState(false)
+  const [gotoInput, setGotoInput] = useState('')
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const [replaceOpen, setReplaceOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -356,6 +511,7 @@ export function RemoteEditor({
   const [activeMatch, setActiveMatch] = useState(-1)
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const outputHighlight = useSettingsStore((s) => s.settings.outputHighlight)
   const rules = useMemo(() => {
@@ -598,6 +754,10 @@ export function RemoteEditor({
     try {
       const ok = await onSaveRef.current(view.state.doc.toString(), closeAfter)
       if (ok === false) return false
+      // 保存点隔断撤销分组，避免紧接着的编辑并进上一段历史，便于 Ctrl+Z 准确回退到干净状态
+      view.dispatch({ annotations: isolateHistory.of('full') })
+      savedUndoDepthRef.current = undoDepth(view.state)
+      historyBranchedRef.current = false
       dirtyRef.current = false
       setDirty(false)
       onDirtyChangeRef.current(false)
@@ -613,6 +773,116 @@ export function RemoteEditor({
     }
   }
   saveRef.current = doSave
+
+  const openGotoBar = (): void => {
+    setContextMenu(null)
+    setGotoInput(String(cursor.line))
+    setGotoOpen(true)
+    requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLInputElement>('[data-editor-goto-input]')
+      input?.focus()
+      input?.select()
+    })
+  }
+  openGotoBarRef.current = openGotoBar
+
+  const closeGoto = (): void => {
+    setGotoOpen(false)
+    viewRef.current?.focus()
+  }
+
+  const submitGotoLine = (): void => {
+    const view = viewRef.current
+    if (!view) return
+    const target = parseGoToLine(gotoInput, view.state.doc.lines)
+    if (!target) return
+    const line = view.state.doc.line(target.line)
+    const pos = Math.min(line.to, line.from + Math.max(0, target.col - 1))
+    view.dispatch({
+      selection: { anchor: pos },
+      effects: EditorView.scrollIntoView(pos, { y: 'center' })
+    })
+    setGotoOpen(false)
+    view.focus()
+  }
+
+  const handleCopyPath = (): void => {
+    void call(window.api.clip.write(path), { silent: true }).then((res) => {
+      if (res === null) return
+      setPathCopied(true)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = setTimeout(() => setPathCopied(false), 1800)
+    })
+  }
+
+  const selectedTextOf = (view: EditorView): string => {
+    const parts: string[] = []
+    for (const range of view.state.selection.ranges) {
+      if (!range.empty) parts.push(view.state.sliceDoc(range.from, range.to))
+    }
+    return parts.join('\n')
+  }
+
+  const handleContextCopy = (): void => {
+    const view = viewRef.current
+    setContextMenu(null)
+    if (!view) return
+    const text = selectedTextOf(view)
+    if (!text) return
+    void call(window.api.clip.write(text), { silent: true })
+    view.focus()
+  }
+
+  const handleContextCut = (): void => {
+    const view = viewRef.current
+    setContextMenu(null)
+    if (!view) return
+    const text = selectedTextOf(view)
+    if (!text) return
+    void call(window.api.clip.write(text), { silent: true })
+    const changes = view.state.selection.ranges
+      .filter((r) => !r.empty)
+      .map((r) => ({ from: r.from, to: r.to, insert: '' }))
+    if (changes.length > 0) view.dispatch({ changes, userEvent: 'delete.cut' })
+    view.focus()
+  }
+
+  const handleContextPaste = (): void => {
+    const view = viewRef.current
+    setContextMenu(null)
+    if (!view) return
+    void call(window.api.clip.read(), { silent: true }).then((text) => {
+      if (!text || !viewRef.current) return
+      const current = viewRef.current
+      current.dispatch(current.state.replaceSelection(text))
+      current.focus()
+    })
+  }
+
+  const handleContextSelectAll = (): void => {
+    const view = viewRef.current
+    setContextMenu(null)
+    if (!view) return
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } })
+    view.focus()
+  }
+
+  const handleContextFindSelection = (): void => {
+    setContextMenu(null)
+    openFindBar(false)
+  }
+
+  const handleEditorContextMenu = (e: React.MouseEvent<HTMLDivElement>): void => {
+    e.preventDefault()
+    const menuW = 200
+    const menuH = 220
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8))
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8))
+    setContextMenu({ x, y })
+  }
+
+  toggleWordWrapRef.current = () => setWordWrap((v) => !v)
+  jumpMatchRef.current = jumpMatch
 
   const handleReplaceOne = (): void => {
     const view = viewRef.current
@@ -691,6 +961,16 @@ export function RemoteEditor({
         setCursor((prev) =>
           prev.line === next.line && prev.col === next.col ? prev : next
         )
+        const nextSel = summarizeSelection(view.state.selection.ranges, (pos) =>
+          view.state.doc.lineAt(pos).number
+        )
+        setSelectionSummary((prev) =>
+          prev.chars === nextSel.chars &&
+          prev.lines === nextSel.lines &&
+          prev.cursors === nextSel.cursors
+            ? prev
+            : nextSel
+        )
       })
     }
 
@@ -709,10 +989,24 @@ export function RemoteEditor({
       )
       if (update.docChanged) {
         searchVersionRef.current++
-        if (!remote && !dirtyRef.current) {
-          dirtyRef.current = true
-          setDirty(true)
-          onDirtyChangeRef.current(true)
+        if (!remote) {
+          const isUndo = update.transactions.some((tr) => tr.isUserEvent('undo'))
+          const isRedo = update.transactions.some((tr) => tr.isUserEvent('redo'))
+          let nextDirty: boolean
+          if (!isUndo && !isRedo) {
+            if (undoDepth(update.startState) < savedUndoDepthRef.current) {
+              historyBranchedRef.current = true
+            }
+            nextDirty = true
+          } else {
+            nextDirty =
+              historyBranchedRef.current || undoDepth(update.state) !== savedUndoDepthRef.current
+          }
+          if (nextDirty !== dirtyRef.current) {
+            dirtyRef.current = nextDirty
+            setDirty(nextDirty)
+            onDirtyChangeRef.current(nextDirty)
+          }
         }
         queueLineCount()
         if (!remote && findOpenRef.current) scheduleSearchRef.current(160)
@@ -744,6 +1038,43 @@ export function RemoteEditor({
           openFindBarRef.current(true)
           return true
         }
+      },
+      {
+        key: 'Mod-g',
+        preventDefault: true,
+        run: () => {
+          openGotoBarRef.current()
+          return true
+        }
+      },
+      {
+        key: 'Mod-d',
+        preventDefault: true,
+        run: selectNextOccurrence
+      },
+      {
+        key: 'Alt-z',
+        preventDefault: true,
+        run: () => {
+          toggleWordWrapRef.current()
+          return true
+        }
+      },
+      {
+        key: 'F3',
+        preventDefault: true,
+        run: () => {
+          jumpMatchRef.current('next', false)
+          return true
+        }
+      },
+      {
+        key: 'Shift-F3',
+        preventDefault: true,
+        run: () => {
+          jumpMatchRef.current('prev', false)
+          return true
+        }
       }
     ]
 
@@ -754,6 +1085,7 @@ export function RemoteEditor({
         doc: initialContentRef.current,
         extensions: [
           ...(initialLineSeparator ? [EditorState.lineSeparator.of(initialLineSeparator)] : []),
+          EditorState.allowMultipleSelections.of(true),
           EditorState.tabSize.of(2),
           lineNumbers(),
           highlightActiveLineGutter(),
@@ -764,6 +1096,8 @@ export function RemoteEditor({
           keymap.of([...customKeys, ...defaultKeymap, ...historyKeymap, indentWithTab]),
           updateListener,
           editorTheme,
+          selectionMatchExtension(),
+          bracketMatchExtension(),
           EditorView.contentAttributes.of({
             spellcheck: 'false',
             autocorrect: 'off',
@@ -771,7 +1105,9 @@ export function RemoteEditor({
             'aria-label': path
           }),
           rulesCompartmentRef.current.of(logHighlightExtension(rulesRef.current)),
-          searchCompartmentRef.current.of([])
+          searchCompartmentRef.current.of([]),
+          wrapCompartmentRef.current.of([]),
+          fontCompartmentRef.current.of(editorFontTheme(EDITOR_FONT_DEFAULT))
         ]
       })
       const view = new EditorView({ state, parent: host })
@@ -834,6 +1170,35 @@ export function RemoteEditor({
       )
     })
   }, [ready, findOpen, query, caseSensitive, activeMatchStart, activeMatchEnd])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: wrapCompartmentRef.current.reconfigure(wordWrap ? EditorView.lineWrapping : [])
+    })
+  }, [ready, wordWrap])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: fontCompartmentRef.current.reconfigure(editorFontTheme(fontSize))
+    })
+  }, [ready, fontSize])
+
+  useEffect(() => {
+    if (!contextMenu) return
+    const close = (): void => setContextMenu(null)
+    window.addEventListener('mousedown', close)
+    window.addEventListener('blur', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('blur', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [contextMenu])
 
   /*
    * 后台流式拉取剩余内容。
@@ -947,6 +1312,21 @@ export function RemoteEditor({
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || isImeComposing(e) || e.keyCode === 229) return
       const mod = e.ctrlKey || e.metaKey
+      if (e.key === 'F3' && !mod && !e.altKey) {
+        if (findOpenRef.current || queryRef.current) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (!findOpenRef.current) setFindOpen(true)
+          jumpMatchRef.current(e.shiftKey ? 'prev' : 'next', false)
+        }
+        return
+      }
+      if (e.altKey && !mod && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        e.stopPropagation()
+        toggleWordWrapRef.current()
+        return
+      }
       if (!mod || e.altKey) return
       const key = e.key.toLowerCase()
       if (key === 's') {
@@ -961,15 +1341,39 @@ export function RemoteEditor({
         e.preventDefault()
         e.stopPropagation()
         openFindBarRef.current(true)
+      } else if (key === 'g') {
+        e.preventDefault()
+        e.stopPropagation()
+        openGotoBarRef.current()
+      } else if (key === '=' || key === '+') {
+        e.preventDefault()
+        e.stopPropagation()
+        setFontSize((s) => clampEditorFontSize(s + 1))
+      } else if (key === '-') {
+        e.preventDefault()
+        e.stopPropagation()
+        setFontSize((s) => clampEditorFontSize(s - 1))
+      } else if (key === '0') {
+        e.preventDefault()
+        e.stopPropagation()
+        setFontSize(EDITOR_FONT_DEFAULT)
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [active])
 
-  useOverlayEscape(active && (findOpen || confirmClose), () => {
+  useOverlayEscape(active && (contextMenu !== null || gotoOpen || findOpen || confirmClose), () => {
+    if (contextMenu !== null) {
+      setContextMenu(null)
+      return
+    }
     if (confirmClose) {
       setConfirmClose(false)
+      return
+    }
+    if (gotoOpen) {
+      closeGoto()
       return
     }
     if (findOpen) closeFind()
@@ -980,6 +1384,7 @@ export function RemoteEditor({
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
       searchWorkerRef.current?.terminate()
       searchWorkerRef.current = null
       // 关闭编辑器立刻归还 Rust 堆上的索引，不等 V8 GC。
@@ -994,11 +1399,29 @@ export function RemoteEditor({
         ? activeMatch + 1
         : 0
 
+  const hasSelection = selectionSummary.chars > 0
+  const hasSingleLineSelection = (() => {
+    const view = viewRef.current
+    if (!view || !hasSelection) return false
+    const main = view.state.selection.main
+    if (main.empty || main.to - main.from > 120) return false
+    return !view.state.sliceDoc(main.from, main.to).includes('\n')
+  })()
+  const eolLabel = initialLineSeparator === '\r\n' ? 'CRLF' : 'LF'
+
   const handleFindInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (isImeComposing(e)) return
     if (e.key === 'Enter') {
       e.preventDefault()
       jumpMatch(e.shiftKey ? 'prev' : 'next', false)
+    }
+  }
+
+  const handleGotoInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (isImeComposing(e)) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      submitGotoLine()
     }
   }
 
@@ -1032,6 +1455,15 @@ export function RemoteEditor({
         <span className="min-w-0 flex-1 truncate font-mono text-2xs text-ink" title={path}>
           {path}
         </span>
+        <button
+          type="button"
+          data-editor-copy-path=""
+          className="btn-icon h-6 w-6 shrink-0"
+          title={pathCopied ? t('editor.pathCopied') : t('editor.copyPath')}
+          onClick={handleCopyPath}
+        >
+          {pathCopied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+        </button>
         {isLarge && (
           <span className="shrink-0 rounded border border-edge bg-app px-1.5 py-0.5 text-3xs text-ink-3">
             {t('editor.largeFile')}
@@ -1044,6 +1476,24 @@ export function RemoteEditor({
           {encoding}
         </span>
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            data-editor-wrap-toggle=""
+            className={`btn-icon h-6 w-6 ${wordWrap ? 'bg-active text-accent' : ''}`}
+            title={t('editor.wordWrap')}
+            onClick={() => setWordWrap((v) => !v)}
+          >
+            <WrapText size={13} />
+          </button>
+          <button
+            type="button"
+            data-editor-goto-toggle=""
+            className={`btn-icon h-6 w-6 ${gotoOpen ? 'bg-active text-ink' : ''}`}
+            title={t('editor.gotoLineTitle')}
+            onClick={() => (gotoOpen ? closeGoto() : openGotoBar())}
+          >
+            <CornerDownLeft size={13} />
+          </button>
           <button
             type="button"
             className={`btn-icon h-6 w-6 ${findOpen ? 'bg-active text-ink' : ''}`}
@@ -1144,6 +1594,39 @@ export function RemoteEditor({
         </div>
       )}
 
+      {gotoOpen && (
+        <div
+          data-editor-goto-bar=""
+          className="flex shrink-0 items-center gap-1.5 border-b border-edge bg-panel px-3 py-2 text-xs"
+        >
+          <CornerDownLeft size={12} className="shrink-0 text-ink-3" />
+          <input
+            data-editor-goto-input=""
+            value={gotoInput}
+            onChange={(e) => setGotoInput(e.target.value)}
+            onKeyDown={handleGotoInputKeyDown}
+            placeholder={t('editor.gotoLinePlaceholder', { max: lineCount })}
+            className="input h-6 flex-1 font-mono text-2xs"
+          />
+          <button
+            type="button"
+            className="btn btn-primary h-6 px-2 text-2xs"
+            disabled={!parseGoToLine(gotoInput, lineCount)}
+            onClick={submitGotoLine}
+          >
+            {t('editor.gotoAction')}
+          </button>
+          <button
+            type="button"
+            className="btn-icon h-6 w-6"
+            title={t('editor.closeFind')}
+            onClick={closeGoto}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       {findOpen && (
         <div className="flex shrink-0 flex-col gap-1.5 border-b border-edge bg-panel px-3 py-2 text-xs">
           <div className="flex items-center gap-1.5">
@@ -1178,10 +1661,14 @@ export function RemoteEditor({
                 ? t('editor.searching')
                 : query
                   ? matches.length > 0
-                    ? t('editor.matchOf', {
-                        current: displayMatchIdx || 1,
-                        total: totalMatches
-                      }) + (searchTruncated ? '+' : '')
+                    ? displayMatchIdx > 0
+                      ? t('editor.matchOf', {
+                          current: displayMatchIdx,
+                          total: totalMatches
+                        }) + (searchTruncated ? '+' : '')
+                      : t('editor.matchCount', {
+                          total: `${totalMatches}${searchTruncated ? '+' : ''}`
+                        })
                     : t('editor.noMatch')
                   : ''}
             </span>
@@ -1282,7 +1769,7 @@ export function RemoteEditor({
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1" onContextMenu={handleEditorContextMenu}>
         <div ref={hostRef} data-editor-host="" className="h-full w-full overflow-hidden" />
         {!ready && (
           <div className="absolute inset-0 flex items-center justify-center gap-2 bg-app text-xs text-ink-3">
@@ -1292,11 +1779,111 @@ export function RemoteEditor({
         )}
       </div>
 
+      {contextMenu && (
+        <div
+          role="menu"
+          data-editor-context-menu=""
+          className="fixed z-50 w-48 rounded-md border border-edge bg-panel py-1 text-xs shadow-pop"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink hover:bg-hover disabled:cursor-default disabled:opacity-40"
+            disabled={!hasSelection}
+            onClick={handleContextCopy}
+          >
+            <span>{t('editor.menu.copy')}</span>
+            <span className="font-mono text-3xs text-ink-3">Ctrl+C</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink hover:bg-hover disabled:cursor-default disabled:opacity-40"
+            disabled={!hasSelection}
+            onClick={handleContextCut}
+          >
+            <span>{t('editor.menu.cut')}</span>
+            <span className="font-mono text-3xs text-ink-3">Ctrl+X</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink hover:bg-hover"
+            onClick={handleContextPaste}
+          >
+            <span>{t('editor.menu.paste')}</span>
+            <span className="font-mono text-3xs text-ink-3">Ctrl+V</span>
+          </button>
+          <div className="my-1 border-t border-edge-soft" />
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink hover:bg-hover"
+            onClick={handleContextSelectAll}
+          >
+            <span>{t('editor.menu.selectAll')}</span>
+            <span className="font-mono text-3xs text-ink-3">Ctrl+A</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink hover:bg-hover disabled:cursor-default disabled:opacity-40"
+            disabled={!hasSingleLineSelection}
+            onClick={handleContextFindSelection}
+          >
+            <span>{t('editor.menu.findSelection')}</span>
+            <span className="font-mono text-3xs text-ink-3">Ctrl+F</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink hover:bg-hover"
+            onClick={openGotoBar}
+          >
+            <span>{t('editor.menu.gotoLine')}</span>
+            <span className="font-mono text-3xs text-ink-3">Ctrl+G</span>
+          </button>
+        </div>
+      )}
+
       <div className="flex h-8 shrink-0 items-center gap-2.5 border-t border-edge-soft bg-panel px-3 text-2xs text-ink-3">
-        <span className="font-mono">
+        <button
+          type="button"
+          className="rounded px-1 py-0.5 font-mono text-ink-3 hover:bg-hover hover:text-ink"
+          title={t('editor.gotoLineTitle')}
+          onClick={openGotoBar}
+        >
           {t('editor.lineCol', { line: cursor.line, col: cursor.col })}
-        </span>
+        </button>
+        {selectionSummary.chars > 0 && (
+          <span data-editor-selection="" className="shrink-0 font-mono text-accent">
+            {selectionSummary.lines > 1
+              ? t('editor.selectedCharsLines', {
+                  chars: selectionSummary.chars,
+                  lines: selectionSummary.lines
+                })
+              : t('editor.selectedChars', { chars: selectionSummary.chars })}
+            {selectionSummary.cursors > 1
+              ? ` · ${t('editor.cursorsCount', { count: selectionSummary.cursors })}`
+              : ''}
+          </span>
+        )}
         <span className="font-mono">{t('editor.linesTotal', { count: lineCount })}</span>
+        <span data-editor-eol="" className="font-mono text-ink-3" title={t('editor.lineEnding')}>
+          {eolLabel}
+        </span>
+        {fontSize !== EDITOR_FONT_DEFAULT && (
+          <button
+            type="button"
+            className="rounded px-1 py-0.5 font-mono text-ink-3 hover:bg-hover hover:text-ink"
+            title={t('editor.fontSizeReset', { size: fontSize })}
+            onClick={() => setFontSize(EDITOR_FONT_DEFAULT)}
+          >
+            {fontSize}px
+          </button>
+        )}
         <span className="font-mono text-ink-3">
           {loading
             ? `${formatBytes(received)} / ${formatBytes(initialBytes)}`

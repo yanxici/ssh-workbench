@@ -133,3 +133,108 @@ export function collectVisibleSearchHighlights(
 
   return out
 }
+
+/** 选中词同屏高亮的字符长度边界：过短（如单空格）噪声太大，过长意义不大 */
+export const SELECTION_MATCH_MIN_LEN = 2
+export const SELECTION_MATCH_MAX_LEN = 120
+
+/**
+ * 收集可视区域内与当前选中文本相同的其他出现位置（排除主选区自身）。
+ *
+ * 与搜索高亮复用同一套视口扫描与上限保护，20MB 文件双击任意 token 零卡顿。
+ */
+export function collectVisibleSelectionMatches(
+  sliceText: (from: number, to: number) => string,
+  docLength: number,
+  visibleRanges: ReadonlyArray<{ from: number; to: number }>,
+  selectionText: string,
+  selectionFrom: number,
+  selectionTo: number
+): Array<{ from: number; to: number }> {
+  if (
+    !selectionText ||
+    selectionText.length < SELECTION_MATCH_MIN_LEN ||
+    selectionText.length > SELECTION_MATCH_MAX_LEN ||
+    selectionText.includes('\n') ||
+    selectionText.includes('\r') ||
+    selectionText.trim().length < SELECTION_MATCH_MIN_LEN
+  ) {
+    return []
+  }
+
+  const hits = collectVisibleSearchHighlights(
+    sliceText,
+    docLength,
+    visibleRanges,
+    selectionText,
+    true,
+    null
+  )
+  const out: Array<{ from: number; to: number }> = []
+  for (const hit of hits) {
+    if (hit.from === selectionFrom && hit.to === selectionTo) continue
+    out.push({ from: hit.from, to: hit.to })
+  }
+  return out
+}
+
+/** 括号配对单侧最大扫描字符数：遇到未闭合括号时 O(1) 封顶，绝不扫穿 20MB 文件 */
+export const BRACKET_SCAN_MAX = 16 * 1024
+
+const OPEN_TO_CLOSE: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
+const CLOSE_TO_OPEN: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
+
+export interface BracketPair {
+  open: number
+  close: number
+}
+
+/**
+ * 查找光标紧邻处（光标右侧或左侧）的配对括号位置。
+ * 只扫描 ±16KB 窗口，编辑大 JSON/Nginx/日志时保持亚毫秒响应。
+ */
+export function findMatchingBracket(
+  sliceText: (from: number, to: number) => string,
+  docLength: number,
+  cursorPos: number
+): BracketPair | null {
+  if (docLength <= 1 || cursorPos < 0 || cursorPos > docLength) return null
+
+  const probe = (pos: number): BracketPair | null => {
+    if (pos < 0 || pos >= docLength) return null
+    const ch = sliceText(pos, pos + 1)
+    if (ch in OPEN_TO_CLOSE) {
+      const target = OPEN_TO_CLOSE[ch]
+      const end = Math.min(docLength, pos + 1 + BRACKET_SCAN_MAX)
+      const chunk = sliceText(pos + 1, end)
+      let depth = 1
+      for (let i = 0; i < chunk.length; i++) {
+        const c = chunk[i]
+        if (c === ch) depth++
+        else if (c === target) {
+          depth--
+          if (depth === 0) return { open: pos, close: pos + 1 + i }
+        }
+      }
+      return null
+    }
+    if (ch in CLOSE_TO_OPEN) {
+      const target = CLOSE_TO_OPEN[ch]
+      const start = Math.max(0, pos - BRACKET_SCAN_MAX)
+      const chunk = sliceText(start, pos)
+      let depth = 1
+      for (let i = chunk.length - 1; i >= 0; i--) {
+        const c = chunk[i]
+        if (c === ch) depth++
+        else if (c === target) {
+          depth--
+          if (depth === 0) return { open: start + i, close: pos }
+        }
+      }
+      return null
+    }
+    return null
+  }
+
+  return probe(cursorPos) ?? probe(cursorPos - 1)
+}
