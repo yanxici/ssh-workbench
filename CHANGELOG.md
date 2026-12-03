@@ -5,6 +5,23 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1] - 2026-12-03
+
+<!-- release-notes:start -->
+### 这一版更新了什么
+
+- **内嵌大文件编辑器体验升级并修复行号穿透问题**：修复打开大文件横向滚动时正文透过行号栏与行号重叠、字体未按等宽显示以及选中文本遮挡的问题；新增搜索结果高亮与当前项区分、选中同词高亮、自动换行开关、跳到指定行和右键常用菜单，排查几十兆日志更顺手。
+- **连接侧栏自动记住分组展开与收起状态**：手动展开或收起任意连接分组后会自动保存偏好，下次启动不再全部恢复默认收起；分组改名或删除时会自动迁移和清理对应状态。
+- **大日志回放、文件传输与内置刷机服务全面提速**：会话录像回放改为按需分页加载，打开和拖动大型录像更快且更省内存；大文件连续收发速度提升 3 到 5 倍，多文件连续传输更稳不丢尾；内置固件下发服务传输耗时缩短约一半，刷机等待更短。
+<!-- release-notes:end -->
+
+### Added, Changed & Fixed
+
+- **Embedded Editor Enhancements & Cross-Stack Style Fix** (`src/renderer/src/components/files/RemoteEditor.tsx`, `src/renderer/src/lib/editorSearch.ts`, `src/renderer/src/lib/editorText.ts`, `scripts/verify-cross-stack-compat.cjs`): Replace TW4-only `var(--color-*)` / `var(--font-mono)` in `editorTheme` with dual-stack `rgb(var(--c-*))` and monospace fallbacks (fixing transparent sticky gutters on TW3 release builds), fix selection highlight layering, add viewport search match & active-match highlighting, same-word selection highlight, word wrap toggle, go-to-line, and context menu, plus a static cross-stack compatibility gate.
+- **Persistent Connection Group Collapse** (`src/shared/types.ts`, `src/main/store/repo/settings.ts`, `src/renderer/src/stores/settingsStore.ts`, `src/renderer/src/stores/connectionStore.ts`, `src/renderer/src/components/connections/ConnectionSidebar.tsx`, `scripts/verify-conn-group.cjs`): Persist per-group fold state in `AppSettings.connectionGroupCollapsed` via `settings:set` with optimistic coalesced writes, rename migration, delete cleanup, and `onlyGroup` auto-expand.
+- **Rust Cast Replay Indexing & ZMODEM / TFTP Buffered I/O** (`native/crates/portix-core/src/cast_index.rs`, `native/crates/portix-napi/src/lib.rs`, `src/main/native/castIndex.ts`, `src/main/store/castLogStore.ts`, `src/renderer/src/components/panels/LogPlayerDialog.tsx`, `src/main/ssh/zmodemIo.ts`, `src/main/ssh/zmodemBridge.ts`, `src/main/tftp/server.ts`): Add Rust cast log indexing and paginated streaming replay IPC; add 256 KB buffered writer/sliding reader in ZMODEM with strict `flush -> close -> rename` commit order and `ZFIN`/multi-file race guards; add 512 KB sliding read window and packet buffer reuse in TFTP server.
+- **CI & Verification Runner Speedup** (`scripts/lib/cdp-ready.cjs`, `scripts/run-all-verify.cjs`, `src/renderer/src/lib/panelPrefetch.ts`, `scripts/verify-*.cjs`): Replace fixed startup sleeps with condition/port polling, run 5 UI Electron verifiers in a shared CDP session with CI-safe concurrency limits, and add `--changed` / `--fast` modes.
+
 ## [2.6.0] - 2026-12-03
 
 <!-- release-notes:start -->
