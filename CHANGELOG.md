@@ -5,6 +5,22 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-03
+
+<!-- release-notes:start -->
+### 这一版更新了什么
+
+- **全新内嵌式大文件编辑器，最高支持 32 MB 远端文件**：在文件管理里双击文件不再弹出遮挡终端的小弹窗，而是直接在主工作区打开独立文件页签，随时在终端与配置文件之间无缝切换。面对十几到几十兆的大型日志，首屏内容会先行就绪供阅读编辑，其余部分通过远端压缩通道在后台快速载入并给出进度提示；编辑器内同步保留终端高亮配色规则，在千万字符级别日志里连续查找、替换关键词依然秒出结果，关闭标签后内存即刻释放。
+- **启动更快、空载内存更省，连上设备更跟手**：优化启动路径，将非首屏必需组件改为按需加载并精简首屏资源体积，双击启动到窗口呈现更快、日常常驻内存进一步压低；连接远程设备时优先打通交互式命令行提示符，不再因后台子系统初始化拖慢首次交互。
+- **传输、刷屏与串口体验全面加速**：新增本地原生加速引擎，将经典的串口终端收发与设备热插拔改为系统事件即时响应，大幅降低空转开销；将传统传输协议整体下沉到主进程处理，消除日常终端大流量刷屏时的额外解码负担，几十兆大文件传输更稳更快；同时显著加快批量文件打包导出与海量小文件目录上传统计速度，并发文件夹上传期间终端敲命令照样跟手不卡顿。
+<!-- release-notes:end -->
+
+### Added & Changed
+
+- **Embedded CodeMirror 6 Remote Editor & Streaming Gzip Pipeline** (`src/renderer/src/components/files/RemoteEditor.tsx`, `src/renderer/src/components/layout/MainWorkspace.tsx`, `src/renderer/src/components/layout/TabBar.tsx`, `src/main/ssh/sftpManager.ts`, `native/crates/portix-core/src/gzip_stream.rs`, `src/main/ipc/editor.ts`, `src/main/native/editorCache.ts`): Replace `RemoteEditorDialog` with a tabbed CodeMirror 6 editor supporting up to 32 MB files, terminal highlight reuse, 32 KB / 120 ms low-latency first paint, remote `exec gzip -1 -c` streaming with per-session circuit breaking and automatic SFTP fallback, 1-chunk background prefetch with metadata yield (`activeMetaOps`), and async Rust `LogIndex` search cache (`editor:search-native` / `editor:search-evict`).
+- **Startup & Bundle Slimming** (`src/main/index.ts`, `src/main/ssh/ssh2Loader.ts`, `src/main/util/iconvLoader.ts`, `src/main/updater.ts`, `src/main/transport/serialWatcher.ts`, `src/renderer/src/components/layout/SideNav.tsx`, `electron.vite.config.ts`): Lazy-load heavy main-process modules (`electron-updater`, `ssh2`, `trzsz`, `iconv-lite`, `serialport`), defer non-critical initialization until after `did-finish-load`, enable `esbuild` minification (`cssMinify: false`), and code-split non-default `SideNav` views and `ConnTransferDialog`.
+- **Rust Native Core (`portix-core` / `portix-napi`) & Main-Process Serial / ZMODEM** (`native/crates/portix-core/src/{lib,log_index,gzip_stream,zip_ops,local_walk,net_scan,recorder,serial,zmodem}.rs`, `native/crates/portix-napi/src/lib.rs`, `src/main/native/*`, `src/main/transport/nativeSerialPort.ts`, `src/main/ssh/{zmodemBridge,zmodemFiles,zmodemDialogs}.ts`, `.github/workflows/release.yml`): Introduce Node-API Rust workspace (compatible with Electron 33 & 45), add async `walkdir` pre-scan, Rust ZIP packing, Tokio CIDR port probing, event-driven Windows `CM_Register_Notification` serial hotplug, and main-process Rust ZMODEM protocol handling while removing per-frame `raw: base64` payload from `EVT_SESSION_DATA`.
+
 ## [2.5.7] - 2026-12-02
 
 <!-- release-notes:start -->
