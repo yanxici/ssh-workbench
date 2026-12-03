@@ -40,6 +40,7 @@ Current: **v2.6.0** · [Changelog](./CHANGELOG.md)
 ## Why Portix
 
 - **One window for the whole field workflow.** SSH terminals, serial consoles, SFTP / ShellFS, ZMODEM / trzsz, port forwarding, firmware upgrades, and diagnostic reports live in one workspace instead of MobaXterm, a serial tool, a TFTP server, and File Explorer.
+- **A Rust core on the hot paths.** A `portix-core` / `portix-napi` Node-API module ships with the app, so users need no local Rust toolchain. ZMODEM framing, Windows serial hotplug, gzip streaming, ZIP packing, directory walks, log indexing, and subnet scanning run in Rust, keeping large transfers, terminal output, and bulk file operations responsive.
 - **Built for BusyBox and stubborn hardware.** If `sftp-server` is missing, Portix falls back to a POSIX shell. Serial baud rates can change without reconnecting. A 250 ms burst covers U-Boot's two-second window. DTR auto-reset is off by default so plugging in a board does not reboot it.
 - **Zero telemetry, enforced.** No analytics SDK, no crash uploader, no account. `npm run verify:privacy` turns the claim into a build assertion. Credentials go through the OS keystore; error logs stay local.
 - **Dense, but calm.** Pure white / black surfaces with jade accents, four themes with light and dark variants, resizable sidebar and command rail, and a UI that still reads clearly with 2,900+ connections. Simplified Chinese and English switch live.
@@ -51,6 +52,7 @@ Current: **v2.6.0** · [Changelog](./CHANGELOG.md)
 | **Connections and terminal** | Groups, tags, colors; password / private key (PEM, OpenSSH, PuTTY `.ppk`) / SSH Agent / keyboard-interactive; ProxyJump, SOCKS5, HTTP CONNECT; multi-tab terminal, search, rebindable shortcuts, ZMODEM and trzsz |
 | **Serial and flashing** | USB-to-serial; baud rate, data bits, parity, stop bits, flow control, line ending, and UTF-8 / GBK / GB18030 encoding; live baud switching, BREAK, dual-format recording; U-Boot auto-burst, built-in RFC 1350 TFTP, 7628 preset |
 | **Files and transfer** | SFTP tree, automatic ShellFS fallback, terminal `cd` following, remote edit with `.bak`, dual-pane transfer, folder upload, pause / resume / cancel queue, local / remote / dynamic SOCKS5 forwarding |
+| **Rust native core** | A `portix-core` / `portix-napi` Node-API module ships with the app; ZMODEM, Windows serial hotplug, gzip streaming, ZIP packing, directory walks, log indexing, and subnet scanning run in Rust with no local toolchain required |
 | **Commands and speed** | Always-on command rail, `{{variables}}`, dangerous-command confirmation, groups, favorites, history; `Ctrl+K` Command Center with fuzzy Chinese / English search, usage ranking, and full keyboard control |
 | **Field support** | 31 BusyBox-friendly checks, Markdown / self-contained HTML reports, multi-device batch execution, customer / device profiles, live resource dashboard, two-sided SHA-256 firmware verification, subnet / ARP / mDNS discovery, config backup and line-level diff |
 | **Interface and language** | Title bar, activity bar, resizable sidebar and command rail; four high-contrast themes with light and dark variants; Quick Launch and Zen mode; live Simplified Chinese / English switching with a zero-hardcoded-Chinese renderer baseline |
@@ -92,8 +94,9 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 
 ### v2.6.0 · 2026-12-03
 
+- **A new Rust native core:** added the `portix-core` / `portix-napi` Node-API module shipped with the installer, so users need no local Rust toolchain. ZMODEM handling, Windows serial hotplug, gzip streaming, ZIP packing, directory walks, log indexing, and subnet scanning now run in Rust, making large transfers, terminal output, and bulk file operations more stable and faster.
 - **Embedded high-performance remote file editor:** opening remote files now creates a workspace tab alongside terminals instead of a modal dialog, supporting files up to 32 MB with terminal highlight reuse, compressed background streaming with instant first paint, and responsive multi-megabyte search.
-- **Faster startup, lower idle memory, and native acceleration:** lazy-loaded heavy startup modules to open the window faster with less idle memory, and moved ZMODEM transfers, serial hotplug detection, large-folder counting, log indexing/search, and archive packing into a native core for smoother terminal output and faster transfers.
+- **Faster startup and lower idle memory:** lazy-loaded heavy startup modules to open the window faster with less idle memory; serial hotplug now responds immediately, and bulk file counting and archive packing are noticeably faster.
 
 ### v2.5.7 · 2026-12-02
 
@@ -155,6 +158,7 @@ Common gates:
 | `src/preload/` | Typed `window.api` bridge; the renderer never uses raw IPC strings |
 | `src/renderer/` | React 18 UI, xterm 5 terminal, panels, and i18n dictionaries |
 | `src/shared/` | IPC contract, shared types, remote-path rules |
+| `native/` | Rust native core: ZMODEM, serial hotplug, gzip, ZIP, directory walks, and log indexing over Node-API |
 | `scripts/` | Regressions, docs sync, privacy audit, theme and packaging checks |
 | `docs/` | Design notes, UI captures, milestone records, release checklist |
 
