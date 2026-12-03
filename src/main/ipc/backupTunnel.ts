@@ -1,4 +1,4 @@
-import { shell } from 'electron'
+import { app, shell } from 'electron'
 import { promises as fs } from 'node:fs'
 import { basename } from 'node:path'
 import { IPC } from '@shared/ipc'
@@ -19,6 +19,12 @@ import {
   removeSessionLog,
   resolveSessionLogPath
 } from '../store/sessionLogs'
+import {
+  closeAllCastLogs,
+  closeCastLog,
+  openCastLog,
+  readCastLog
+} from '../store/castLogStore'
 
 /** 配置备份对比 + 端口转发/隧道 + 会话日志（录制/回放） */
 export function registerBackupTunnelIpc(): void {
@@ -105,6 +111,12 @@ export function registerBackupTunnelIpc(): void {
   /* ---------------- 会话日志（录制 / 回放） ---------------- */
   handle(IPC.LOG_LIST, () => listSessionLogs())
   handle(IPC.LOG_READ, (path: string) => readSessionLog(path))
+  handle(IPC.LOG_OPEN_INDEX, (path: string) => openCastLog(path))
+  handle(IPC.LOG_REPLAY_MODE, () =>
+    process.env.PORTIX_LOG_REPLAY_MODE === 'legacy' ? 'legacy' : 'indexed'
+  )
+  handle(IPC.LOG_READ_INDEX, (request) => readCastLog(request))
+  handle(IPC.LOG_CLOSE_INDEX, (handleId: string) => closeCastLog(handleId))
   handle(IPC.LOG_DELETE, (path: string) => removeSessionLog(path))
   handle(IPC.LOG_OPEN_DIR, async () => {
     const dir = recorder.logDir()
@@ -136,5 +148,16 @@ export function registerBackupTunnelIpc(): void {
     rememberDialogPick('report', res.filePath, false)
     await fs.copyFile(source, res.filePath)
     return { canceled: false, path: res.filePath }
+  })
+
+  /*
+   * 渲染进程刷新/导航/销毁时，弹框里的 close 回调不一定来得及跑。
+   * 句柄上限与 60s 空闲回收是兜底，这里是「确定已经离开页面」的即时释放。
+   */
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('destroyed', () => closeAllCastLogs())
+    contents.on('did-start-navigation', (_e, _url, _inPlace, isMainFrame) => {
+      if (isMainFrame) closeAllCastLogs()
+    })
   })
 }

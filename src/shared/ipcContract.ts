@@ -75,6 +75,9 @@ import type {
   SessionDataEvent,
   SessionInfo,
   SessionLogFile,
+  SessionLogChunk,
+  SessionLogReadRequest,
+  SessionLogSession,
   SessionStatusEvent,
   SftpBackendMode,
   SftpModeEvent,
@@ -353,6 +356,10 @@ export interface IpcInvokeContract {
   /* 会话日志 / 错误日志 */
   'log:list': { args: []; result: SessionLogFile[] }
   'log:read': { args: [string]; result: string }
+  'log:open-index': { args: [string]; result: SessionLogSession }
+  'log:replay-mode': { args: []; result: 'legacy' | 'indexed' }
+  'log:read-index': { args: [SessionLogReadRequest]; result: SessionLogChunk }
+  'log:close-index': { args: [string]; result: void }
   'log:delete': { args: [string]; result: void }
   'log:export': { args: [string]; result: { canceled: boolean; path?: string } }
   'log:open-dir': { args: []; result: void }

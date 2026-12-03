@@ -129,6 +129,10 @@ const CHANNEL_TITLES: Record<IpcInvokeChannel, string> = {
 
   'log:list': '读取会话日志列表失败',
   'log:read': '读取会话日志失败',
+  'log:open-index': '打开日志回放索引失败',
+  'log:replay-mode': '读取日志回放模式失败',
+  'log:read-index': '读取日志回放分页失败',
+  'log:close-index': '关闭日志回放索引失败',
   'log:delete': '删除会话日志失败',
   'log:export': '导出会话日志失败',
   'log:open-dir': '打开日志目录失败',

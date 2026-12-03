@@ -115,7 +115,6 @@ function makeChannel(opt) {
   const files = new Map()
   const dirs = new Set(['/'])
   const stats = { bytesUp: 0, bytesDown: 0, drops: 0, opens: 0, mounts: 0, partialAtRecover: [], remoteAtRecover: [] }
-  let current = null
   let pendingCorrupt = null
 
   const err = () => {
@@ -150,8 +149,6 @@ function makeChannel(opt) {
       }
       pendingCorrupt = null
     }
-    current = w
-
     const guard = (cb) => {
       if (w.dead) {
         cb(err())

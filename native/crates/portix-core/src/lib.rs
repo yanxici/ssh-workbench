@@ -8,6 +8,7 @@ pub mod encoding;
 pub mod gzip_stream;
 pub mod local_walk;
 pub mod log_index;
+pub mod cast_index;
 pub mod net_scan;
 pub mod recorder;
 pub mod serial;

@@ -191,7 +191,7 @@ async function tap(p, sel, idx, button) {
 }
 
 /** 真实点击菜单项（按文案） */
-const ITEM_SEL = (label) => '.menu button'
+const ITEM_SEL = () => '.menu button'
 async function tapMenuItem(p, label) {
   const idx = await p.evaluate('(() => { const m = document.querySelector(".menu"); if (!m) return -1;' +
     ' return [...m.querySelectorAll("button")].findIndex((b) => (b.textContent || "").trim() === ' + JSON.stringify(label) + ') })()')

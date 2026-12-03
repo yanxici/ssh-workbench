@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { Pause, Play, RotateCcw, ScrollText } from 'lucide-react'
-import type { SessionLogFile } from '@shared/types'
+import type { SessionLogEvent, SessionLogFile } from '@shared/types'
 import { useI18n } from '@/i18n'
 import { tNow } from '@/i18n/core'
 import { call } from '@/lib/ipc'
@@ -11,11 +11,10 @@ import { resolveDark, useSettingsStore } from '@/stores/settingsStore'
 import { getXtermTheme } from '@/theme/colorThemes'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 
-interface CastEvent {
-  t: number
-  type: 'o' | 'i'
-  data: string
-}
+/** 索引模式下每页事件数：8x 播放时约够 2-5 秒，预取阈值再提前一页 */
+const PAGE_EVENTS = 800
+const PREFETCH_AHEAD = 250
+const KEEP_BEHIND = 2400
 
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.floor(sec))
@@ -37,7 +36,18 @@ export function LogPlayerDialog({
   const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
-  const eventsRef = useRef<CastEvent[]>([])
+  const eventsRef = useRef<SessionLogEvent[]>([])
+  /** indexed 模式：已加载事件按绝对序号存放，播放时按需淘汰旧块 */
+  const eventMapRef = useRef(new Map<number, SessionLogEvent>())
+  const handleIdRef = useRef<string | null>(null)
+  const nextIndexRef = useRef(0)
+  const totalRef = useRef(0)
+  const endReachedRef = useRef(false)
+  const fetchingRef = useRef(false)
+  /** 读页重开一次仍失败后置位：停止 rAF 重试，避免每帧打失效 IPC。 */
+  const failedRef = useRef(false)
+  const fetchMoreRef = useRef<() => Promise<void>>(async () => {})
+  const generationRef = useRef(0)
   const idxRef = useRef(0)
   const currentEvtRef = useRef(0)
   const durationRef = useRef(0.1)
@@ -73,6 +83,23 @@ export function LogPlayerDialog({
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
+    let disposed = false
+    generationRef.current += 1
+    eventsRef.current = []
+    eventMapRef.current.clear()
+    handleIdRef.current = null
+    idxRef.current = 0
+    currentEvtRef.current = 0
+    nextIndexRef.current = 0
+    totalRef.current = 0
+    endReachedRef.current = false
+    fetchingRef.current = false
+    failedRef.current = false
+    durationRef.current = 0.1
+    setReady(false)
+    setError(null)
+    setElapsed(0)
+    setProgress(0)
 
     const { settings } = useSettingsStore.getState()
     const term = new Terminal({
@@ -104,24 +131,24 @@ export function LogPlayerDialog({
     })
     ro.observe(el)
 
-    void (async () => {
+    const loadLegacy = async (): Promise<boolean> => {
       const content = await call(window.api.logs.read(log.path), {
         errorTitle: tNow('panel.logPlayer.readError')
       })
-      if (!content) return
+      if (!content || disposed) return false
       try {
         const lines = content.split('\n').filter((l) => l.trim())
-        const events: CastEvent[] = []
+        const events: SessionLogEvent[] = []
         let maxT = 0
         for (let i = 0; i < lines.length; i += 1) {
           // 头部行（version/width/height/title）
           if (i === 0) continue
           const row = JSON.parse(lines[i]) as unknown
-          // 上面的 typeof 已经收窄成 number/string，无需再断言
           if (Array.isArray(row) && typeof row[0] === 'number' && typeof row[2] === 'string') {
             events.push({
+              index: events.length,
               t: row[0],
-              type: row[1] === 'i' ? 'i' : 'o',
+              kind: row[1] === 'i' ? 'i' : 'o',
               data: row[2]
             })
             maxT = Math.max(maxT, row[0])
@@ -131,15 +158,114 @@ export function LogPlayerDialog({
         durationRef.current = Math.max(maxT, 0.1)
         setDuration(Math.max(maxT, 0.1))
         setReady(true)
+        return true
       } catch {
+        setError(tNow('panel.logPlayer.parseError'))
+        return false
+      }
+    }
+
+    void (async () => {
+      try {
+        const mode = await call(window.api.logs.replayMode(), { silent: true })
+        if (disposed) return
+        if (mode === 'legacy') {
+          await loadLegacy()
+          return
+        }
+
+        const session = await call(window.api.logs.openIndex(log.path), {
+          errorTitle: tNow('panel.logPlayer.readError')
+        })
+        if (session && disposed) {
+          void call(window.api.logs.closeIndex(session.handleId), { silent: true })
+          return
+        }
+        if (!session) return
+        handleIdRef.current = session.handleId
+        totalRef.current = session.meta.events
+        nextIndexRef.current = 0
+        endReachedRef.current = session.meta.events === 0
+        durationRef.current = Math.max(session.meta.duration, 0.1)
+        setDuration(Math.max(session.meta.duration, 0.1))
+
+        fetchMoreRef.current = async () => {
+          const handleId = handleIdRef.current
+          if (!handleId || fetchingRef.current || failedRef.current || endReachedRef.current) return
+          const generation = generationRef.current
+          fetchingRef.current = true
+          try {
+            const readPage = (id: string) =>
+              call(
+                window.api.logs.readIndex({
+                  handleId: id,
+                  start: nextIndexRef.current,
+                  limit: PAGE_EVENTS
+                }),
+                { silent: true }
+              )
+            const failRead = (): void => {
+              failedRef.current = true
+              setError(tNow('panel.logPlayer.readError'))
+              setPlaying(false)
+            }
+
+            let chunk = await readPage(handleId)
+            if (!chunk) {
+              // 句柄可能因空闲回收/并发淘汰失效：用原路径重开一次再重试当前页。
+              const reopened = await call(window.api.logs.openIndex(log.path), { silent: true })
+              if (!reopened) {
+                failRead()
+                return
+              }
+              if (disposed || generation !== generationRef.current) {
+                void call(window.api.logs.closeIndex(reopened.handleId), { silent: true })
+                return
+              }
+              void call(window.api.logs.closeIndex(handleId), { silent: true })
+              handleIdRef.current = reopened.handleId
+              totalRef.current = reopened.meta.events
+              durationRef.current = Math.max(reopened.meta.duration, 0.1)
+              setDuration(Math.max(reopened.meta.duration, 0.1))
+              chunk = await readPage(reopened.handleId)
+            }
+            if (!chunk) {
+              failRead()
+              return
+            }
+            if (disposed || generation !== generationRef.current) {
+              return
+            }
+            for (const event of chunk.events) eventMapRef.current.set(event.index, event)
+            nextIndexRef.current = chunk.nextIndex
+            totalRef.current = chunk.total
+            endReachedRef.current = chunk.done
+            const keepFrom = idxRef.current - KEEP_BEHIND
+            for (const key of eventMapRef.current.keys()) {
+              if (key < keepFrom) eventMapRef.current.delete(key)
+            }
+          } finally {
+            if (generation === generationRef.current) fetchingRef.current = false
+          }
+        }
+
+        if (!endReachedRef.current) await fetchMoreRef.current()
+        if (disposed) return
+        setReady(true)
+      } catch {
+        if (disposed) return
         setError(tNow('panel.logPlayer.parseError'))
       }
     })()
 
     return () => {
+      disposed = true
       ro.disconnect()
       term.dispose()
       termRef.current = null
+      const handleId = handleIdRef.current
+      handleIdRef.current = null
+      if (handleId) void call(window.api.logs.closeIndex(handleId), { silent: true })
     }
   }, [log.path])
 
@@ -157,12 +283,38 @@ export function LogPlayerDialog({
     const tick = (): void => {
       const term = termRef.current
       if (!term) return
+      if (failedRef.current) {
+        setPlaying(false)
+        return
+      }
       const evt = base.evt + ((Date.now() - base.wall) / 1000) * speedRef.current
-      const events = eventsRef.current
-      while (idxRef.current < events.length && events[idxRef.current].t <= evt) {
-        const e = events[idxRef.current]
-        if (e.type === 'o') term.write(e.data)
-        idxRef.current += 1
+      if (handleIdRef.current) {
+        const events = eventMapRef.current
+        let drained = 0
+        while (idxRef.current < totalRef.current) {
+          const e = events.get(idxRef.current)
+          if (!e || e.t > evt) break
+          if (e.kind === 'o') term.write(e.data)
+          events.delete(idxRef.current)
+          idxRef.current += 1
+          drained += 1
+          // 一次写太多会变成 100ms+ 长任务；剩下的下一帧继续。
+          if (drained >= 1500) break
+        }
+        if (
+          idxRef.current < totalRef.current &&
+          !endReachedRef.current &&
+          (!events.has(idxRef.current) || idxRef.current > nextIndexRef.current - PREFETCH_AHEAD)
+        ) {
+          void fetchMoreRef.current()
+        }
+      } else {
+        const events = eventsRef.current
+        while (idxRef.current < events.length && events[idxRef.current].t <= evt) {
+          const e = events[idxRef.current]
+          if (e.kind === 'o') term.write(e.data)
+          idxRef.current += 1
+        }
       }
       currentEvtRef.current = Math.min(evt, durationRef.current)
 
@@ -173,7 +325,8 @@ export function LogPlayerDialog({
         setProgress(Math.min(currentEvtRef.current / durationRef.current, 1))
       }
 
-      if (idxRef.current >= events.length) {
+      const total = handleIdRef.current ? totalRef.current : eventsRef.current.length
+      if (total === 0 || idxRef.current >= total) {
         setPlaying(false)
         setElapsed(durationRef.current)
         setProgress(1)
@@ -190,17 +343,30 @@ export function LogPlayerDialog({
   }, [playing, ready])
 
   const restart = (): void => {
+    generationRef.current += 1
+    failedRef.current = false
+    setError(null)
     idxRef.current = 0
     currentEvtRef.current = 0
+    eventMapRef.current.clear()
+    nextIndexRef.current = 0
+    endReachedRef.current = totalRef.current === 0
+    fetchingRef.current = false
     setElapsed(0)
     setProgress(0)
     termRef.current?.reset()
+    if (handleIdRef.current) {
+      void fetchMoreRef.current()
+    }
+    // 播放中点头「从头重播」时把速度基准也归零，否则 base.evt 还是旧位置
+    rebaseRef.current()
     setPlaying(true)
   }
 
   const togglePlay = (): void => {
     if (!ready) return
-    if (idxRef.current >= eventsRef.current.length) {
+    const total = handleIdRef.current ? totalRef.current : eventsRef.current.length
+    if (total > 0 && idxRef.current >= total) {
       restart()
       return
     }
@@ -231,7 +397,12 @@ export function LogPlayerDialog({
         </div>
 
         <div className="modal-footer">
-          <button className="btn" title={t('panel.logPlayer.restart')} onClick={restart}>
+          <button
+            className="btn"
+            title={t('panel.logPlayer.restart')}
+            onClick={restart}
+            disabled={!ready}
+          >
             <RotateCcw size={13} />
           </button>
           <button className="btn btn-primary" onClick={togglePlay} disabled={!ready}>

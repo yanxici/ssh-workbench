@@ -22,6 +22,12 @@ import {
   safeFileName,
   type ReceivePlan
 } from './zmodemFiles'
+import {
+  BufferedFileReader,
+  BufferedFileWriter,
+  commitBufferedReceive,
+  resolveZmodemIoMode
+} from './zmodemIo'
 
 export interface ZmodemIdentity {
   connectionId?: string
@@ -51,11 +57,13 @@ interface SendFile {
 interface ActiveReceive {
   plan: ReceivePlan
   fd: FileHandle
+  writer: BufferedFileWriter
   expected: number
   recordId: string
   fileName: string
   size: number
   mtime: number | null
+  finishing: boolean
 }
 
 interface Session {
@@ -72,9 +80,16 @@ interface Session {
   offer: NativeZmodemFileInfo | null
   receive: ActiveReceive | null
   receiveIndex: number
+  /** 当前接收文件的 flush/close/rename；session_completed 必须等它落定 */
+  finishPromise: Promise<void> | null
+  /** 已收到 session_completed / result.done，正在等待 finishPromise */
+  completing: boolean
+  /** completion 是否由 session_completed 触发（需要发 done 状态） */
+  completeEmitDone: boolean
   sendFiles: SendFile[]
   sendIndex: number
   sendFd: FileHandle | null
+  sendReader: BufferedFileReader | null
   sendRecord: string | null
   fileWrites: Buffer[]
   rawQueue: Buffer[]
@@ -169,9 +184,13 @@ class ZmodemManager {
         offer: null,
         receive: null,
         receiveIndex: 0,
+        finishPromise: null,
+        completing: false,
+        completeEmitDone: false,
         sendFiles: [],
         sendIndex: 0,
         sendFd: null,
+        sendReader: null,
         sendRecord: null,
         fileWrites: [],
         rawQueue: [],
@@ -370,6 +389,17 @@ class ZmodemManager {
       session.hooks.sendToServer(Buffer.from(result.toServer))
     }
 
+    /*
+     * 先入队再处理事件：原生层可能在同一 pump 结果里同时给出
+     * file_completed 与最后一批 fileWrites。若先触发 finishReceive，
+     * 它会看到“队列为空”而提前 flush/rename，随后这批数据就会撞上
+     * “还没有接收目标”。入队后 runIo 的 processing 标志会让收尾等待。
+     */
+    if (result.fileWrites.length > 0 || result.readRequest) {
+      session.ioQueue.push(result)
+      void this.runIo(session)
+    }
+
     for (const event of result.events) {
       if (event.kind === 'offer' && event.file && session.direction === 'receive') {
         session.offer = event.file
@@ -387,24 +417,12 @@ class ZmodemManager {
         if (session.confirmed) void this.beginReceive(session)
       } else if (event.kind === 'file_completed') {
         if (session.direction === 'receive') {
-          void this.finishReceive(session)
+          this.startFinishReceive(session)
         } else {
           void this.finishSendFile(session)
         }
       } else if (event.kind === 'session_completed') {
-        session.done = true
-        this.emit(session, {
-          ...(session.lastState ?? {
-            sessionId: session.id,
-            direction: session.direction ?? 'receive',
-            bytesDone: 0,
-            bytesTotal: 0
-          }),
-          phase: 'done',
-          message: undefined,
-          messageKey: undefined
-        }, true)
-        this.scheduleCleanup(session)
+        this.requestComplete(session, true)
       } else if (event.kind === 'aborted') {
         this.cancel(session)
       } else if (event.kind === 'error') {
@@ -413,15 +431,8 @@ class ZmodemManager {
     }
 
     if (result.error) this.fail(session, result.error)
-    if (result.done) {
-      session.done = true
-      this.scheduleCleanup(session)
-    }
+    if (result.done) this.requestComplete(session, false)
 
-    if (result.fileWrites.length > 0 || result.readRequest) {
-      session.ioQueue.push(result)
-      void this.runIo(session)
-    }
   }
 
   private async beginReceive(session: Session): Promise<void> {
@@ -474,11 +485,16 @@ class ZmodemManager {
     session.receive = {
       plan,
       fd,
+      writer: new BufferedFileWriter(fd, {
+        mode: resolveZmodemIoMode(),
+        startOffset: plan.offset
+      }),
       expected: plan.offset,
       recordId,
       fileName,
       size: offer.size ?? 0,
-      mtime: offer.mtime ?? null
+      mtime: offer.mtime ?? null,
+      finishing: false
     }
     void this.record(session, {
       id: recordId,
@@ -550,17 +566,9 @@ class ZmodemManager {
     try {
       for (const chunk of result.fileWrites) {
         const data = Buffer.from(chunk.data)
-        if (chunk.offset > receive.expected) {
-          throw new Error(`文件偏移不连续：期望 ${receive.expected}，收到 ${chunk.offset}`)
-        }
-        const skip = Math.max(0, receive.expected - chunk.offset)
-        const piece = skip > 0 ? data.subarray(skip) : data
-        if (piece.length > 0) {
-          await receive.fd.write(piece, 0, piece.length, receive.expected)
-          receive.expected += piece.length
-          written += piece.length
-        }
+        written += await receive.writer.write(data, chunk.offset)
       }
+      receive.expected = receive.writer.position
       this.emit(session, {
         sessionId: session.id,
         phase: 'active',
@@ -581,15 +589,23 @@ class ZmodemManager {
 
   private async finishReceive(session: Session): Promise<void> {
     const receive = session.receive
-    if (!receive) return
-    session.receive = null
+    if (!receive || receive.finishing) return
+    receive.finishing = true
     try {
-      await receive.fd.close()
-      const finalPath = await finishReceiveFile(
-        receive.plan,
-        receive.mtime,
-        this.claimed
+      /*
+       * file_completed 可能就在本轮 runIo 的 pumpCommand 里返回；此时
+       * 队列里仍有待写块。必须先等串行队列彻底排空，再 flush 内存缓冲，
+       * 否则会把截断的 .part 当成完整文件重命名。
+       */
+      await this.waitForIoIdle(session)
+      if (session.receive !== receive) return
+      receive.expected = receive.writer.position
+      const finalPath = await commitBufferedReceive(
+        receive.writer,
+        () => receive.fd.close(),
+        () => finishReceiveFile(receive.plan, receive.mtime, this.claimed)
       )
+      if (session.receive === receive) session.receive = null
       void this.record(session, {
         id: receive.recordId,
         direction: 'download',
@@ -614,7 +630,11 @@ class ZmodemManager {
         localPath: finalPath,
         messageKey: 'term.zmodem.done'
       }, true)
+      this.resumePendingReceive(session)
     } catch (err) {
+      receive.writer.discard()
+      if (session.receive === receive) session.receive = null
+      await receive.fd.close().catch(() => undefined)
       discardReceiveFile(receive.plan, this.claimed)
       this.fail(session, `收尾接收文件失败：${this.errorText(err)}`)
     }
@@ -671,6 +691,7 @@ class ZmodemManager {
     try {
       if (!session.sendFd) {
         session.sendFd = await open(file.path, 'r')
+        session.sendReader = null
       }
       if (offset === 0 || session.sendRecord !== file.recordId) {
         session.sendRecord = file.recordId
@@ -692,22 +713,26 @@ class ZmodemManager {
        */
       const want = Math.max(0, Math.min(maxLen, file.size - offset))
       if (want === 0) return
-      const buf = Buffer.allocUnsafe(want)
-      const { bytesRead } = await session.sendFd.read(buf, 0, buf.length, offset)
-      if (bytesRead <= 0) throw new Error('读取本地文件提前结束')
+      if (!session.sendReader) {
+        session.sendReader = new BufferedFileReader(session.sendFd, {
+          mode: resolveZmodemIoMode()
+        })
+      }
+      const buf = await session.sendReader.read(offset, want)
+      if (buf.length < want) throw new Error('读取本地文件提前结束')
       this.emit(session, {
         sessionId: session.id,
         phase: 'active',
         direction: 'send',
         fileName: file.name,
-        bytesDone: offset + bytesRead,
+        bytesDone: offset + buf.length,
         bytesTotal: file.size,
         fileIndex: session.sendIndex + 1,
         fileCount: session.sendFiles.length,
         transferId: file.recordId,
         localPath: file.path
       })
-      this.pumpCommand(session, () => session.handle.submitFile(buf.subarray(0, bytesRead)))
+      this.pumpCommand(session, () => session.handle.submitFile(buf))
     } catch (err) {
       this.fail(session, `读取发送文件失败：${this.errorText(err)}`)
     }
@@ -718,6 +743,8 @@ class ZmodemManager {
     if (!file) return
     const fd = session.sendFd
     session.sendFd = null
+    session.sendReader?.close()
+    session.sendReader = null
     if (fd) void fd.close().catch(() => undefined)
     void this.record(session, {
       id: file.recordId,
@@ -759,9 +786,16 @@ class ZmodemManager {
   }
 
   private drainQueue(session: Session): void {
-    if (session.processing || session.done || session.rawQueue.length === 0) return
-    const next = session.rawQueue.shift()
-    if (next) this.consume(session, next)
+    while (!session.processing && !session.done && session.rawQueue.length > 0) {
+      const next = session.rawQueue.shift()
+      if (!next) return
+      this.consume(session, next)
+      /*
+       * consume 产出了 fileWrites / readRequest 时 runIo 已把 processing
+       * 置为 true，剩下的原始字节交给 runIo 的 finally 再排；若这一帧只是
+       * ZEOF/控制帧、没有文件 I/O，则必须继续喂下一帧，否则队列会停在这里。
+       */
+    }
   }
 
   private cancel(session: Session): void {
@@ -818,6 +852,7 @@ class ZmodemManager {
     if (session.receive) {
       const receive = session.receive
       session.receive = null
+      receive.writer.discard()
       /*
        * Windows 上文件句柄没关就 unlink 必然 EBUSY/EPERM，.part 会留下。
        * 取消路径必须等 close 落地后再删。
@@ -839,6 +874,8 @@ class ZmodemManager {
       })
     }
     if (session.sendFd) {
+      session.sendReader?.close()
+      session.sendReader = null
       void session.sendFd.close().catch(() => undefined)
       session.sendFd = null
     }
@@ -861,6 +898,68 @@ class ZmodemManager {
       if (this.sessions.get(session.id) === session) this.sessions.delete(session.id)
     }, 1500)
     session.idleTimer.unref?.()
+  }
+
+  private async waitForIoIdle(session: Session): Promise<void> {
+    for (let spin = 0; spin < 20_000; spin += 1) {
+      if (!session.processing && session.ioQueue.length === 0) return
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    throw new Error('等待接收缓冲刷盘超时')
+  }
+
+  private startFinishReceive(session: Session): void {
+    if (session.finishPromise) return
+    const promise = this.finishReceive(session)
+    session.finishPromise = promise
+    void promise.then(
+      () => {
+        if (session.finishPromise === promise) session.finishPromise = null
+      },
+      (err) => {
+        if (session.finishPromise === promise) session.finishPromise = null
+        this.fail(session, `收尾接收文件失败：${this.errorText(err)}`)
+      }
+    )
+  }
+
+  /**
+   * ZFIN 往往在最后一个 ZEOF 之后立刻到达；此时 finishReceive 可能还在
+   * flush/rename。完成态必须等它落定，否则界面先报 done，随后刷盘失败又
+   * 被 `session.done` 挡住，用户会看到“完成”但文件已被丢弃。
+   */
+  private requestComplete(session: Session, emitDone: boolean): void {
+    session.completeEmitDone = session.completeEmitDone || emitDone
+    if (session.completing) return
+    session.completing = true
+    /* 极端情况下 ZFIN 与 ZEOF 同批到达且事件顺序反了：先补收尾。 */
+    if (session.direction === 'receive' && session.receive) this.startFinishReceive(session)
+    const finish = session.finishPromise
+    void (async () => {
+      if (finish) await finish
+      if (session.done) return
+      session.done = true
+      if (session.completeEmitDone) {
+        this.emit(session, {
+          ...(session.lastState ?? {
+            sessionId: session.id,
+            direction: session.direction ?? 'receive',
+            bytesDone: 0,
+            bytesTotal: 0
+          }),
+          phase: 'done',
+          message: undefined,
+          messageKey: undefined
+        }, true)
+      }
+      this.scheduleCleanup(session)
+    })()
+  }
+
+  private resumePendingReceive(session: Session): void {
+    if (session.offer && session.confirmed && !session.done && !session.receive) {
+      void this.beginReceive(session)
+    }
   }
 
   private emit(session: Session, state: ZmodemStateEvent, force = false): void {

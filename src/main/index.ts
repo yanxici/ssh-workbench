@@ -24,6 +24,7 @@ import { sftpManager } from './ssh/sftpManager'
 import { tunnelManager } from './ssh/portForward'
 import { getMainWindow, sendToMainWindow, setMainWindow } from './windowRef'
 import { setRecordChangeHandler, sweepStale } from './store/transferRecord'
+import { closeAllCastLogs } from './store/castLogStore'
 import { onTransferProgress } from './window/taskbar'
 import { pickIconPath } from './window/icon'
 import { configureWindowsAppUserModelId } from './window/appUserModelId'
@@ -64,6 +65,12 @@ process.on('unhandledRejection', (reason) => {
 
 log('boot: module loaded')
 bootLog('boot: module loaded')
+
+// 性能基准探针：只有显式设置 PORTIX_BENCH_PROBE=1 才动态加载，
+// 正常启动不引入 perf_hooks / 额外定时器。
+if (process.env.PORTIX_BENCH_PROBE === '1') {
+  void import('./perfProbe').then((m) => m.startPerfProbe())
+}
 
 // 终端工具用 canvas 渲染，无需 GPU 加速；禁用可避免远程桌面/虚拟机/老机器上的
 // GPU 进程崩溃（GPU 崩溃会导致整个应用退出），对技术支持场景的稳定性至关重要。
@@ -537,6 +544,8 @@ if (!gotLock) {
     getSerialWatcher()?.stop()
     // TFTP 持有 69 端口和文件句柄，退出必须关；否则下次启动会报端口被占用
     tftpServer.stop()
+    // 回放索引持有文件句柄与 Rust 堆；退出前显式归还，不依赖 GC
+    closeAllCastLogs()
   }
 
   /*

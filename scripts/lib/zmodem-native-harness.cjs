@@ -51,25 +51,6 @@ function newQueue() {
   }
 }
 
-function drainNative(session, input, sink, state, onResult) {
-  let result = session.feed(input)
-  const write = () => {
-    if (result.toServer.length > 0) sink.push(result.toServer)
-    if (result.direction) state.direction = result.direction
-    if (result.error) state.error = result.error
-    if (result.done) state.done = true
-    if (onResult) onResult(result)
-  }
-  write()
-  while (result.readRequest) {
-    const request = result.readRequest
-    const next = state.takeData(request.offset, request.maxLen)
-    result = session.submitFile(next)
-    write()
-  }
-  return result
-}
-
 /**
  * 接收方向：远端 zmodem.js 作为发送方（sz）。
  *
@@ -111,7 +92,6 @@ async function receiveFromPeer({
 
   let peer
   let offerIndex = 0
-  let transferPromise = Promise.resolve()
   peer = new Zmodem.Session.Send(zrinit)
   /*
    * zmodem.js 每个 offer 前都会用 ZSINIT 协商转义；zmodem2 只在会话起点
@@ -126,7 +106,7 @@ async function receiveFromPeer({
     if (!file) return
     state.transferSettled = false
     state.currentOffset = 0
-    transferPromise = peer
+    peer
       .send_offer({
         name: file.name,
         size: file.data.length,

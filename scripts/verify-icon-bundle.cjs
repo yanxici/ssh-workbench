@@ -44,7 +44,7 @@ const src = fs.readFileSync(ICONS, 'utf-8')
 /* 1. 不许再出现命名空间导入 */
 check(
   'icons.ts 不使用命名空间导入（否则 7061 个图标全进产物）',
-  !/import\s+\*\s+as\s+Lucide\s+from\s+['\"]lucide-react['\"]/.test(src),
+  !/import\s+\*\s+as\s+Lucide\s+from\s+['"]lucide-react['"]/.test(src),
   '仍有 import * as Lucide'
 )
 

@@ -174,7 +174,11 @@ const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
 
   'settings:set': ['object'],
   'update:check': ['boolean?'],
-  'update:install': ['object?']
+  'update:install': ['object?'],
+
+  'log:open-index': ['nonEmptyString'],
+  'log:close-index': ['nonEmptyString'],
+  'log:read-index': ['object']
 }
 
 const RULE_GUARDS: Partial<Record<IpcInvokeChannel, Guard>> = {}
@@ -227,6 +231,17 @@ const STRUCTURAL: Partial<Record<IpcInvokeChannel, Guard>> = {
     args[2] === undefined || args[2] === 'add' || args[2] === 'remove' || args[2] === 'replace'
       ? null
       : '标签模式必须是 add/remove/replace',
+  'log:read-index': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.handleId)) return 'handleId 必须是非空字符串'
+    if (!isFiniteNumber(input.limit) || input.limit <= 0) return 'limit 必须是正数'
+    const hasStart = isFiniteNumber(input.start)
+    const hasFrom = isFiniteNumber(input.from)
+    if (!hasStart && !hasFrom) return 'start 或 from 必须有一个是数字'
+    if (hasStart && hasFrom) return 'start 与 from 只能二选一'
+    return null
+  },
   'highlight:export': (args) => (Array.isArray(args[0]) ? null : '导出的规则必须是数组')
 }
 

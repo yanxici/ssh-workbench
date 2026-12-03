@@ -2,9 +2,9 @@
  * IPC 契约门禁：通道覆盖、注册覆盖、标题覆盖、高危通道校验。
  *
  * 检查的是「三份清单是否同源」：
- *   src/shared/ipc.ts          常量（199 = 179 invoke + 20 event）
+ *   src/shared/ipc.ts          常量（203 = 183 invoke + 20 event）
  *   src/shared/ipcContract.ts  每个通道的 args/result
- *   src/main/ipc/handle.ts     179 个中文错误标题
+ *   src/main/ipc/handle.ts     183 个中文错误标题
  *   src/main/ipc/*.ts          实际注册的 handle(IPC.X) / ipcMain.handle(IPC.X)
  *
  * 另外把 validators.ts 打包后真跑几组坏参数，确认高危守卫不是「只写了个名字」。
@@ -42,8 +42,8 @@ const invokeValues = new Set(
 const eventValues = new Set(
   [...constants].filter(([key]) => key.startsWith('EVT_')).map(([, value]) => value)
 )
-check('ipc.ts 常量总数为 199', constants.size === 199, String(constants.size))
-check('invoke 通道 179 个', invokeValues.size === 179, String(invokeValues.size))
+check('ipc.ts 常量总数为 203', constants.size === 203, String(constants.size))
+check('invoke 通道 183 个', invokeValues.size === 183, String(invokeValues.size))
 check('event 通道 20 个', eventValues.size === 20, String(eventValues.size))
 
 /* ---------- 2. ipcContract.ts 覆盖 ---------- */
@@ -59,7 +59,7 @@ const eventBody = interfaceBody('IpcEventContract')
 const contractInvoke = new Set([...invokeBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 const contractEvent = new Set([...eventBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 
-check('IpcInvokeContract 恰好 179 条', contractInvoke.size === 179, String(contractInvoke.size))
+check('IpcInvokeContract 恰好 183 条', contractInvoke.size === 183, String(contractInvoke.size))
 check('IpcEventContract 恰好 20 条', contractEvent.size === 20, String(contractEvent.size))
 const missingInvoke = [...invokeValues].filter((channel) => !contractInvoke.has(channel))
 const extraInvoke = [...contractInvoke].filter((channel) => !invokeValues.has(channel))

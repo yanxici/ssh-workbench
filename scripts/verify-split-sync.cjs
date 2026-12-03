@@ -12,7 +12,6 @@
  *
  * 直接跑线上源码（esbuild 打包 + new Function），不复制粘贴实现。
  */
-const fs = require('fs')
 const path = require('path')
 const esbuild = require('esbuild')
 

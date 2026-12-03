@@ -65,6 +65,9 @@ import type {
   SessionDataEvent,
   SessionInfo,
   SessionLogFile,
+  SessionLogChunk,
+  SessionLogReadRequest,
+  SessionLogSession,
   SessionStatusEvent,
   SftpBackendMode,
   SftpModeEvent,
@@ -469,6 +472,13 @@ export const api = {
   logs: {
     list: (): Promise<IpcResult<SessionLogFile[]>> => invoke(IPC.LOG_LIST),
     read: (path: string): Promise<IpcResult<string>> => invoke(IPC.LOG_READ, path),
+    openIndex: (path: string): Promise<IpcResult<SessionLogSession>> =>
+      invoke(IPC.LOG_OPEN_INDEX, path),
+    replayMode: (): Promise<IpcResult<'legacy' | 'indexed'>> => invoke(IPC.LOG_REPLAY_MODE),
+    readIndex: (request: SessionLogReadRequest): Promise<IpcResult<SessionLogChunk>> =>
+      invoke(IPC.LOG_READ_INDEX, request),
+    closeIndex: (handleId: string): Promise<IpcResult<void>> =>
+      invoke(IPC.LOG_CLOSE_INDEX, handleId),
     remove: (path: string): Promise<IpcResult<void>> => invoke(IPC.LOG_DELETE, path),
     exportOne: (path: string): Promise<IpcResult<{ canceled: boolean; path?: string }>> =>
       invoke(IPC.LOG_EXPORT, path),

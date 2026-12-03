@@ -20,7 +20,6 @@
  * 用法：node scripts/verify-shortcut-scope.cjs
  */
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 const esbuild = require('esbuild')
 

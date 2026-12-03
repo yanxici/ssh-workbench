@@ -204,6 +204,14 @@ export const IPC = {
   /* ---------------- 会话日志（录制 / 回放） ---------------- */
   LOG_LIST: 'log:list',
   LOG_READ: 'log:read',
+  /** 打开分段索引（只返回元数据，不读正文） */
+  LOG_OPEN_INDEX: 'log:open-index',
+  /** 当前回放模式：legacy 走旧整份读取，indexed 走分段索引 */
+  LOG_REPLAY_MODE: 'log:replay-mode',
+  /** 按事件序号或时间窗拉一页事件 */
+  LOG_READ_INDEX: 'log:read-index',
+  /** 关闭回放句柄（渲染层卸载/关闭弹框） */
+  LOG_CLOSE_INDEX: 'log:close-index',
   LOG_DELETE: 'log:delete',
   LOG_EXPORT: 'log:export',
   LOG_OPEN_DIR: 'log:open-dir',

@@ -20,7 +20,6 @@ function check(name, ok, detail) {
 const esbuild = require('esbuild')
 const fsx = require('node:fs')
 const pathx = require('node:path')
-const osx = require('node:os')
 const OUTx = pathx.join(__dirname, '..', '.tsc-verify', 'errorlog-bundle')
 fsx.mkdirSync(OUTx, { recursive: true })
 const electronStubx = pathx.join(OUTx, 'electron-stub.cjs')

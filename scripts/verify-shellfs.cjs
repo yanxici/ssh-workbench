@@ -100,7 +100,7 @@ function unquotedMetachars(cmd) {
         i += 2
         continue
       }
-      if (/[$`;&|<>(){}\s*?\[\]#~!"]/.test(c)) bad.push(c)
+      if (/[$`;&|<>(){}\s*?[\]]#~!"]/.test(c)) bad.push(c)
     }
     i++
   }

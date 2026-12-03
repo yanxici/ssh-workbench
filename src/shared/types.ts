@@ -1570,6 +1570,53 @@ export interface SessionLogFile {
   format?: 'cast' | 'log'
 }
 
+/** `.cast` 索引元数据：只描述时间轴，不携带事件正文 */
+export interface SessionLogMeta {
+  version: number
+  width: number
+  height: number
+  title?: string
+  /** header 里的录制开始时间（秒） */
+  timestamp?: number
+  /** 有效事件数（坏行已跳过） */
+  events: number
+  /** 末尾事件时间（秒） */
+  duration: number
+  bytes: number
+  badLines: number
+  engine: 'rust' | 'js'
+}
+
+export interface SessionLogEvent {
+  /** 文件内事件序号，从 0 开始 */
+  index: number
+  /** 距录制开始的秒数 */
+  t: number
+  kind: 'o' | 'i'
+  data: string
+}
+
+export interface SessionLogChunk {
+  events: SessionLogEvent[]
+  nextIndex: number
+  total: number
+  done: boolean
+}
+
+export interface SessionLogSession {
+  handleId: string
+  meta: SessionLogMeta
+}
+
+export interface SessionLogReadRequest {
+  handleId: string
+  /** 事件序号分页（与 from 二选一） */
+  start?: number
+  /** 时间窗分页（与 start 二选一） */
+  from?: number
+  limit: number
+}
+
 /** 统一 IPC 返回结构：主进程永不抛异常给渲染层，统一包装 */
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string }
 

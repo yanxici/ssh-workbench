@@ -18,7 +18,7 @@ const os = require('os')
 const path = require('path')
 const net = require('net')
 const esbuild = require('esbuild')
-const { Server, utils } = require('ssh2')
+const { Server } = require('ssh2')
 const { ed25519HostKey } = require('./lib/testkeys.cjs')
 
 const ROOT = path.join(__dirname, '..')
