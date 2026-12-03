@@ -15,6 +15,7 @@
  * 用法：node scripts/verify-conn-phase.cjs
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -52,16 +53,16 @@ async function main() {
     stdio: ['ignore', 'pipe', 'pipe']
   })
   children.push(lab)
-  await sleep(1500)
+  await waitPort(LAB_PORT)
 
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   const exe = process.platform === 'win32'
     ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
     : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
   children.push(app)
-  await sleep(3000)
+  await waitCdpTarget(APP_PORT)
 
   const t = await getTarget()
   const p = connect(t.webSocketDebuggerUrl)

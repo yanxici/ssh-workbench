@@ -172,6 +172,8 @@ function BatchTagsEditor({
 const PAGE_SIZE = 200
 /** 超过这个数的分组默认折叠，避免一次铺出几千行 */
 const LARGE_GROUP = 200
+/** 避免 selector 在设置尚未加载完成时每次返回新空对象导致无意义重渲染 */
+const EMPTY_COLLAPSED: Record<string, boolean> = {}
 
 export function ConnectionSidebar({
   onEdit
@@ -185,7 +187,7 @@ export function ConnectionSidebar({
   const connections = useConnectionStore((s) => s.connections)
   const keyword = useConnectionStore((s) => s.keyword)
   const setKeyword = useConnectionStore((s) => s.setKeyword)
-  const collapsed = useConnectionStore((s) => s.collapsed)
+  const collapsed = useSettingsStore((s) => s.settings.connectionGroupCollapsed) ?? EMPTY_COLLAPSED
   const toggleGroup = useConnectionStore((s) => s.toggleGroup)
   const remove = useConnectionStore((s) => s.remove)
   const removeMany = useConnectionStore((s) => s.removeMany)

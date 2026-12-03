@@ -26,13 +26,15 @@
  * 用法：node scripts/verify-design-tokens.cjs
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
 
 const ROOT = path.join(__dirname, '..')
 function pickPort(min, max) { return min + Math.floor(Math.random() * (max - min)) }
-const APP_PORT = Number(process.env.TOKEN_CDP_PORT || pickPort(21000, 29000))
+const SHARED_PORT = Number(process.env.PORTIX_SHARED_CDP_PORT || 0)
+const APP_PORT = SHARED_PORT || Number(process.env.TOKEN_CDP_PORT || pickPort(21000, 29000))
 const USERDATA = path.join(os.tmpdir(), 'sw-tokens-probe')
 const children = []
 function killTree(c) { if (!c || c.killed) return; try { spawn('taskkill', ['/PID', String(c.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {} }
@@ -57,19 +59,21 @@ function connect(url) {
 }
 
 async function main() {
-  fs.rmSync(USERDATA, { recursive: true, force: true })
-  fs.mkdirSync(USERDATA, { recursive: true })
-  const env = { ...process.env }
-  delete env.ELECTRON_RUN_AS_NODE
-  const exe = process.platform === 'win32'
-    ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
-    : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-  if (!fs.existsSync(exe)) throw new Error('找不到 Electron 二进制：' + exe)
-  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox'], {
-    cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']
-  })
-  children.push(app)
-  await sleep(9000)
+  if (!SHARED_PORT) {
+    fs.rmSync(USERDATA, { recursive: true, force: true })
+    fs.mkdirSync(USERDATA, { recursive: true })
+    const env = { ...process.env }
+    delete env.ELECTRON_RUN_AS_NODE
+    const exe = process.platform === 'win32'
+      ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+      : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
+    if (!fs.existsSync(exe)) throw new Error('找不到 Electron 二进制：' + exe)
+    const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], {
+      cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']
+    })
+    children.push(app)
+  }
+  await waitCdpTarget(APP_PORT)
 
   const t = await getTarget()
   const p = connect(t.webSocketDebuggerUrl)

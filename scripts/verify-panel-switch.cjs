@@ -20,13 +20,15 @@
  * 用法：node scripts/verify-panel-switch.cjs
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
 
 const ROOT = path.join(__dirname, '..')
 function pickPort(min, max) { return min + Math.floor(Math.random() * (max - min)) }
-const APP_PORT = Number(process.env.PSW_CDP_PORT || pickPort(21000, 29000))
+const SHARED_PORT = Number(process.env.PORTIX_SHARED_CDP_PORT || 0)
+const APP_PORT = SHARED_PORT || Number(process.env.PSW_CDP_PORT || pickPort(21000, 29000))
 const USERDATA = path.join(os.tmpdir(), 'sw-panelswitch-probe')
 const PORT = String(APP_PORT)
 const children = []
@@ -64,16 +66,18 @@ function clickByText(text) {
 }
 
 async function main() {
-  fs.rmSync(USERDATA, { recursive: true, force: true })
-  fs.mkdirSync(USERDATA, { recursive: true })
-  const env = { ...process.env }
-  delete env.ELECTRON_RUN_AS_NODE
-  const exe = process.platform === 'win32'
-    ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
-    : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
-  children.push(app)
-  await sleep(9000)
+  if (!SHARED_PORT) {
+    fs.rmSync(USERDATA, { recursive: true, force: true })
+    fs.mkdirSync(USERDATA, { recursive: true })
+    const env = { ...process.env }
+    delete env.ELECTRON_RUN_AS_NODE
+    const exe = process.platform === 'win32'
+      ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+      : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
+    const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    children.push(app)
+  }
+  await waitCdpTarget(APP_PORT)
 
   const t = await getTarget()
   const p = connect(t.webSocketDebuggerUrl)
@@ -98,14 +102,8 @@ async function main() {
   console.log('\n[面板切换]')
 
   /* 预热：等空闲预加载把 8 个 chunk 都拉下来（每 200ms 轮询一次，最多 20s） */
-  let warm = false
-  for (let i = 0; i < 100; i++) {
-    await sleep(200)
-    warm = await p.evaluate('!!(window.__perfWarm)')
-    if (warm) break
-  }
-  /* 没有显式标记时，用「切换一个面板是否立刻有内容」来间接判断 */
-  await sleep(4000)
+  const warm = await waitUntil(() => p.evaluate('!!(window.__perfWarm)'), 6000, 100)
+  if (!warm) await sleep(2500)
 
   /*
    * 注意：骨架自身也带 .panel-shell（它要和真实面板同尺寸），

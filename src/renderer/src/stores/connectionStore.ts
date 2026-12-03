@@ -24,6 +24,47 @@ function savedOrder(): string[] {
   return useSettingsStore.getState().settings.connectionGroupOrder ?? []
 }
 
+function savedCollapsed(): Record<string, boolean> {
+  return useSettingsStore.getState().settings.connectionGroupCollapsed ?? {}
+}
+
+let collapsedInFlight = false
+let collapsedDirty = false
+
+/**
+ * 串行合并落盘连接分组折叠状态。
+ *
+ * 为什么不直接调用 settingsStore.update：
+ * 1. 用户连续快点多个分组头时，并行 IPC 回包顺序可能让旧快照短暂把新点击盖回去；
+ * 2. 折叠分组不需要触发全量 applyTheme / applyHighlightPrefs 重算。
+ */
+async function flushCollapsed(): Promise<void> {
+  if (collapsedInFlight) {
+    collapsedDirty = true
+    return
+  }
+  collapsedInFlight = true
+  try {
+    do {
+      collapsedDirty = false
+      const snapshot = { ...savedCollapsed() }
+      const raw = await window.api.settings.set({ connectionGroupCollapsed: snapshot })
+      if (!collapsedDirty && raw.ok && raw.data) {
+        useSettingsStore.setState({ settings: raw.data })
+      }
+    } while (collapsedDirty)
+  } finally {
+    collapsedInFlight = false
+  }
+}
+
+function writeCollapsed(next: Record<string, boolean>): Promise<void> {
+  useSettingsStore.setState((s) => ({
+    settings: { ...s.settings, connectionGroupCollapsed: next }
+  }))
+  return flushCollapsed()
+}
+
 async function writeOrder(order: string[]): Promise<void> {
   const next = [...new Set(order.filter(Boolean))]
   // 先本地乐观写入，避免拖拽后要等一次 IPC 往返才落位
@@ -37,8 +78,6 @@ interface ConnectionState {
   connections: Connection[]
   loaded: boolean
   keyword: string
-  /** 分组折叠状态，key = 分组名 */
-  collapsed: Record<string, boolean>
 
   load: () => Promise<void>
   save: (input: ConnectionInput) => Promise<Connection | null>
@@ -81,7 +120,6 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
   connections: [],
   loaded: false,
   keyword: '',
-  collapsed: {},
   onlyGroup: null,
 
   load: async () => {
@@ -158,12 +196,13 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
   },
 
   setKeyword: (keyword) => set({ keyword }),
-  setOnlyGroup: (onlyGroup) =>
-    set((s) => ({
-      onlyGroup,
-      // 进入「只看这组」时若该组此前被折叠，自动展开，避免点进去却只见一条收起的分组头
-      collapsed: onlyGroup ? { ...s.collapsed, [onlyGroup]: false } : s.collapsed
-    })),
+  setOnlyGroup: (onlyGroup) => {
+    set({ onlyGroup })
+    // 进入「只看这组」时若该组此前被折叠（含超长组默认折叠），自动展开，避免点进去却只见一条收起的分组头
+    if (onlyGroup && savedCollapsed()[onlyGroup] !== false) {
+      void writeCollapsed({ ...savedCollapsed(), [onlyGroup]: false })
+    }
+  },
 
   setGroupColor: async (group, color) => {
     const cur = { ...(useSettingsStore.getState().settings.connectionGroupColors ?? {}) }
@@ -172,14 +211,12 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
     await useSettingsStore.getState().update({ connectionGroupColors: cur })
   },
 
-  toggleGroup: (group, currentlyCollapsed) =>
-    set((s) => ({
-      collapsed: {
-        ...s.collapsed,
-        // 有显式状态就按它取反（这是默认折叠分组第一次点击的正确行为）
-        [group]: currentlyCollapsed !== undefined ? !currentlyCollapsed : !s.collapsed[group]
-      }
-    })),
+  toggleGroup: (group, currentlyCollapsed) => {
+    const cur = savedCollapsed()
+    // 有显式状态就按它取反（这是默认折叠分组第一次点击的正确行为）
+    const nextCollapsed = currentlyCollapsed !== undefined ? !currentlyCollapsed : !cur[group]
+    void writeCollapsed({ ...cur, [group]: nextCollapsed })
+  },
 
   createGroup: async (name) => {
     const g = name.trim()
@@ -244,21 +281,20 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
       await useSettingsStore.getState().update({ connectionGroupColors: colors })
     }
 
-    // 折叠状态跟随名称迁移
-    set((s) => {
-      const collapsed = { ...s.collapsed }
-      if (oldName in collapsed) {
-        collapsed[g] = collapsed[oldName]
-        delete collapsed[oldName]
-      }
-      /*
-       * 「只看这组」也要跟着改。
-       * 过滤条件还停在旧组名上时，侧栏会一条都匹配不到 ——
-       * 用户重命名完发现整个连接列表空了，还以为名字写坏了。
-       */
-      const onlyGroup = s.onlyGroup === oldName ? g : s.onlyGroup
-      return { collapsed, onlyGroup }
-    })
+    // 折叠状态跟随名称迁移并落盘
+    const collapsed = { ...savedCollapsed() }
+    if (oldName in collapsed) {
+      collapsed[g] = collapsed[oldName]
+      delete collapsed[oldName]
+      await writeCollapsed(collapsed)
+    }
+
+    /*
+     * 「只看这组」也要跟着改。
+     * 过滤条件还停在旧组名上时，侧栏会一条都匹配不到 ——
+     * 用户重命名完发现整个连接列表空了，还以为名字写坏了。
+     */
+    set((s) => ({ onlyGroup: s.onlyGroup === oldName ? g : s.onlyGroup }))
     await get().load()
     return true
   },
@@ -281,6 +317,12 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
     if (group in colors) {
       delete colors[group]
       await useSettingsStore.getState().update({ connectionGroupColors: colors })
+    }
+    // 分组没了，折叠状态键一并清理，避免以后新建同名分组继承旧折叠偏好
+    const collapsed = { ...savedCollapsed() }
+    if (group in collapsed) {
+      delete collapsed[group]
+      await writeCollapsed(collapsed)
     }
     // 删除正在「只看这组」的分组后必须退出过滤，否则侧栏空白且没有退出口
     if (get().onlyGroup === group) set({ onlyGroup: null })

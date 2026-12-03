@@ -27,7 +27,8 @@ const FALLBACK: AppSettings = {
   dangerPatterns: ['rm -rf', 'mkfs', 'dd if=', 'shutdown', 'reboot', 'poweroff'],
   strictHostKey: true,
   /* 与主进程 DEFAULT_SETTINGS 对齐：缺省全部关闭（旧视觉），终端用 DOM 渲染器；动效缺省开启 */
-  experimental: { tokens: {}, terminalRenderer: 'dom', motion: true }
+  experimental: { tokens: {}, terminalRenderer: 'dom', motion: true },
+  connectionGroupCollapsed: {}
 }
 
 /** 按主题模式解析当前是否为暗色 */

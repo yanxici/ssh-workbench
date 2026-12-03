@@ -25,6 +25,7 @@
  *      TM_APP=<打包 exe> node scripts/verify-tabmenu-e2e.cjs   # 验证打包产物
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -197,7 +198,7 @@ async function main() {
     stdio: ['ignore', 'pipe', 'pipe']
   })
   children.push(lab)
-  await sleep(1500)
+  await waitPort(LAB_PORT)
 
   const env = Object.assign({}, process.env)
   delete env.ELECTRON_RUN_AS_NODE
@@ -209,11 +210,11 @@ async function main() {
       : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron'))
   if (!fs.existsSync(exe)) throw new Error('找不到可执行文件：' + exe)
   const args = packaged
-    ? ['--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu']
-    : ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox']
+    ? ['--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', ...ANTI_OCCLUSION_ARGS]
+    : ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS]
   const app = spawn(exe, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
   children.push(app)
-  await sleep(9000)
+  await waitCdpTarget(APP_PORT)
 
   const p = connect((await getTarget()).webSocketDebuggerUrl)
   await p.ready

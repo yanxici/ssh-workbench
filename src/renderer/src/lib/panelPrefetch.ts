@@ -79,7 +79,12 @@ export function prefetchPanelsIdle(exclude?: PanelId): IdleHandle {
   const step = (): void => {
     if (cancelled) return
     const next = queue.shift()
-    if (!next) return
+    if (!next) {
+      if (typeof window !== 'undefined') {
+        ;(window as unknown as { __perfWarm?: boolean }).__perfWarm = true
+      }
+      return
+    }
     void loadPanel(next).then(() => {
       if (cancelled) return
       handle = ric(step)

@@ -22,6 +22,7 @@
  * 用法：node scripts/verify-xterm6.cjs
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -70,7 +71,7 @@ async function main() {
     stdio: ['ignore', 'pipe', 'pipe']
   })
   children.push(lab)
-  await new Promise((r) => setTimeout(r, 1500))
+  await waitPort(LAB_PORT)
 
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
@@ -89,11 +90,11 @@ async function main() {
   if (!fs.existsSync(electronExe)) {
     throw new Error('找不到 Electron 二进制：' + electronExe + '（先 npm install：Electron 33 的 postinstall 会下载运行时二进制）')
   }
-  const app = spawn(electronExe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox'], {
+  const app = spawn(electronExe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], {
     cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']
   })
   children.push(app)
-  await new Promise((r) => setTimeout(r, 9000))
+  await waitCdpTarget(APP_PORT)
   const t = await getTarget()
   let p = connect(t.webSocketDebuggerUrl)
   await p.ready; await p.send('Runtime.enable'); await sleep(2500)

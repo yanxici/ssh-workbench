@@ -154,38 +154,39 @@ function logHighlightExtension(rules: ReturnType<typeof compileRules>['compiled'
   )
 }
 
+// 必须用双库共有的 --c-* 三通道变量与等宽字体兜底，避免同步到 TW3 发布库时 var(--color-*) / var(--font-mono) 失效
 const editorTheme = EditorView.theme({
   '&': {
     height: '100%',
-    backgroundColor: 'var(--color-app)',
-    color: 'var(--color-ink)'
+    backgroundColor: 'rgb(var(--c-app))',
+    color: 'rgb(var(--c-ink))'
   },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': {
     overflow: 'auto',
-    fontFamily: 'var(--font-mono)',
+    fontFamily: "var(--font-mono, 'JetBrains Mono', 'Fira Code', Consolas, monospace)",
     fontSize: '12px',
     lineHeight: '20px'
   },
   '.cm-content': {
     padding: '10px 0',
-    caretColor: 'var(--color-accent)'
+    caretColor: 'rgb(var(--c-accent))'
   },
   '.cm-line': { padding: '0 12px 0 10px' },
   '.cm-gutters': {
-    backgroundColor: 'var(--color-panel)',
-    color: 'var(--color-ink-3)',
-    borderRight: '1px solid var(--color-edge-soft)',
+    backgroundColor: 'rgb(var(--c-panel))',
+    color: 'rgb(var(--c-ink-3))',
+    borderRight: '1px solid rgb(var(--c-edge-soft))',
     minWidth: '48px'
   },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px 0 10px' },
-  '.cm-activeLine': { backgroundColor: 'var(--color-hover)' },
+  '.cm-activeLine': { backgroundColor: 'rgb(var(--c-hover))' },
   '.cm-activeLineGutter': {
-    backgroundColor: 'var(--color-hover)',
-    color: 'var(--color-ink-2)'
+    backgroundColor: 'rgb(var(--c-hover))',
+    color: 'rgb(var(--c-ink-2))'
   },
-  '.cm-selectionBackground, ::selection': { backgroundColor: 'var(--color-select)' },
-  '.cm-cursor': { borderLeftColor: 'var(--color-accent)' }
+  '.cm-selectionBackground, ::selection': { backgroundColor: 'rgb(var(--c-select))' },
+  '.cm-cursor': { borderLeftColor: 'rgb(var(--c-accent))' }
 })
 
 export function RemoteEditor({

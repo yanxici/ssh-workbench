@@ -70,6 +70,7 @@ npm run verify:prepackage
 | 渲染层 UI 文案 | `npm run verify:i18n` |
 | 依赖 / 外联地址 | `npm run verify:privacy` |
 | 主题 / 间距 / 动效 | `node scripts/verify-theme.cjs`、`verify-design-tokens.cjs`、`verify-motion.cjs` |
+| 跨库同步 / 双栈兼容 | `node scripts/verify-cross-stack-compat.cjs` |
 | 剪贴板相关 | `node scripts/verify-clipboard.cjs` |
 | 对话框落点 | `node scripts/verify-dialog-dirs.cjs` |
 | 版本号 / README / CHANGELOG | `npm run test:docs` |
@@ -80,6 +81,9 @@ npm run verify:prepackage
 
 ```powershell
 $env:CI='true'; node scripts/run-all-verify.cjs; Remove-Item Env:\CI
+node scripts/run-all-verify.cjs --changed        # 增量门禁：按 git diff 跑关联脚本 + 核心守卫（日常开发秒级）
+node scripts/run-all-verify.cjs --fast           # 纯 Node/静态/单测（跳过 Electron/CDP）
+node scripts/run-all-verify.cjs --with-bench     # 含 verify-native-core 完整 1 万文件 A/B 压测
 node scripts/run-all-verify.cjs --only=ipc
 node scripts/run-all-verify.cjs --list
 ```
@@ -102,9 +106,32 @@ node scripts/run-all-verify.cjs --list
   `README.en.md` 的 `Current: **vX.Y.Z**`、`CHANGELOG.md` 的
   `## [X.Y.Z] - YYYY-MM-DD`（正文 ≥ 200 字符）。两份 README 的「最近更新」
   第一条必须是新版本，追加到末尾不算数。
+- **更新说明说人话**：`CHANGELOG.md` 里 `<!-- release-notes:start -->` 到
+  `<!-- release-notes:end -->` 之间的内容会直接展示在 GitHub / Gitee Release 页面和
+  应用内更新弹窗里，面向普通用户而不是开发者。禁止堆砌文件名、变量/类型名、编译选项、
+  代码术语或 AI 腔（如 `ipcContract.ts`、`noImplicitAny`、`FIFO`、`StrictMode`），
+  只用直白中文写清楚「多了什么功能、变快/变稳了什么、修了什么使用痛点」；具体文件和
+  工程实现细节全部放到下方的 `### Changed & Fixed` 段落。
 - **`sandbox: false` 保持不变**（既定决策）。
 - **发布线不追新**：Electron / React / Tailwind 的大版本升级在实验库验证后
   再整体回迁，不在本目录单独跳版本。
+- **跨库同步按双栈兼容写法**：发布库（TW3 / Electron 33 / React 18 / xterm 5）与
+  实验库（TW4 / Electron 45 / React 19 / xterm 6）共享业务代码，从实验库同步或新增
+  共享业务代码时禁止原样带入单栈专有写法：
+  - **CSS 变量**：TS/TSX（含内联 `style`、CodeMirror `EditorView.theme` 等）一律使用
+    两库共有的三通道变量 `rgb(var(--c-*))` / `rgb(var(--c-*) / <alpha>)` 及共有语义变量
+    （`--shadow-*` / `--duration-*` / `--ease-out-expo` / `--size-*`）；禁止写无兜底的
+    TW4 `@theme` 独有变量（`var(--color-*)`、`var(--font-*)`、`var(--spacing-*)`、
+    `var(--radius-*)`、`var(--text-*)`、`var(--animate-*)`）。等宽字体优先用 `font-mono`
+    类，写 CSS `fontFamily` 时必须带显式回退链
+    `var(--font-mono, 'JetBrains Mono', 'Fira Code', Consolas, monospace)`。
+  - **Tailwind 类名**：从实验库同步到本库（TW3）时必须将 TW4 独有工具类改回 TW3 等价类
+    （`outline-hidden` → `outline-none`、`rounded-xs` → `rounded-sm`、`shadow-xs` →
+    `shadow-sm`、`bg-linear-*` → `bg-gradient-*` 等），不得直接覆盖。
+  - **Electron / 运行时 API**：读剪贴板统一 `await`（兼容 Promise 与同步字符串），写剪贴板
+    统一走 `window.api.clip.write`，对话框统一走 `src/main/util/dialogDirs.ts`。
+  - **同步后必跑静态守卫**：CSS 变量或工具类失效不会报 tsc 错误，跨库同步后必须在本库
+    跑 `node scripts/verify-cross-stack-compat.cjs`（已纳入 `run-all-verify.cjs`）。
 - **新增回归脚本要做变异测试**：把修复改回错误写法，确认脚本真的变红并点名行号。
 
 ## 发布线特有的坑

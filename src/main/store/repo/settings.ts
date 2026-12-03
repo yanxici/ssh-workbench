@@ -188,7 +188,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
    * 不预置任何树 —— 没有树的连接就是单格标签，
    * 这比「每个连接都预置一棵单叶树」少一整类「树里只有一个叶子」的边界情况。
    */
-  splitLayout: {}
+  splitLayout: {},
+  connectionGroupCollapsed: {}
 }
 
 function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSettings {
@@ -216,6 +217,7 @@ function mergeSettings(base: AppSettings, patch: Partial<AppSettings>): AppSetti
      */
     update: { ...base.update, ...(patch.update ?? {}) },
     splitLayout: patch.splitLayout ?? base.splitLayout,
+    connectionGroupCollapsed: patch.connectionGroupCollapsed ?? base.connectionGroupCollapsed,
     dangerPatterns: patch.dangerPatterns ?? base.dangerPatterns
   }
 }

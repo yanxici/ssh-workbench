@@ -17,6 +17,7 @@
  * 用法：node scripts/verify-theme-tw4.cjs
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -24,7 +25,8 @@ const fs = require('node:fs')
 const ROOT = path.join(__dirname, '..')
 /* 同 verify-xterm6：端口随机，避免与前一条自起应用的脚本撞车。详见那边的注释。 */
 function pickPort(min, max) { return min + Math.floor(Math.random() * (max - min)) }
-const APP_PORT = Number(process.env.TW4_CDP_PORT || pickPort(21000, 29000))
+const SHARED_PORT = Number(process.env.PORTIX_SHARED_CDP_PORT || 0)
+const APP_PORT = SHARED_PORT || Number(process.env.TW4_CDP_PORT || pickPort(21000, 29000))
 const USERDATA = path.join(os.tmpdir(), 'sw-tw4-probe')
 
 const children = []
@@ -46,19 +48,21 @@ let pass = 0, fail = 0
 function check(n, ok, d) { if (ok) { pass++; console.log('  PASS  ' + n) } else { fail++; console.log('  FAIL  ' + n + (d !== undefined ? '  -> ' + d : '')) } }
 
 async function main() {
-  fs.rmSync(USERDATA, { recursive: true, force: true })
-  fs.mkdirSync(USERDATA, { recursive: true })
-  const env = { ...process.env }
-  delete env.ELECTRON_RUN_AS_NODE
-  const exe = process.platform === 'win32'
-    ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
-    : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-  if (!fs.existsSync(exe)) throw new Error('找不到 Electron 二进制：' + exe)
-  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox'], {
-    cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']
-  })
-  children.push(app)
-  await new Promise((r) => setTimeout(r, 9000))
+  if (!SHARED_PORT) {
+    fs.rmSync(USERDATA, { recursive: true, force: true })
+    fs.mkdirSync(USERDATA, { recursive: true })
+    const env = { ...process.env }
+    delete env.ELECTRON_RUN_AS_NODE
+    const exe = process.platform === 'win32'
+      ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+      : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
+    if (!fs.existsSync(exe)) throw new Error('找不到 Electron 二进制：' + exe)
+    const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], {
+      cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']
+    })
+    children.push(app)
+  }
+  await waitCdpTarget(APP_PORT)
   await runProbe()
   cleanup()
   process.exit(fail === 0 ? 0 : 1)
@@ -83,12 +87,12 @@ async function runProbe() {
   const snap = async () => p.evaluate(`(() => { const cs = getComputedStyle(document.documentElement); return { cls: document.documentElement.className, cApp: cs.getPropertyValue('--c-app').trim(), cInk: cs.getPropertyValue('--c-ink').trim(), bodyBg: getComputedStyle(document.body).backgroundColor, bodyColor: getComputedStyle(document.body).color } })()`)
   // 通过 UI 的设置面板切主题（走真实链路：store -> settingsStore -> applyTheme）
   const clickSettings = await p.evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x=>/设置|Settings/.test(x.getAttribute('aria-label')||x.title||'')); if(!b) return 'no-btn'; b.click(); return 'ok' })()`)
-  await sleep(1200)
+  await waitUntil(() => p.evaluate(`!![...document.querySelectorAll('button')].find(x => /^深色$|^暗色$/.test(x.textContent.trim()))`), 5000, 60)
   const light = await snap()
   console.log('light: ' + JSON.stringify(light))
   check('浅色下 html 带 .light 且 --c-app 有值', /light/.test(light.cls) && !!light.cApp, JSON.stringify(light))
   const darkBtn = await p.evaluate(`(() => { const bs=[...document.querySelectorAll('button')]; const b=bs.find(x=>/^深色$|^暗色$/.test(x.textContent.trim())); if(!b) return 'none'; b.click(); return 'ok' })()`)
-  await sleep(1200)
+  await waitUntil(() => p.evaluate(`document.documentElement.classList.contains('dark')`), 5000, 60)
   const dark = await snap()
   console.log('dark: ' + JSON.stringify(dark) + ' knob=' + darkBtn)
   check('切暗色：html 变 .dark', /dark/.test(dark.cls), dark.cls)
@@ -96,7 +100,7 @@ async function runProbe() {
   check('切暗色：body 背景跟随', dark.bodyBg !== light.bodyBg, light.bodyBg + ' -> ' + dark.bodyBg)
   check('切暗色：body 文字色跟随', dark.bodyColor !== light.bodyColor, light.bodyColor + ' -> ' + dark.bodyColor)
   const back = await p.evaluate(`(() => { const bs=[...document.querySelectorAll('button')]; const b=bs.find(x=>/^亮色$/.test(x.textContent.trim())); if(!b) return 'none'; b.click(); return 'ok' })()`)
-  await sleep(1000)
+  await waitUntil(() => p.evaluate(`document.documentElement.classList.contains('light')`), 5000, 60)
   const restored = await snap()
   check('切回浅色恢复原值', restored.cApp === light.cApp && restored.bodyBg === light.bodyBg, JSON.stringify(restored))
   console.log('\n通过 ' + pass + '  失败 ' + fail)

@@ -206,5 +206,148 @@ console.log('\n[7] 压测：千级连接聚合性能')
   check('整组重命名在 100ms 内完成', ms3 < 100, ms3.toFixed(2) + ' ms')
 }
 
-console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`)
-process.exit(fail === 0 ? 0 : 1)
+async function runPersistChecks() {
+  console.log('\n[8] 分组折叠状态持久化、改名迁移与删除清理（真源码）')
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const esbuild = require('esbuild')
+  const ROOT = path.join(__dirname, '..')
+
+  const typesSrc = fs.readFileSync(path.join(ROOT, 'src/shared/types.ts'), 'utf8')
+  const repoSrc = fs.readFileSync(path.join(ROOT, 'src/main/store/repo/settings.ts'), 'utf8')
+  const fallbackSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/src/stores/settingsStore.ts'), 'utf8')
+  const sidebarSrc = fs.readFileSync(
+    path.join(ROOT, 'src/renderer/src/components/connections/ConnectionSidebar.tsx'),
+    'utf8'
+  )
+
+  check('AppSettings 声明 connectionGroupCollapsed', /connectionGroupCollapsed\?:\s*Record<string,\s*boolean>/.test(typesSrc))
+  check('主进程 DEFAULT_SETTINGS 与 mergeSettings 补齐 connectionGroupCollapsed',
+    /connectionGroupCollapsed:\s*\{\}/.test(repoSrc) &&
+    /connectionGroupCollapsed:\s*patch\.connectionGroupCollapsed\s*\?\?\s*base\.connectionGroupCollapsed/.test(repoSrc)
+  )
+  check('渲染层 FALLBACK 补齐 connectionGroupCollapsed', /connectionGroupCollapsed:\s*\{\}/.test(fallbackSrc))
+  check('侧栏直接订阅 settings.connectionGroupCollapsed', /settings\.connectionGroupCollapsed/.test(sidebarSrc))
+
+  const outFile = path.join(ROOT, '.tsc-verify', 'conn-store-persist.cjs')
+  fs.mkdirSync(path.dirname(outFile), { recursive: true })
+  esbuild.buildSync({
+    stdin: {
+      contents: [
+        "export { useConnectionStore } from './src/renderer/src/stores/connectionStore'",
+        "export { useSettingsStore } from './src/renderer/src/stores/settingsStore'"
+      ].join('\n'),
+      resolveDir: ROOT,
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    outfile: outFile,
+    alias: {
+      '@': path.join(ROOT, 'src/renderer/src'),
+      '@shared': path.join(ROOT, 'src/shared')
+    },
+    logLevel: 'error'
+  })
+
+  // 构造最小浏览器/IPC 桩，模拟异步 settings:set 落盘（含慢回包竞态）
+  let persistedSettings = {
+    theme: 'light',
+    colorTheme: 'vscode',
+    connectionGroups: ['G1', 'G2', 'G3'],
+    connectionGroupOrder: ['G1', 'G2', 'G3'],
+    connectionGroupColors: {},
+    connectionGroupCollapsed: {}
+  }
+  const setCalls = []
+  let gateResolve = null
+  globalThis.window = {
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    api: {
+      settings: {
+        get: async () => ({ ok: true, data: { ...persistedSettings } }),
+        set: async (patch) => {
+          setCalls.push(JSON.parse(JSON.stringify(patch)))
+          if (gateResolve) {
+            await new Promise((r) => {
+              const prev = gateResolve
+              gateResolve = null
+              prev(r)
+            })
+          }
+          persistedSettings = { ...persistedSettings, ...patch }
+          return { ok: true, data: JSON.parse(JSON.stringify(persistedSettings)) }
+        }
+      },
+      conn: {
+        list: async () => ({ ok: true, data: [] }),
+        renameGroup: async () => ({ ok: true, data: 1 }),
+        deleteGroup: async () => ({ ok: true, data: 1 })
+      }
+    }
+  }
+  globalThis.document = {
+    documentElement: {
+      classList: { toggle: () => {} },
+      style: { setProperty: () => {} }
+    }
+  }
+
+  delete require.cache[require.resolve(outFile)]
+  const { useConnectionStore, useSettingsStore } = require(outFile)
+  useSettingsStore.setState({ settings: JSON.parse(JSON.stringify(persistedSettings)), loaded: true })
+
+  // 1. 慢回包期间连续点击 G1（收起）与 G2（展开默认折叠大组），旧回包不得盖掉新点击
+  let releaseFirst = null
+  gateResolve = (done) => { releaseFirst = done }
+  useConnectionStore.getState().toggleGroup('G1', false)
+  useConnectionStore.getState().toggleGroup('G2', true)
+  check(
+    '连点后本地乐观状态同时保留 G1=true 与 G2=false',
+    useSettingsStore.getState().settings.connectionGroupCollapsed?.G1 === true &&
+      useSettingsStore.getState().settings.connectionGroupCollapsed?.G2 === false
+  )
+  releaseFirst()
+  await new Promise((r) => setTimeout(r, 30))
+  check(
+    '串行合并落盘后 G1=true 与 G2=false 全部持久化',
+    persistedSettings.connectionGroupCollapsed?.G1 === true &&
+      persistedSettings.connectionGroupCollapsed?.G2 === false,
+    JSON.stringify(persistedSettings.connectionGroupCollapsed)
+  )
+
+  // 2. 分组改名：折叠状态键随名称迁移
+  const renamedOk = await useConnectionStore.getState().renameGroup('G1', 'G1-新')
+  check('renameGroup 成功迁移折叠状态键且移除旧键',
+    renamedOk === true &&
+      persistedSettings.connectionGroupCollapsed?.['G1-新'] === true &&
+      !('G1' in (persistedSettings.connectionGroupCollapsed ?? {})),
+    JSON.stringify(persistedSettings.connectionGroupCollapsed)
+  )
+
+  // 3. 分组删除：清理对应折叠状态键
+  const delCount = await useConnectionStore.getState().deleteGroup('G1-新')
+  check('deleteGroup 清理已删分组的折叠状态键',
+    delCount === 1 && !('G1-新' in (persistedSettings.connectionGroupCollapsed ?? {})),
+    JSON.stringify(persistedSettings.connectionGroupCollapsed)
+  )
+
+  // 4. 「只看这组」自动展开未展开的分组并持久化
+  useConnectionStore.getState().setOnlyGroup('G3')
+  await new Promise((r) => setTimeout(r, 20))
+  check('setOnlyGroup 自动展开 G3 并落盘',
+    persistedSettings.connectionGroupCollapsed?.G3 === false,
+    JSON.stringify(persistedSettings.connectionGroupCollapsed)
+  )
+}
+
+runPersistChecks()
+  .then(() => {
+    console.log(`\n结果：${pass} 通过 / ${fail} 失败\n`)
+    process.exit(fail === 0 ? 0 : 1)
+  })
+  .catch((err) => {
+    console.error('FATAL', err)
+    process.exit(1)
+  })

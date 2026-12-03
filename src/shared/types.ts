@@ -503,6 +503,8 @@ export interface AppSettings {
   connectionGroupOrder?: string[]
   /** 连接分组色标：分组名 -> 十六进制颜色（侧栏分组头左侧色条） */
   connectionGroupColors?: Record<string, string>
+  /** 连接分组折叠状态：分组名 -> 是否收起（缺省时由侧栏按分组长度决定） */
+  connectionGroupCollapsed?: Record<string, boolean>
   /**
    * 断线自动重连。
    * 现场设备（充电桩/机器人）常因网络抖动断开，手动点重连很烦；

@@ -19,6 +19,7 @@
  * 用法：node scripts/verify-split-e2e.cjs
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -132,7 +133,7 @@ async function main() {
     stdio: ['ignore', 'pipe', 'pipe']
   })
   children.push(lab)
-  await sleep(1500)
+  await waitPort(LAB_PORT)
 
   const env = Object.assign({}, process.env)
   delete env.ELECTRON_RUN_AS_NODE
@@ -142,11 +143,11 @@ async function main() {
       ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
       : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
   if (!fs.existsSync(exe)) throw new Error('找不到 Electron 二进制：' + exe)
-  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox'], {
+  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], {
     cwd: ROOT, env: env, stdio: ['ignore', 'pipe', 'pipe']
   })
   children.push(app)
-  await sleep(9000)
+  await waitCdpTarget(APP_PORT)
 
   const p = connect((await getTarget()).webSocketDebuggerUrl)
   await p.ready

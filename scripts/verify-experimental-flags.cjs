@@ -13,13 +13,15 @@
  * 用法：node scripts/verify-experimental-flags.cjs
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
 
 const ROOT = path.join(__dirname, '..')
 function pickPort(min, max) { return min + Math.floor(Math.random() * (max - min)) }
-const APP_PORT = Number(process.env.FLAG_CDP_PORT || pickPort(21000, 29000))
+const SHARED_PORT = Number(process.env.PORTIX_SHARED_CDP_PORT || 0)
+const APP_PORT = SHARED_PORT || Number(process.env.FLAG_CDP_PORT || pickPort(21000, 29000))
 const USERDATA = path.join(os.tmpdir(), 'sw-flags-probe')
 const PORT = String(APP_PORT)
 const children = []
@@ -41,16 +43,18 @@ function connect(url) {
 }
 
 async function main() {
-  fs.rmSync(USERDATA, { recursive: true, force: true })
-  fs.mkdirSync(USERDATA, { recursive: true })
-  const env = { ...process.env }
-  delete env.ELECTRON_RUN_AS_NODE
-  const exe = process.platform === 'win32'
-    ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
-    : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
-  const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
-  children.push(app)
-  await sleep(9000)
+  if (!SHARED_PORT) {
+    fs.rmSync(USERDATA, { recursive: true, force: true })
+    fs.mkdirSync(USERDATA, { recursive: true })
+    const env = { ...process.env }
+    delete env.ELECTRON_RUN_AS_NODE
+    const exe = process.platform === 'win32'
+      ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+      : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
+    const app = spawn(exe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    children.push(app)
+  }
+  await waitCdpTarget(APP_PORT)
 
   const t = await getTarget()
   const p = connect(t.webSocketDebuggerUrl)
@@ -74,7 +78,7 @@ async function main() {
 
   console.log('\n[实验性开关]')
   const opened = await p.evaluate(`(() => { const b = document.querySelector('[aria-label="设置"]'); if (!b) return 'no-btn'; b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); return 'ok' })()`)
-  await sleep(1200)
+  await waitUntil(() => p.evaluate(`!!document.querySelector('[data-settings-tab="system"]')`), 5000, 60)
   check('设置按钮可打开面板', opened === 'ok', opened)
   /* 设置页升级为 6 选项卡：实验性分区位于「更新与诊断」选项卡（data-settings-tab="system"） */
   const tabSwitched = await p.evaluate(`(() => {
@@ -83,7 +87,7 @@ async function main() {
     tab.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))
     return 'ok'
   })()`)
-  await sleep(500)
+  await waitUntil(() => p.evaluate(`document.body.innerText.includes('实验性')`), 5000, 60)
   check('可切换到「更新与诊断」选项卡', tabSwitched === 'ok', tabSwitched)
   const text = await p.evaluate(`(() => document.body.innerText)()`)
   check('设置面板出现「实验性」分区', String(text).includes('实验性'), String(text).slice(0, 80))
@@ -93,7 +97,7 @@ async function main() {
     if (btn) btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))
     return 'ok'
   })()`)
-  await sleep(400)
+  await waitUntil(() => p.evaluate(`document.body.innerText.includes('文件面板（SFTP / 本地双栏）')`), 5000, 60)
   /*
   * 断言的是「5 个开关的标签都出现」。
   * 注意「终端」这个词在设置面板别处也有（终端分区），单判 'includes("终端")' 会假绿，

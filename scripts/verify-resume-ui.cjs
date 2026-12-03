@@ -18,6 +18,7 @@
  *   RESUME_DROP_MB=4   累计写多少 MB 后断链
  */
 const { spawn } = require('node:child_process')
+const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget } = require('./lib/cdp-ready.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -218,7 +219,8 @@ async function main() {
     '--remote-debugging-port=' + APP_PORT,
     '--inspect=' + MAIN_PORT,
     '--disable-gpu',
-    '--no-sandbox'
+    '--no-sandbox',
+    ...ANTI_OCCLUSION_ARGS
   ]
   const appArgs = process.env.E2E_APP ? baseArgs : ['.', ...baseArgs]
   const env = { ...process.env }

@@ -2,31 +2,34 @@
  * 一次性跑完 scripts/ 下所有 verify-*.cjs，并给出汇总。
  *
  * 用法：
- *   node scripts/run-all-verify.cjs                  # 跑全部（默认四阶段安全并发）
+ *   node scripts/run-all-verify.cjs                  # 跑全量（四阶段安全并发，零跳过）
+ *   node scripts/run-all-verify.cjs --changed        # 增量门禁：按 git diff 跑受影响脚本 + 核心守卫
+ *   node scripts/run-all-verify.cjs --changed=HEAD~1 # 按指定基线跑增量门禁
+ *   node scripts/run-all-verify.cjs --fast           # 只跑纯 Node/静态/单测（跳过 Electron/CDP，数秒完成）
  *   node scripts/run-all-verify.cjs --serial         # 强制严格单线程串行（排障用）
- *   node scripts/run-all-verify.cjs --jobs=6         # 调整纯 Node 并发数
- *   node scripts/run-all-verify.cjs --electron-jobs=1 # 调整 Electron/CDP 并发数（默认 1）
+ *   node scripts/run-all-verify.cjs --jobs=12        # 调整纯 Node 并发数
+ *   node scripts/run-all-verify.cjs --electron-jobs=3 # 调整 Electron/CDP 并发数
  *   node scripts/run-all-verify.cjs --only=ipc       # 只跑文件名含 ipc 的
  *   node scripts/run-all-verify.cjs --list           # 只列清单
  *
- * 设计要点：
- *   1. 每个脚本独立子进程，互不污染环境（多个脚本会自己起 ssh2 server / 临时 userData）。
- *   2. 安全并发分四阶段（隔离 CPU 峰值，避免 Node/esbuild 抢占导致 CDP 时序抖动）：
- *      - 阶段 1：先并行跑完只读 `.tsc-verify` 的 `NEEDS_TSC` 脚本；
- *      - 阶段 2：纯 Node 单测池（默认 6 并发）与共用 `.tsc-verify/electron-stub.cjs` 的
- *        6 个脚本（1 并发独立通道）并行；
- *      - 阶段 3：Electron/CDP 脚本池（默认 1 并发，重型脚本按耗时降序优先排入）；
- *      - 阶段 4：会 `rmSync('.tsc-verify')`、触发 `electron-vite build`、或依赖全局
- *        剪贴板 / 系统通知 / 桌面焦点的脚本最后严格逐一串行。
- *   3. 历史失败脚本已全部修复并纳入门禁（KNOWN_FAIL 为空，仍保留 --include-known-fail 兼容旧调用）。
- *   4. 需要 Electron 的脚本自动用 node_modules/electron 的二进制跑（app 对象只在 Electron 里存在）；
- *      `NEEDS_TSC` 脚本依赖 `.tsc-verify`，这里自动补一步编译。
- *   5. 退出码：有任一条失败即 1，供 CI 直接使用。
+ * 性能设计：
+ *   1. CDP 类脚本统一由裸 Node 启动（不再用外层 Electron 套壳启动内层 Electron）；
+ *   2. Electron 脚本已通过 scripts/lib/cdp-ready.cjs 禁用 Windows 遮挡节流并改为条件轮询，
+ *      阶段 3 默认 3 路并行（仅聚焦/全局剪贴板/耗时敏感脚本保留在阶段 4 独占串行）；
+ *   3. 纯 Node 池默认最高 12 路并行，tsconfig.verify.json 开启增量缓存；
+ *   4. 退出码：任一条失败即 1，供 CI 与发版门禁直接使用。
  */
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn, spawnSync } = require('node:child_process')
+const {
+  ANTI_OCCLUSION_ARGS,
+  waitCdpTarget,
+  waitUntil,
+  connectCdp,
+  resetSharedUi
+} = require('./lib/cdp-ready.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const SCRIPTS = path.join(ROOT, 'scripts')
@@ -38,72 +41,88 @@ const KNOWN_FAIL = new Set()
  * 依赖真实交互式 Windows 桌面（user32 mouse_event 原生鼠标点击）的脚本。
  * 无头 CI（CI=true / GITHUB_ACTIONS=true）没有前台交互桌面，坐标校准必然失败；
  * 等价逻辑回归已由 CDP 脚本（verify-tabmenu-e2e.cjs 等）覆盖。
- * CI 环境默认跳过，传 --include-os-click 可强制纳入。
  */
 const NEEDS_INTERACTIVE_DESKTOP = new Set(['verify-tabbar-os.cjs', 'verify-tabmenu-os.cjs'])
 
 /**
- * 必须在 Electron 里跑的脚本（用到 app / BrowserWindow / ipcMain）。
- *
- * 只用 CDP 驱动、自己 spawn 应用的那些 e2e（xterm6 / theme-tw4 / design-tokens /
- * experimental-flags / panel-switch / conn-phase / webgl / highlight-e2e /
- * notify-e2e / split-e2e / trzsz-e2e）**不在此列**：它们不需要 electron 模块，
- * 只用全局 fetch + WebSocket 连 CDP，而本仓是 Electron 33（内置 Node 20），
- * 没有全局 WebSocket（Node 21+ 才有）——用 Electron 跑会直接
- * `ReferenceError: WebSocket is not defined`。交给裸 node（Node 24）跑。
+ * 必须由 Electron 二进制直接宿主执行的脚本（顶层 require('electron') 用到 app / BrowserWindow / ipcMain）。
+ * 其余 CDP 驱动的 E2E 脚本都只需要 Node 24 的全局 fetch + WebSocket，不在此列（避免套壳双启 Electron）。
  */
 const NEEDS_ELECTRON = new Set([
   'verify-ipc-registration.cjs',
-  // clipboard 模块只在 Electron 里存在，脚本内部会自己重开一次
   'verify-clipboard.cjs',
-  // 快捷键冲突的作用域感知（阶段 4）
   'verify-shortcut-scope.cjs',
-  // 本地专用（.gitignore 忽略，只在有公司设备环境时存在），但运行器是按目录扫
-  // 脚本的 —— 机器上有这个文件就会被收录。它 require('electron') 取 app.whenReady，
-  // 用裸 node 跑会直接 `Cannot read properties of undefined (reading 'whenReady')`。
   'verify-xcmd-import.cjs'
 ])
 
 /**
- * 虽然由裸 node 启动，但内部会 spawn Electron/CDP 实例的脚本。
- * 纳入阶段 3 的 Electron 并发池统一限流，避免拉起过多 Chromium 实例导致超时抖动。
+ * 由裸 Node 启动，但内部会 spawn Electron/CDP 实例的脚本。
+ * 纳入阶段 3 Electron 并发池限流，与纯 Node 池隔离避免 CPU 峰值干扰时序。
  */
 const SPAWNS_ELECTRON = new Set([
-  'verify-conn-phase.cjs',
+  'verify-xterm6.cjs',
+  'verify-theme-tw4.cjs',
   'verify-design-tokens.cjs',
   'verify-experimental-flags.cjs',
+  'verify-conn-phase.cjs',
+  'verify-webgl.cjs',
+  'verify-panel-switch.cjs',
   'verify-highlight-e2e.cjs',
+  'verify-notify-e2e.cjs',
+  'verify-split-e2e.cjs',
+  'verify-trzsz-e2e.cjs',
   'verify-i18n-en.cjs',
   'verify-motion.cjs',
-  'verify-panel-switch.cjs',
   'verify-resume-ui.cjs',
-  'verify-split-e2e.cjs',
   'verify-tabmenu-e2e.cjs',
-  'verify-taskbar-aumid.cjs',
-  'verify-theme-tw4.cjs',
-  'verify-trzsz-e2e.cjs',
-  'verify-webgl.cjs',
-  'verify-xterm6.cjs'
+  'verify-taskbar-aumid.cjs'
 ])
 
 /**
- * 共用 `.tsc-verify/electron-stub.cjs` 的脚本：彼此不能并发写同一个 stub 文件，
- * 放进独立 1 并发通道即可（仍与其余无冲突纯 Node 脚本并行）。
+ * 共用 `.tsc-verify/electron-stub.cjs` 的脚本：放进独立 1 并发通道，避免互踩 stub。
  */
 const SHARED_STUB_SERIAL = new Set([
   'verify-batch-exec.cjs',
   'verify-errors-reconnect.cjs',
   'verify-serial.cjs',
   'verify-session.cjs',
+  'verify-sftp-resume.cjs',
   'verify-sftp-resume-e2e.cjs',
   'verify-tunnel.cjs'
 ])
 
+/** 纯 Node 池内按典型耗时降序排在最前的重型脚本（LPT 调度，避免长尾拖慢整体） */
+const NODE_HEAVY_ORDER = [
+  'verify-native-core.cjs',
+  'verify-cdsync.cjs',
+  'verify-conn-transfer.cjs',
+  'verify-local-fs-guard.cjs',
+  'verify-p2-theme-zen.cjs',
+  'verify-no-cycles.cjs',
+  'verify-adaptive-flush.cjs',
+  'verify-conn-tags-batch.cjs',
+  'verify-jsonstore-race.cjs'
+]
+
+/**
+ * 可共享同一个常驻 Electron CDP 实例顺序执行的 UI/设置类校验脚本：
+ * - 单窗口独享 CPU，既消除 4 次 Electron 冷启开销，又避免多窗口争抢（GitHub 4 核 CI 反而更稳）；
+ * - 按只读 → 设置 → panel-switch 顺序执行，每个脚本之间经 CDP resetSharedUi 轻量复位状态；
+ * - 任一脚本单独运行（或 --only 只命中 1 个）时仍走各自独立自启，互不影响。
+ */
+const SHARED_UI_ELECTRON = [
+  'verify-design-tokens.cjs',
+  'verify-motion.cjs',
+  'verify-theme-tw4.cjs',
+  'verify-experimental-flags.cjs',
+  'verify-panel-switch.cjs'
+]
+const SHARED_UI_SET = new Set(SHARED_UI_ELECTRON)
+
 /**
  * 必须放在最后独占串行的脚本：
- * - verify-synonyms / verify-transfer-progress 会 rmSync 整个 `.tsc-verify` 目录；
- * - verify-icon-bundle 会触发 electron-vite build 改写 `out/`；
- * - verify-clipboard / verify-notify-e2e / OS 鼠标脚本依赖全局剪贴板或前台桌面状态。
+ * - 会 rmSync('.tsc-verify') 或重建 out/；
+ * - 依赖全局剪贴板 / 系统通知 / 前台窗口焦点（blur 自动关闭菜单）。
  */
 const EXCLUSIVE_SERIAL = new Set([
   'verify-synonyms.cjs',
@@ -111,21 +130,15 @@ const EXCLUSIVE_SERIAL = new Set([
   'verify-icon-bundle.cjs',
   'verify-clipboard.cjs',
   'verify-notify-e2e.cjs',
-  // ContextMenu 监听 window.blur 自动关闭，与其他 Electron 窗口并发启动时会因前台焦点被抢导致右键菜单意外关闭
   'verify-tabmenu-e2e.cjs',
   'verify-split-e2e.cjs',
-  // 对面板切换耗时（<=100ms 空白 / <=700ms 内容）有严格毫秒阈值，避免与重型 Electron 测试并发争抢 CPU
-  'verify-panel-switch.cjs',
   ...NEEDS_INTERACTIVE_DESKTOP
 ])
 
-/** Electron 池内按典型耗时降序排在最前的重型脚本（LPT 调度，避免最慢任务落到尾部拉长总耗时） */
+/** Electron 池内按典型耗时降序排在最前的重型脚本（LPT 调度） */
 const ELECTRON_HEAVY_ORDER = [
   'verify-webgl.cjs',
-  'verify-panel-switch.cjs',
-  'verify-tabmenu-e2e.cjs',
   'verify-highlight-e2e.cjs',
-  'verify-split-e2e.cjs',
   'verify-trzsz-e2e.cjs',
   'verify-xterm6.cjs',
   'verify-resume-ui.cjs',
@@ -138,12 +151,7 @@ const ELECTRON_HEAVY_ORDER = [
   'verify-taskbar-aumid.cjs'
 ]
 
-/**
- * 需要先生成 .tsc-verify 编译产物。
- *
- * 旧名单只有 verify-zip，于是 --only=mdns 这类单跑会直接 MODULE_NOT_FOUND；
- * 名单要从「真的 require 了 .tsc-verify」的脚本里来，不能靠记忆维护。
- */
+/** 需要先生成 .tsc-verify 编译产物的脚本 */
 const NEEDS_TSC = new Set([
   'verify-native-core.cjs',
   'verify-zip.cjs',
@@ -157,9 +165,23 @@ const NEEDS_TSC = new Set([
   'verify-socks5.cjs'
 ])
 
+/** --changed 模式下始终必跑的超快核心静态守卫（总耗时 < 1.5s） */
+const CORE_FAST_GUARDS = [
+  'verify-repo-line.cjs',
+  'verify-cross-stack-compat.cjs',
+  'verify-i18n.cjs',
+  'verify-privacy.cjs',
+  'verify-ipc-contract.cjs'
+]
+
 const argv = process.argv.slice(2)
 const onlyArg = argv.find((a) => a.startsWith('--only='))
 const ONLY = onlyArg ? onlyArg.slice('--only='.length) : null
+const changedArg = argv.find((a) => a === '--changed' || a.startsWith('--changed='))
+const CHANGED_MODE = Boolean(changedArg)
+const CHANGED_BASE = changedArg && changedArg.includes('=') ? changedArg.slice('--changed='.length) : null
+const FAST_MODE = argv.includes('--fast') || argv.includes('--no-electron')
+const WITH_BENCH = argv.includes('--with-bench')
 const LIST_ONLY = argv.includes('--list')
 const SERIAL = argv.includes('--serial')
 const INCLUDE_KNOWN = argv.includes('--include-known-fail')
@@ -175,9 +197,17 @@ function parsePositiveInt(flag, fallback) {
 }
 
 const cpuCount = Math.max(2, os.cpus().length)
-const NODE_JOBS = SERIAL ? 1 : parsePositiveInt('--jobs', Math.min(6, Math.max(2, cpuCount - 1)))
-// Windows 上多个 Electron 窗口同时运行会互相遮挡，触发 Chromium 遮挡节流暂停 rAF（影响 fit.fit() 与 xterm 装饰刷新）及抢焦点 blur
-const ELECTRON_JOBS = SERIAL ? 1 : parsePositiveInt('--electron-jobs', 1)
+// GitHub Actions windows-latest 为 4 核 VM：CI 下保守并发（Node<=4, Electron=1）保稳零抖动；
+// 本地多核桌面用安全并发（Node<=6, Electron=2~3）兼顾速度与稳定。
+const NODE_JOBS = SERIAL
+  ? 1
+  : parsePositiveInt('--jobs', IS_CI ? Math.min(4, cpuCount) : Math.min(6, Math.max(2, cpuCount - 1)))
+const ELECTRON_JOBS = SERIAL
+  ? 1
+  : parsePositiveInt(
+      '--electron-jobs',
+      IS_CI ? 1 : Math.min(3, Math.max(2, Math.floor(cpuCount / 4)))
+    )
 
 const RUN_FIRST = [...NEEDS_TSC]
 
@@ -188,7 +218,106 @@ let files = fs
 
 files = [...files.filter((f) => RUN_FIRST.includes(f)), ...files.filter((f) => !RUN_FIRST.includes(f))]
 
-if (ONLY) files = files.filter((f) => f.includes(ONLY))
+/** 按 git diff 收集改动路径并映射到受影响的 verify-*.cjs 脚本 */
+function selectChangedScripts(allFiles, baseRef) {
+  const changed = new Set()
+  const addLines = (stdout) => {
+    for (const raw of String(stdout || '').split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      changed.add(line.replace(/\\/g, '/'))
+    }
+  }
+
+  const statusRes = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' })
+  for (const raw of String(statusRes.stdout || '').split('\n')) {
+    if (!raw.trim()) continue
+    const filePart = raw.slice(3).trim().split(' -> ').pop()
+    if (filePart) changed.add(filePart.replace(/\\/g, '/'))
+  }
+
+  if (baseRef) {
+    const diffRes = spawnSync('git', ['diff', '--name-only', `${baseRef}..HEAD`], {
+      cwd: ROOT,
+      encoding: 'utf8'
+    })
+    addLines(diffRes.stdout)
+  } else if (changed.size === 0) {
+    const lastRes = spawnSync('git', ['diff', '--name-only', 'HEAD~1..HEAD'], {
+      cwd: ROOT,
+      encoding: 'utf8'
+    })
+    addLines(lastRes.stdout)
+  }
+
+  const picked = new Set(CORE_FAST_GUARDS.filter((f) => allFiles.includes(f)))
+  const matchBy = (re) => {
+    for (const f of allFiles) {
+      if (re.test(f)) picked.add(f)
+    }
+  }
+
+  let runAll = false
+  for (const p of changed) {
+    if (/^scripts\/verify-.*\.cjs$/.test(p)) {
+      const name = path.basename(p)
+      if (allFiles.includes(name)) picked.add(name)
+      continue
+    }
+    if (/^(package\.json|tsconfig.*\.json|scripts\/run-all-verify\.cjs)$/.test(p)) {
+      runAll = true
+      break
+    }
+    if (/^(README(\.en)?\.md|CHANGELOG\.md)$/.test(p)) matchBy(/docs-sync|release-notes/)
+    if (/src\/(shared\/ipc|preload\/|main\/ipc\/)/.test(p)) matchBy(/ipc|contract/)
+    if (/Connection|connectionStore|conn|externalImport/i.test(p)) matchBy(/conn|group-order|external-import|legacy-algo/)
+    if (/Command|commandStore|synonyms/i.test(p)) matchBy(/command|group-order|synonyms/)
+    if (/RemoteEditor|editorSearch|editorCache/i.test(p)) matchBy(/remote-editor|native-core/)
+    if (/sftp|File|LocalPane|RemotePane|Upload|dirCache|dirLoader|shellFs|pathGuard/i.test(p)) {
+      matchBy(/sftp|upload|files-refresh|dircache|dirloader|shellfs|local-fs|resume|transfer-progress|dialog-dirs/)
+    }
+    if (/Terminal|xterm|highlight|notify|split|paneTree|trzsz|zmodem|paste|ime|cwd/i.test(p)) {
+      matchBy(/terminal|xterm|highlight|notify|split|pane-tree|trzsz|zmodem|paste|ime|cwd|cdsync|adaptive-flush|session|webgl/)
+    }
+    if (/serial/i.test(p)) matchBy(/serial/)
+    if (/tftp|firmware/i.test(p)) matchBy(/tftp/)
+    if (/tunnel|proxy|socks5|backup/i.test(p)) matchBy(/tunnel|proxy|socks5|backup/)
+    if (/styles\/|theme|colorThemes|tokens|motion|Experimental|tailwind\.config/i.test(p)) {
+      matchBy(/theme|design-tokens|motion|experimental-flags|p2-theme/)
+    }
+    if (/settings|jsonStore|repo\//i.test(p)) matchBy(/jsonstore|conn-group|repository-split|experimental-flags/)
+    if (/shortcut|overlayKeys|a11y/i.test(p)) matchBy(/shortcut|keyboard-a11y/)
+    if (/TabBar|ContextMenu|MainWorkspace|panel/i.test(p)) matchBy(/tabmenu|panel-switch|layout/)
+    if (/native\/|rust|src\/main\/native/i.test(p)) matchBy(/native-core/)
+    if (/i18n\//i.test(p)) matchBy(/i18n/)
+    if (/clip|clipboard/i.test(p)) matchBy(/clipboard/)
+    if (/dialogDirs/i.test(p)) matchBy(/dialog-dirs/)
+    if (/hostkey|knownHosts|privateKey/i.test(p)) matchBy(/hostkey|privatekey/)
+    if (/log|cast/i.test(p)) matchBy(/log-replay|session-log/)
+    if (/mdns|metrics|net|parse|report|diff|zip/i.test(p)) matchBy(/mdns|metrics|net|parse|report|diff|zip/)
+  }
+
+  return {
+    changedList: [...changed],
+    selected: runAll ? allFiles : allFiles.filter((f) => picked.has(f)),
+    runAll
+  }
+}
+
+let changedSummary = null
+if (CHANGED_MODE) {
+  changedSummary = selectChangedScripts(files, CHANGED_BASE)
+  files = changedSummary.selected
+}
+if (ONLY) {
+  const parts = ONLY.split(',').map((s) => s.trim()).filter(Boolean)
+  files = files.filter((f) => parts.some((p) => f.includes(p)))
+}
+if (FAST_MODE) {
+  files = files.filter(
+    (f) => !NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f) && !NEEDS_INTERACTIVE_DESKTOP.has(f)
+  )
+}
 
 const skippedKnown = files.filter((f) => !INCLUDE_KNOWN && KNOWN_FAIL.has(f))
 const skippedDesktop = files.filter(
@@ -198,8 +327,16 @@ const skippedSet = new Set([...skippedKnown, ...skippedDesktop])
 const target = files.filter((f) => !skippedSet.has(f))
 
 if (LIST_ONLY) {
-  console.log('已知历史失败（默认跳过）：')
-  for (const f of skippedKnown) console.log('  SKIP  ' + f)
+  if (changedSummary) {
+    console.log(
+      `增量模式命中 ${changedSummary.changedList.length} 个改动文件` +
+        (changedSummary.runAll ? '（触及基础配置，已自动扩展为全量）' : '')
+    )
+  }
+  if (skippedKnown.length) {
+    console.log('已知历史失败（默认跳过）：')
+    for (const f of skippedKnown) console.log('  SKIP  ' + f)
+  }
   if (skippedDesktop.length) {
     console.log('\n无头 CI 环境跳过（依赖交互式桌面原生鼠标注入，CDP 用例仍执行）：')
     for (const f of skippedDesktop) console.log('  SKIP  ' + f + ' [os-desktop]')
@@ -207,14 +344,16 @@ if (LIST_ONLY) {
   console.log('\n待跑：')
   for (const f of target) {
     const tag = NEEDS_ELECTRON.has(f)
-      ? ' [electron]'
-      : NEEDS_TSC.has(f)
-        ? ' [tsc]'
-        : NEEDS_INTERACTIVE_DESKTOP.has(f)
-          ? ' [os-desktop]'
-          : EXCLUSIVE_SERIAL.has(f)
-            ? ' [serial]'
-            : ''
+      ? ' [electron-host]'
+      : SPAWNS_ELECTRON.has(f)
+        ? ' [electron-cdp]'
+        : NEEDS_TSC.has(f)
+          ? ' [tsc]'
+          : NEEDS_INTERACTIVE_DESKTOP.has(f)
+            ? ' [os-desktop]'
+            : EXCLUSIVE_SERIAL.has(f)
+              ? ' [serial]'
+              : ''
     console.log('  RUN   ' + f + tag)
   }
   console.log(`\n共 ${target.length} 个，跳过 ${skippedSet.size} 个`)
@@ -235,19 +374,16 @@ function electronBin() {
 
 function runTscOnce() {
   if (!target.some((f) => NEEDS_TSC.has(f))) return true
-  console.log('\n[准备] 编译 tsconfig.verify.json（verify-zip 依赖 .tsc-verify）')
+  console.log('\n[准备] 增量编译 tsconfig.verify.json（.tsc-verify）')
   const tsc = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
-  const r = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.verify.json'], {
-    cwd: ROOT,
-    stdio: 'inherit'
-  })
+  const r = spawnSync(
+    process.execPath,
+    [tsc, '-p', 'tsconfig.verify.json', '--incremental', '--tsBuildInfoFile', '.tsc-verify/verify.tsbuildinfo'],
+    { cwd: ROOT, stdio: 'inherit' }
+  )
   return r.status === 0
 }
 
-/**
- * native/bin 是 gitignored 的本机构建产物，干净 checkout 直接跑全量门禁会缺 .node。
- * 这里按需补一次编译；失败不提前退出，让 verify-native-core 用明确用例报红。
- */
 function ensureNativeBuiltOnce() {
   if (!target.includes('verify-native-core.cjs')) return
   const bin = path.join(ROOT, 'native', 'bin', `portix-native.${process.platform}-${process.arch}.node`)
@@ -262,8 +398,8 @@ function ensureNativeBuiltOnce() {
   }
 }
 
-/** 异步运行单个校验脚本，保持与旧串行模式完全一致的输出格式 */
-function runScript(f, el) {
+/** 异步运行单个校验脚本 */
+function runScript(f, el, extraEnv = null) {
   const needsEl = NEEDS_ELECTRON.has(f)
   if (needsEl && !el) {
     console.log(`  SKIP  ${f}  （找不到 Electron 二进制）`)
@@ -272,9 +408,9 @@ function runScript(f, el) {
 
   return new Promise((resolve) => {
     const t0 = Date.now()
-    // ELECTRON_RUN_AS_NODE 会让 electron 退化成纯 Node（app 变 undefined），必须显式清掉
-    const env = { ...process.env }
+    const env = { ...process.env, ...(extraEnv || {}) }
     delete env.ELECTRON_RUN_AS_NODE
+    if (!WITH_BENCH) env.PORTIX_VERIFY_NO_BENCH = '1'
 
     const cmd = needsEl ? el : process.execPath
     const child = spawn(cmd, [path.join('scripts', f)], {
@@ -326,22 +462,125 @@ async function runPool(list, concurrency, el, results) {
   await Promise.all(workers)
 }
 
+function killProcTree(proc) {
+  if (!proc || proc.killed || !proc.pid) return
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+    } else {
+      proc.kill('SIGKILL')
+    }
+  } catch {
+    /* 进程已退出 */
+  }
+}
+
+/** 启动单个常驻 Electron 实例并顺序跑完所有共享 UI 校验脚本 */
+async function runSharedUiSession(list, el, results) {
+  if (list.length === 0) return
+  if (list.length === 1 || !el) {
+    await runPool(list, 1, el, results)
+    return
+  }
+
+  const pickPort = () => 21000 + Math.floor(Math.random() * 8000)
+  let appProc = null
+  let port = 0
+  let userData = ''
+
+  const startShared = async () => {
+    if (appProc) killProcTree(appProc)
+    port = pickPort()
+    userData = path.join(os.tmpdir(), `sw-shared-ui-${process.pid}-${Date.now()}`)
+    fs.rmSync(userData, { recursive: true, force: true })
+    fs.mkdirSync(userData, { recursive: true })
+    const env = { ...process.env }
+    delete env.ELECTRON_RUN_AS_NODE
+    appProc = spawn(
+      el,
+      [
+        '.',
+        '--user-data-dir=' + userData,
+        '--remote-debugging-port=' + port,
+        '--disable-gpu',
+        '--no-sandbox',
+        ...ANTI_OCCLUSION_ARGS
+      ],
+      { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    const target = await waitCdpTarget(port, 30000)
+    const cdp = connectCdp(target.webSocketDebuggerUrl, 30000)
+    try {
+      await cdp.ready
+      const ready = await waitUntil(
+        () => cdp.evaluate('document.body && document.body.innerText.length > 100'),
+        30000,
+        100
+      )
+      if (!ready) throw new Error('共享 Electron 会话 30s 内未就绪')
+    } finally {
+      try {
+        cdp.ws.close()
+      } catch {}
+    }
+  }
+
+  try {
+    await startShared()
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i]
+      if (!appProc || appProc.exitCode !== null) {
+        await startShared()
+      }
+      const res = await runScript(f, el, { PORTIX_SHARED_CDP_PORT: String(port) })
+      results.push(res)
+      if (i + 1 < list.length) {
+        if (!appProc || appProc.exitCode !== null) {
+          await startShared()
+        } else {
+          try {
+            await resetSharedUi(port)
+          } catch {
+            await startShared()
+          }
+        }
+      }
+    }
+  } finally {
+    if (appProc) killProcTree(appProc)
+    if (userData) {
+      try {
+        fs.rmSync(userData, { recursive: true, force: true })
+      } catch {
+        /* Windows 临时文件句柄释放延迟，忽略 */
+      }
+    }
+  }
+}
+
 async function main() {
   const suiteStart = Date.now()
 
+  if (changedSummary) {
+    console.log(
+      `[增量] 检测到 ${changedSummary.changedList.length} 个改动文件 → 选中 ${target.length} 个脚本` +
+        (changedSummary.runAll ? '（触及基础配置，已自动扩展为全量）' : '')
+    )
+  }
+  if (FAST_MODE) {
+    console.log('[快速] --fast 模式：跳过 Electron/CDP 脚本，仅运行纯 Node/静态/单测')
+  }
   if (skippedKnown.length) {
     console.log(`跳过 ${skippedKnown.length} 个已知历史失败：${skippedKnown.join(', ')}`)
-    console.log('（用 --include-known-fail 可纳入）\n')
   }
   if (skippedDesktop.length) {
     console.log(`跳过 ${skippedDesktop.length} 个无头 CI 不可用的桌面鼠标脚本：${skippedDesktop.join(', ')}`)
-    console.log('（用 --include-os-click 可强制纳入；等价 CDP 用例 verify-tabmenu-e2e.cjs 仍执行）\n')
   }
 
   ensureNativeBuiltOnce()
 
   if (!runTscOnce()) {
-    console.error('tsc 编译失败，verify-zip 无法运行')
+    console.error('tsc 编译失败，无法继续运行依赖 .tsc-verify 的脚本')
     process.exit(1)
   }
 
@@ -352,12 +591,12 @@ async function main() {
     console.log(`[调度] 串行模式（共 ${target.length} 个脚本）`)
     await runPool(target, 1, el, results)
   } else {
-    const phase1Tsc = target.filter((f) => NEEDS_TSC.has(f))
-    const phase4Exclusive = target.filter((f) => EXCLUSIVE_SERIAL.has(f) && !NEEDS_TSC.has(f))
-    const middle = target.filter((f) => !NEEDS_TSC.has(f) && !EXCLUSIVE_SERIAL.has(f))
+    const phase3Exclusive = target.filter((f) => EXCLUSIVE_SERIAL.has(f))
+    const phaseSharedUi = SHARED_UI_ELECTRON.filter((f) => target.includes(f))
+    const poolable = target.filter((f) => !EXCLUSIVE_SERIAL.has(f) && !SHARED_UI_SET.has(f))
 
-    const phase2SharedStub = middle.filter((f) => SHARED_STUB_SERIAL.has(f))
-    const phase3Electron = middle
+    const phaseSharedStub = poolable.filter((f) => SHARED_STUB_SERIAL.has(f))
+    const phaseElectron = poolable
       .filter((f) => !SHARED_STUB_SERIAL.has(f) && (NEEDS_ELECTRON.has(f) || SPAWNS_ELECTRON.has(f)))
       .sort((a, b) => {
         const ia = ELECTRON_HEAVY_ORDER.indexOf(a)
@@ -366,28 +605,32 @@ async function main() {
         const rb = ib === -1 ? 999 : ib
         return ra !== rb ? ra - rb : a.localeCompare(b)
       })
-    const phase2Node = middle.filter(
-      (f) => !SHARED_STUB_SERIAL.has(f) && !NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f)
-    )
+    // .tsc-verify 已在 runTscOnce() 编好且不会在非独占阶段被删，把 NEEDS_TSC 并入纯 Node 池 LPT 调度，
+    // 消除 verify-native-core.cjs 独自卡住后续 70+ 脚本的空等屏障
+    const phaseNode = poolable
+      .filter((f) => !SHARED_STUB_SERIAL.has(f) && !NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f))
+      .sort((a, b) => {
+        const ia = NODE_HEAVY_ORDER.indexOf(a)
+        const ib = NODE_HEAVY_ORDER.indexOf(b)
+        const ra = ia === -1 ? 999 : ia
+        const rb = ib === -1 ? 999 : ib
+        return ra !== rb ? ra - rb : a.localeCompare(b)
+      })
 
     console.log(
-      `[调度] 安全并发（Node=${NODE_JOBS}，Electron=${ELECTRON_JOBS}；阶段1(tsc)=${phase1Tsc.length}，阶段2(node)=${phase2Node.length}+${phase2SharedStub.length}，阶段3(electron)=${phase3Electron.length}，阶段4(独占)=${phase4Exclusive.length}）`
+      `[调度] 高速安全并发（${IS_CI ? 'CI模式，' : ''}Node=${NODE_JOBS}，Electron=${ELECTRON_JOBS}；阶段1(node+tsc)=${phaseNode.length}+${phaseSharedStub.length}，阶段2(共享UI会话)=${phaseSharedUi.length}，阶段3(独立electron)=${phaseElectron.length}，阶段4(独占)=${phase3Exclusive.length}）`
     )
 
-    // 阶段 1：只读 `.tsc-verify` 的编译产物校验
-    await runPool(phase1Tsc, NODE_JOBS, el, results)
-
-    // 阶段 2：纯 Node 池 + 共享 stub 单通道（与 Electron 池分阶段，避免 esbuild/tsc 峰值拖慢 CDP 时序）
     await Promise.all([
-      runPool(phase2Node, NODE_JOBS, el, results),
-      runPool(phase2SharedStub, 1, el, results)
+      runPool(phaseNode, NODE_JOBS, el, results),
+      runPool(phaseSharedStub, 1, el, results)
     ])
 
-    // 阶段 3：Electron/CDP 池（默认 2 并发，LPT 降序启动）
-    await runPool(phase3Electron, ELECTRON_JOBS, el, results)
+    await runSharedUiSession(phaseSharedUi, el, results)
 
-    // 阶段 4：独占串行（删 .tsc-verify / 重建 out/ / 系统剪贴板 / 系统通知 / 桌面点击）
-    await runPool(phase4Exclusive, 1, el, results)
+    await runPool(phaseElectron, ELECTRON_JOBS, el, results)
+
+    await runPool(phase3Exclusive, 1, el, results)
   }
 
   const failed = results.filter((r) => !r.ok && !r.skipped)

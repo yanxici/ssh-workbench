@@ -2211,6 +2211,7 @@ async function main() {
     return
   }
   const benchOnly = process.argv.includes('--bench-only')
+  const skipPureBench = !benchOnly && process.env.PORTIX_VERIFY_NO_BENCH === '1'
   useNative(true, false)
   // nativeStatus() 只读缓存，不会主动加载；先用一次真实调用把 .node 拉起来
   N.searchLiteral('native-probe', 'native', true, 1)
@@ -2239,8 +2240,25 @@ async function main() {
     // 真正的实现变异（改错 Rust 后脚本必须点名变红）在交付报告里单独记录。
     check('变异自检：错误值会被判据识别', !eq({ a: 1 }, { a: 2 }))
   }
-  await benchSuite()
-  await editorLoadBenchSuite()
+  if (skipPureBench) {
+    // 门禁模式保留异步 walkSummary 事件循环阻塞断言（缩小 NTFS 文件数避免 1 万个 .bin 触发 Defender 耗时 80s+）
+    const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'portix-walkgap-'))
+    try {
+      for (let d = 0; d < 20; d += 1) {
+        const dir = path.join(tree, `d${d}`)
+        fs.mkdirSync(dir)
+        for (let i = 0; i < 20; i += 1) fs.writeFileSync(path.join(dir, `f${i}.bin`), Buffer.alloc(8))
+      }
+      useNative(true, false)
+      const walkGap = await measureLoopGap(() => N.walkSummary(tree, 0))
+      check('异步 walkSummary 不阻塞事件循环', walkGap < 200, `${walkGap.toFixed(1)} ms`)
+    } finally {
+      fs.rmSync(tree, { recursive: true, force: true })
+    }
+  } else {
+    await benchSuite()
+    await editorLoadBenchSuite()
+  }
   await zmodemBenchSuite()
   ipcRawBenchSuite()
 
