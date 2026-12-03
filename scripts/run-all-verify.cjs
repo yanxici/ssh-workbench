@@ -5,7 +5,7 @@
  *   node scripts/run-all-verify.cjs                  # 跑全部（默认四阶段安全并发）
  *   node scripts/run-all-verify.cjs --serial         # 强制严格单线程串行（排障用）
  *   node scripts/run-all-verify.cjs --jobs=6         # 调整纯 Node 并发数
- *   node scripts/run-all-verify.cjs --electron-jobs=2 # 调整 Electron/CDP 并发数
+ *   node scripts/run-all-verify.cjs --electron-jobs=1 # 调整 Electron/CDP 并发数（默认 1）
  *   node scripts/run-all-verify.cjs --only=ipc       # 只跑文件名含 ipc 的
  *   node scripts/run-all-verify.cjs --list           # 只列清单
  *
@@ -15,7 +15,7 @@
  *      - 阶段 1：先并行跑完只读 `.tsc-verify` 的 `NEEDS_TSC` 脚本；
  *      - 阶段 2：纯 Node 单测池（默认 6 并发）与共用 `.tsc-verify/electron-stub.cjs` 的
  *        6 个脚本（1 并发独立通道）并行；
- *      - 阶段 3：Electron/CDP 脚本池（默认 2 并发，重型脚本按耗时降序优先排入避免长尾）；
+ *      - 阶段 3：Electron/CDP 脚本池（默认 1 并发，重型脚本按耗时降序优先排入）；
  *      - 阶段 4：会 `rmSync('.tsc-verify')`、触发 `electron-vite build`、或依赖全局
  *        剪贴板 / 系统通知 / 桌面焦点的脚本最后严格逐一串行。
  *   3. 历史失败脚本已全部修复并纳入门禁（KNOWN_FAIL 为空，仍保留 --include-known-fail 兼容旧调用）。
@@ -176,7 +176,8 @@ function parsePositiveInt(flag, fallback) {
 
 const cpuCount = Math.max(2, os.cpus().length)
 const NODE_JOBS = SERIAL ? 1 : parsePositiveInt('--jobs', Math.min(6, Math.max(2, cpuCount - 1)))
-const ELECTRON_JOBS = SERIAL ? 1 : parsePositiveInt('--electron-jobs', 2)
+// Windows 上多个 Electron 窗口同时运行会互相遮挡，触发 Chromium 遮挡节流暂停 rAF（影响 fit.fit() 与 xterm 装饰刷新）及抢焦点 blur
+const ELECTRON_JOBS = SERIAL ? 1 : parsePositiveInt('--electron-jobs', 1)
 
 const RUN_FIRST = [...NEEDS_TSC]
 
