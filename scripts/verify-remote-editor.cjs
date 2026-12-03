@@ -150,6 +150,27 @@ async function main() {
     '主工作区挂载常驻编辑器并隐藏终端而不卸载',
     /<RemoteEditor/.test(mainSrc) && /editorVisible/.test(mainSrc)
   )
+  check(
+    '打开文件的两段式反馈：0ms openingEditor + 180ms slow 阈值',
+    /openingEditor:\s*\{\s*sessionId:\s*string;\s*path:\s*string;\s*slow:\s*boolean\s*\}/.test(
+      storeSrc
+    ) &&
+      /OPEN_EDITOR_SLOW_MS\s*=\s*180/.test(storeSrc) &&
+      /openingEditor:\s*\{\s*sessionId,\s*path,\s*slow:\s*false\s*\}/.test(storeSrc)
+  )
+  check(
+    '取消打开：递增 seq 并清占位，迟到读取走 cancelReadText',
+    /cancelOpeningEditor:\s*\(\)\s*=>[\s\S]{0,220}?openEditorSeq:\s*s\.openEditorSeq\s*\+\s*1[\s\S]{0,80}?openingEditor:\s*null/.test(
+      storeSrc
+    ) && /cancelOpeningEditor/.test(mainSrc)
+  )
+  check(
+    '主工作区仅在 slow 时显示打开占位，标签条有首开占位',
+    /openingEditor\?\.slow/.test(mainSrc) &&
+      /files\.ui\.openingFile/.test(mainSrc) &&
+      /data-tab-id="__editor_opening__"/.test(tabSrc) &&
+      /!editing && openingEditor\?\.slow/.test(tabSrc)
+  )
   check('sftpStore.saveEditor 支持 close 可选参数以原地保存', /close\?:\s*boolean/.test(storeSrc))
   check(
     '超长单行高亮先截断，避免滚动时反复扫描整行',

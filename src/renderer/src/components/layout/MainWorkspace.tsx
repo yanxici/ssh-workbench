@@ -1,5 +1,6 @@
 import type * as React from 'react'
 import { lazy, Suspense, useEffect, useRef, type DragEvent } from 'react'
+import { Loader2 } from 'lucide-react'
 import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
 import { LazyTerminalView as TerminalView, loadTerminalChunk } from '@/lib/terminalChunk'
@@ -192,6 +193,7 @@ export function MainWorkspace({
   onDrop: (e: DragEvent<HTMLDivElement>) => void
   onNewConnection: () => void
 }): React.JSX.Element {
+  const { t } = useI18n()
   const trees = useSplitStore((s) => s.trees)
   const syncByTab = useSplitStore((s) => s.syncByTab)
   const editing = useSftpStore((s) => s.editing)
@@ -199,6 +201,8 @@ export function MainWorkspace({
   const editorReadMs = useSftpStore((s) => s.editorReadMs)
   const editorCloseRequest = useSftpStore((s) => s.editorCloseRequest)
   const pendingEditorOpen = useSftpStore((s) => s.pendingEditorOpen)
+  const openingEditor = useSftpStore((s) => s.openingEditor)
+  const cancelOpeningEditor = useSftpStore((s) => s.cancelOpeningEditor)
   const closeEditor = useSftpStore((s) => s.closeEditor)
   const saveEditor = useSftpStore((s) => s.saveEditor)
   const setEditorDirty = useSftpStore((s) => s.setEditorDirty)
@@ -284,7 +288,14 @@ export function MainWorkspace({
             !editorTabActive && 'pointer-events-none invisible'
           )}
         >
-          <Suspense fallback={<div className="h-full w-full bg-app" />}>
+          <Suspense
+            fallback={
+              <div className="flex h-full w-full items-center justify-center gap-2 bg-app text-xs text-ink-3">
+                <Loader2 size={14} className="animate-spin" />
+                {t('editor.loading')}
+              </div>
+            }
+          >
             <RemoteEditor
               key={`${editing.sessionId}:${editing.path}`}
               path={editing.path}
@@ -379,6 +390,33 @@ export function MainWorkspace({
                   <SplitDivider key={d.id} divider={d} ownerId={activeOwnerId} containerRef={stageRef} />
                 ))
               : null}
+          </div>
+        </div>
+      )}
+
+      {/*
+        * 慢速打开占位（>180ms 才出现）：小文件不会闪这一层。
+        * 纯色底，不用 backdrop-filter；旧编辑器始终挂载，取消后直接回到原视图。
+        * z-40：必须盖住双栏文件管理面板与分屏同步条（都是 z-30），
+        * 但仍低于 ZMODEM 进度/确认（z-50/z-60）。
+        */}
+      {openingEditor?.slow && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-app">
+          <div className="flex w-[320px] max-w-[80vw] flex-col items-center gap-3 text-center">
+            <Loader2 size={18} className="animate-spin text-accent" />
+            <div
+              className="w-full min-w-0 truncate text-xs text-ink-2"
+              title={openingEditor.path}
+            >
+              {t('files.ui.openingFile', {
+                name:
+                  openingEditor.path.slice(openingEditor.path.lastIndexOf('/') + 1) ||
+                  openingEditor.path
+              })}
+            </div>
+            <button className="btn h-7 px-3 text-xs" onClick={cancelOpeningEditor}>
+              {t('files.ui.cancel')}
+            </button>
           </div>
         </div>
       )}

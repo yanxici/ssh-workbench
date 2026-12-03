@@ -18,6 +18,8 @@ export interface UploadTargetDialogProps {
   defaultDir: string
   hint?: string
   busy?: boolean
+  /** 正在异步解析默认目录：弹窗内部显示加载态 */
+  resolvingDir?: boolean
   /** 确认后执行哪条链路：选本地文件 / 选本地文件夹 */
   kind?: 'file' | 'folder'
   onCancel: () => void
@@ -39,6 +41,7 @@ export function useUploadTarget(
   const [defaultDir, setDefaultDir] = useState('')
   const [hint, setHint] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
+  const [resolvingDir, setResolvingDir] = useState(false)
   const [kind, setKind] = useState<'file' | 'folder'>('file')
   const uploadFileDialog = useSftpStore((s) => s.uploadFileDialog)
   const uploadFolder = useSftpStore((s) => s.uploadFolder)
@@ -50,30 +53,55 @@ export function useUploadTarget(
    */
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
+  /** 请求序号：同一会话内连续触发时，只让最后一次解析结果落地 */
+  const requestSeqRef = useRef(0)
 
   // 换会话：对话框和 busy 都作废，否则新会话一进来就顶着一个旧落点的弹窗
   useEffect(() => {
     setOpen(false)
     setBusy(false)
+    setResolvingDir(false)
+    requestSeqRef.current += 1
   }, [sessionId])
 
   const request = useCallback(
     async (preferred?: string | null, hintText?: string, nextKind: 'file' | 'folder' = 'file'): Promise<void> => {
       if (!sessionId) return
-      // 当前目录 → 上次用的目录 → 远端 home；都拿不到就留空让用户自己填，
-      // 绝不静默退化成远端根目录（历史上就是这么把文件传到 / 下的）
-      const dir = await resolveUploadDir(sessionId, preferred ?? undefined)
-      // 等目录的这段时间里换了会话：这个落点已经属于上一台主机，丢弃
-      if (sessionRef.current !== sessionId) return
-      setDefaultDir(dir)
+      const seq = requestSeqRef.current + 1
+      requestSeqRef.current = seq
+      /*
+       * 先开弹窗再解析：弱网下 home() 可能要 0.5–2s，以前这段时间界面
+       * 完全没有反应，用户以为按钮没点上。有上下文目录时直接落值，
+       * 没有时才在弹窗里显示「正在确定默认目录…」。
+       */
+      const explicit = normalizeRemoteDir(preferred ?? undefined)
       setHint(hintText)
       setKind(nextKind)
+      setDefaultDir(explicit)
+      setResolvingDir(!explicit)
       setOpen(true)
+      if (explicit) return
+      try {
+        // 上次用过的目录 → 远端 home；都拿不到就留空让用户自己填，
+        // 绝不静默退化成远端根目录（历史上就是这么把文件传到 / 下的）
+        const dir = await resolveUploadDir(sessionId, preferred ?? undefined)
+        // 解析期间换了会话或又点了一次：这个落点已经过期，丢弃
+        if (sessionRef.current !== sessionId || requestSeqRef.current !== seq) return
+        setDefaultDir(dir)
+      } finally {
+        if (sessionRef.current === sessionId && requestSeqRef.current === seq) {
+          setResolvingDir(false)
+        }
+      }
     },
     [sessionId]
   )
 
-  const cancel = useCallback(() => setOpen(false), [])
+  const cancel = useCallback(() => {
+    requestSeqRef.current += 1
+    setResolvingDir(false)
+    setOpen(false)
+  }, [])
 
   const confirm = useCallback(
     (dir: string, force = false): void => {
@@ -105,6 +133,7 @@ export function useUploadTarget(
       defaultDir,
       hint,
       busy,
+      resolvingDir,
       kind,
       onCancel: cancel,
       onConfirm: confirm

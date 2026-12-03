@@ -20,7 +20,7 @@ import {
   X
 } from 'lucide-react'
 import type { RemoteFile } from '@shared/types'
-import { useSftpStore } from '@/stores/sftpStore'
+import { busyPathKey, useSftpStore } from '@/stores/sftpStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useToastStore } from '@/stores/toastStore'
 import { call } from '@/lib/ipc'
@@ -594,10 +594,16 @@ function TreeRow({
   // 上传执行链路统一在 store 里，这一层只负责「点了 → 刷新这级目录」
   const downloadTo = useSftpStore((s) => s.downloadTo)
   const uploadFolder = useSftpStore((s) => s.uploadFolder)
+  const openingEditor = useSftpStore((s) => s.openingEditor)
+  const isBusy = useSftpStore((s) => s.busyPaths.includes(busyPathKey(sessionId, file.path)))
+  const setPathBusy = useSftpStore((s) => s.setPathBusy)
   const [dialog, setDialog] = useState<null | 'mkdir' | 'rename' | 'chmod'>(null)
   const [pendingDelete, setPendingDelete] = useState(false)
 
   const isDir = file.type === 'directory'
+  const isOpening =
+    openingEditor?.sessionId === sessionId && openingEditor?.path === file.path
+  const rowLocked = isBusy || isOpening
 
   /* ---------- 操作 ---------- */
 
@@ -609,36 +615,58 @@ function TreeRow({
   }
 
   const renameTo = async (value: string): Promise<void> => {
-    const done = await call(
-      window.api.sftp.rename(sessionId, file.path, remoteJoin(remoteDirname(file.path), value)),
-      { errorTitle: t('files.ui.err.rename') }
-    )
-    if (done !== null) onRefresh()
+    if (isBusy) return
+    setPathBusy(sessionId, file.path, true)
+    try {
+      const done = await call(
+        window.api.sftp.rename(sessionId, file.path, remoteJoin(remoteDirname(file.path), value)),
+        { errorTitle: t('files.ui.err.rename') }
+      )
+      if (done !== null) onRefresh()
+    } finally {
+      setPathBusy(sessionId, file.path, false)
+    }
   }
 
   const chmodTo = async (value: string): Promise<void> => {
+    if (isBusy) return
     const mode = parseOctalMode(value)
     // 解析失败要出声：静默 return 会让人以为权限已经改了
     if (mode === null) {
       useToastStore.getState().push({ kind: 'warning', title: t('files.ui.chmodInvalid') })
       return
     }
-    const done = await call(window.api.sftp.chmod(sessionId, file.path, mode), {
-      errorTitle: t('files.ui.err.chmod')
-    })
-    if (done !== null) {
-      useToastStore.getState().push({ kind: 'success', title: t('files.ui.chmodUpdated', { mode: value }) })
-      onRefresh()
+    setPathBusy(sessionId, file.path, true)
+    try {
+      const done = await call(window.api.sftp.chmod(sessionId, file.path, mode), {
+        errorTitle: t('files.ui.err.chmod')
+      })
+      if (done !== null) {
+        useToastStore
+          .getState()
+          .push({ kind: 'success', title: t('files.ui.chmodUpdated', { mode: value }) })
+        onRefresh()
+      }
+    } finally {
+      setPathBusy(sessionId, file.path, false)
     }
   }
 
   const removeThis = async (): Promise<void> => {
-    const done = await call(window.api.sftp.remove(sessionId, file.path), {
-      errorTitle: t('files.ui.err.delete')
-    })
-    if (done !== null) {
-      useToastStore.getState().push({ kind: 'success', title: t('files.ui.toast.deletedItem', { name: file.name }) })
-      onRefresh()
+    if (isBusy) return
+    setPathBusy(sessionId, file.path, true)
+    try {
+      const done = await call(window.api.sftp.remove(sessionId, file.path), {
+        errorTitle: t('files.ui.err.delete')
+      })
+      if (done !== null) {
+        useToastStore
+          .getState()
+          .push({ kind: 'success', title: t('files.ui.toast.deletedItem', { name: file.name }) })
+        onRefresh()
+      }
+    } finally {
+      setPathBusy(sessionId, file.path, false)
     }
   }
 
@@ -681,6 +709,7 @@ function TreeRow({
           {
             label: t('files.ui.edit'),
             icon: <Pencil size={12} />,
+            disabled: rowLocked,
             onClick: () => onOpenFile(file)
           }
         ]),
@@ -689,10 +718,11 @@ function TreeRow({
       icon: <Download size={12} />,
       onClick: () => void downloadHere()
     },
-    { label: t('files.ui.rename'), onClick: () => setDialog('rename') },
+    { label: t('files.ui.rename'), disabled: rowLocked, onClick: () => setDialog('rename') },
     {
       label: t('files.ui.chmod'),
       icon: <ShieldCheck size={12} />,
+      disabled: rowLocked,
       onClick: () => setDialog('chmod')
     },
     {
@@ -700,6 +730,7 @@ function TreeRow({
       icon: <Trash2 size={12} />,
       danger: true,
       separatorBefore: true,
+      disabled: rowLocked,
       onClick: () => setPendingDelete(true)
     }
   ]
@@ -709,7 +740,8 @@ function TreeRow({
       <div
         className={cn(
           'flex cursor-default items-center gap-1.5 rounded-sm py-[2px] pr-1.5 text-xs',
-          selected ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60'
+          selected ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60',
+          rowLocked && 'opacity-60'
         )}
         style={{ paddingLeft: 6 + depth * 12 }}
         onClick={(e) => {
@@ -717,17 +749,25 @@ function TreeRow({
           onSelect(file)
         }}
         onDoubleClick={() => {
+          if (rowLocked) return
           if (isDir) {
             onToggle()
             onEnterDir(file.path)
           } else onOpenFile(file)
         }}
-        onContextMenu={(e) => openMenu(e, file.path)}
+        onContextMenu={(e) => {
+          if (rowLocked) {
+            e.preventDefault()
+            return
+          }
+          openMenu(e, file.path)
+        }}
         title={file.path}
       >
         {isDir ? (
           <button
             className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-ink-3"
+            disabled={rowLocked}
             onClick={(e) => {
               e.stopPropagation()
               onToggle()
@@ -739,7 +779,9 @@ function TreeRow({
           <span className="w-3.5 shrink-0" />
         )}
 
-        {isDir ? (
+        {rowLocked ? (
+          <Loader2 size={12} className="shrink-0 animate-spin text-ink-3" />
+        ) : isDir ? (
           <Folder size={12} className="shrink-0 text-accent/80" />
         ) : file.isLink ? (
           <Link2 size={12} className="shrink-0 text-warning/80" />

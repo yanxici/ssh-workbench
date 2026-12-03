@@ -6,6 +6,7 @@ import {
   FileText,
   FolderOpen,
   GitCompare,
+  Loader2,
   Plus,
   RefreshCw,
   Trash2,
@@ -29,6 +30,7 @@ export function BackupPanel(): React.JSX.Element | null {
   const panelOpen = useBackupStore((s) => s.panelOpen)
   const backups = useBackupStore((s) => s.backups)
   const selectedId = useBackupStore((s) => s.selectedId)
+  const loading = useBackupStore((s) => s.loading)
 
   const close = (): void => useBackupStore.setState({ panelOpen: false })
   // 面板按钮上写着「关闭 (Esc)」，这里必须真的响应 Esc
@@ -58,9 +60,10 @@ export function BackupPanel(): React.JSX.Element | null {
         <button
           className="btn-icon"
           title={t('panel.backup.refresh')}
+          disabled={loading}
           onClick={() => void useBackupStore.getState().load()}
         >
-          <RefreshCw size={14} />
+          <RefreshCw size={14} className={cn(loading && 'animate-spin')} />
         </button>
         <button className="btn-icon" title={t('panel.backup.closeEsc')} onClick={close}>
           <X size={14} />
@@ -178,6 +181,9 @@ function BackupDetailView(): React.JSX.Element {
   const diff = useBackupStore((s) => s.diff)
   const diffing = useBackupStore((s) => s.diffing)
   const diffAllRunning = useBackupStore((s) => s.diffAllRunning)
+  const restoring = useBackupStore((s) => s.restoring)
+  const restoringPaths = useBackupStore((s) => s.restoringPaths)
+  const restoringBackupId = useBackupStore((s) => s.restoringBackupId)
 
   const sessions = useSshSessions()
   const connected = sessions.filter((s) => s.status === 'connected')
@@ -236,11 +242,17 @@ function BackupDetailView(): React.JSX.Element {
           <span className="flex-1" />
           <button
             className="btn h-7 px-3 text-xs"
-            disabled={!compareSessionId || restorable.length === 0}
+            disabled={!compareSessionId || restorable.length === 0 || restoring}
             onClick={() => setConfirmRestoreAll(true)}
           >
-            <ArchiveRestore size={12} />
-            {t('panel.backup.restoreAll', { count: restorable.length })}
+            {restoring ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <ArchiveRestore size={12} />
+            )}
+            {restoring
+              ? t('panel.backup.restoring')
+              : t('panel.backup.restoreAll', { count: restorable.length })}
           </button>
         </div>
 
@@ -259,6 +271,9 @@ function BackupDetailView(): React.JSX.Element {
         )}
         {detail.files.map((f) => {
           const d = diffs[f.path]
+          // 切到另一份备份时，即使路径同名也不该显示「还原中…」
+          const rowRestoring =
+            restoring && restoringBackupId === detail.id && restoringPaths.includes(f.path)
           return (
             <div
               key={f.path}
@@ -281,14 +296,15 @@ function BackupDetailView(): React.JSX.Element {
               <DiffStatusChip entry={f.error} diff={d} />
               <button
                 className="btn h-6 shrink-0 px-2 text-2xs"
-                disabled={f.content === undefined || !compareSessionId}
+                disabled={f.content === undefined || !compareSessionId || restoring}
                 title={t('panel.backup.restoreTooltip')}
                 onClick={(e) => {
                   e.stopPropagation()
                   setPendingRestore(f.path)
                 }}
               >
-                {t('panel.backup.restoreBtn')}
+                {rowRestoring && <Loader2 size={11} className="animate-spin" />}
+                {rowRestoring ? t('panel.backup.restoring') : t('panel.backup.restoreBtn')}
               </button>
             </div>
           )

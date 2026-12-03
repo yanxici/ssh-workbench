@@ -30,6 +30,38 @@ import { onSessionClosed } from '@/lib/sessionLifecycle'
  */
 const notifiedTasks = new Set<string>()
 
+/**
+ * 「打开中」占位的慢速阈值（ms）。
+ *
+ * 180ms 内的读盘属于正常往返，此时闪一下遮罩反而是噪声；超过它才说明链路慢，
+ * 用户需要看到明确的进行中信号和取消入口。
+ */
+export const OPEN_EDITOR_SLOW_MS = 180
+
+/**
+ * 同一时刻只可能有一个 openEditor 在等，所以用单例定时器。
+ * 新的打开、用户取消、关闭编辑器都统一走 clearOpeningEditorTimer()，
+ * 避免「换了文件但旧定时器迟到，把新占位又置成 slow」。
+ */
+let openingEditorTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearOpeningEditorTimer(): void {
+  if (openingEditorTimer !== null) {
+    clearTimeout(openingEditorTimer)
+    openingEditorTimer = null
+  }
+}
+
+/**
+ * 行级忙碌键：`sessionId + path`。
+ *
+ * 多台主机可能同时打开同名路径（/var/log/old），只存 path 会让 A 机的删除
+ * 把 B 机同名行也锁住。文件操作永远属于某个具体会话，键也必须带上会话。
+ */
+export function busyPathKey(sessionId: string, path: string): string {
+  return `${sessionId}:${path}`
+}
+
 /** 一次「选本地 → 上传」的结果：入队数 + 实际落点 */
 export interface UploadResult {
   count: number
@@ -168,6 +200,13 @@ interface SftpState {
   editorCloseRequest: number
   /** 有未保存修改时又点了另一个文件：先挂起，等用户保存/放弃后再加载 */
   pendingEditorOpen: { sessionId: string; path: string } | null
+  /**
+   * 正在打开的文件。入口行靠它做 0ms 转圈；slow 超过 OPEN_EDITOR_SLOW_MS
+   * 才置位，主工作区据此显示占位，小文件不会闪屏。
+   */
+  openingEditor: { sessionId: string; path: string; slow: boolean } | null
+  /** 取消本次打开：递增 seq，让迟到的 beginReadText 走 cancelReadText 清理 */
+  cancelOpeningEditor: () => void
 
   /**
    * 每个会话的文件通道后端。
@@ -309,6 +348,14 @@ interface SftpState {
   renameRemote: (path: string, newName: string) => Promise<void>
   renameLocal: (path: string, newName: string) => Promise<void>
   chmodRemote: (path: string, mode: number) => Promise<void>
+  /**
+   * 正在执行删除 / 重命名 / 改权限的键（`busyPathKey(sessionId, path)`）。
+   * 三个入口（侧栏树、会话树、双栏右栏）共用这一份，避免同一行在不同面板里
+   * 一个转圈一个还能重复点。
+   */
+  busyPaths: string[]
+  /** 置位 / 释放行级忙碌态；调用方必须放在 try/finally 里 */
+  setPathBusy: (sessionId: string, path: string, busy: boolean) => void
 }
 
 export const useSftpStore = create<SftpState>()((set, get) => ({
@@ -335,6 +382,8 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   editorReadMs: 0,
   editorCloseRequest: 0,
   pendingEditorOpen: null,
+  openingEditor: null,
+  busyPaths: [],
   treeVersion: 0,
 
   uploadRequest: null,
@@ -759,6 +808,13 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       return
     }
     /*
+     * 同一个目标还在读：直接忽略。
+     * 第一次点击已经占住了 openingEditor，重复双击不该再发一条 beginReadText
+     * —— 慢链路上两次读互相拖慢，后到的那条还会白白占掉一个流。
+     */
+    const opening = get().openingEditor
+    if (opening && opening.sessionId === sessionId && opening.path === path) return
+    /*
      * 未保存内容不能静默丢掉。先把编辑器切到前台并挂起这次打开请求，
      * 由编辑器内的确认条让用户选「保存并打开 / 放弃并打开 / 取消」。
      */
@@ -771,52 +827,87 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       return
     }
     const seq = get().openEditorSeq + 1
-    set({ openEditorSeq: seq, pendingEditorOpen: null })
-    const read = await call(window.api.sftp.beginReadText(sessionId, path), {
-      errorTitle: tNow('files.ui.err.openFile')
+    clearOpeningEditorTimer()
+    /*
+     * 0ms 就要有反馈：入口行的转圈、标签条上的占位都读这一个字段。
+     * slow 隔 180ms 才置位 —— 小文件在这之前就读完了，主工作区不会闪遮罩。
+     */
+    set({
+      openEditorSeq: seq,
+      pendingEditorOpen: null,
+      openingEditor: { sessionId, path, slow: false }
     })
-    // 慢文件后到就把快文件盖掉了：只认最后一次点击
-    if (get().openEditorSeq !== seq) {
-      if (read?.streamId) {
-        void call(window.api.sftp.cancelReadText(read.streamId), { silent: true })
-      }
-      return
-    }
-    if (read !== null) {
-      if (current?.streamId && current.streamId !== read.streamId) {
-        void call(window.api.sftp.cancelReadText(current.streamId), { silent: true })
-      }
-      set({
-        editing: {
-          sessionId,
-          path,
-          content: read.content,
-          encoding: read.encoding,
-          size: read.size,
-          received: read.received,
-          loading: !read.done,
-          streamId: read.streamId,
-          readMode: read.mode,
-          fallbackReason: read.fallbackReason
-        },
-        editorTabActive: true,
-        editorDirty: false,
-        editorReadMs: Math.round(performance.now() - readStartedAt),
-        // 编辑器是主工作区的文件标签页，文件管理面板让位，不再压在终端上面
-        open: false
+    openingEditorTimer = setTimeout(() => {
+      openingEditorTimer = null
+      if (get().openEditorSeq !== seq) return
+      set((s) =>
+        s.openingEditor ? { openingEditor: { ...s.openingEditor, slow: true } } : s
+      )
+    }, OPEN_EDITOR_SLOW_MS)
+    try {
+      const read = await call(window.api.sftp.beginReadText(sessionId, path), {
+        errorTitle: tNow('files.ui.err.openFile')
       })
+      // 慢文件后到就把快文件盖掉了：只认最后一次点击
+      if (get().openEditorSeq !== seq) {
+        if (read?.streamId) {
+          void call(window.api.sftp.cancelReadText(read.streamId), { silent: true })
+        }
+        return
+      }
+      if (read !== null) {
+        if (current?.streamId && current.streamId !== read.streamId) {
+          void call(window.api.sftp.cancelReadText(current.streamId), { silent: true })
+        }
+        set({
+          editing: {
+            sessionId,
+            path,
+            content: read.content,
+            encoding: read.encoding,
+            size: read.size,
+            received: read.received,
+            loading: !read.done,
+            streamId: read.streamId,
+            readMode: read.mode,
+            fallbackReason: read.fallbackReason
+          },
+          editorTabActive: true,
+          editorDirty: false,
+          editorReadMs: Math.round(performance.now() - readStartedAt),
+          // 编辑器是主工作区的文件标签页，文件管理面板让位，不再压在终端上面
+          open: false
+        })
+      }
+    } finally {
+      /*
+       * 只收自己那一号。期间若已经开了别的文件（或被取消、被关闭），
+       * openingEditor 和定时器都归新的一次调用所有，这里不能替它清掉。
+       */
+      if (get().openEditorSeq === seq) {
+        clearOpeningEditorTimer()
+        set({ openingEditor: null })
+      }
     }
+  },
+
+  cancelOpeningEditor: () => {
+    // 递增 seq：迟到的 beginReadText 回来后只走 cancelReadText，绝不覆盖界面
+    clearOpeningEditorTimer()
+    set((s) => ({ openEditorSeq: s.openEditorSeq + 1, openingEditor: null }))
   },
 
   closeEditor: () => {
     const streamId = get().editing?.streamId
     if (streamId) void call(window.api.sftp.cancelReadText(streamId), { silent: true })
+    clearOpeningEditorTimer()
     set((s) => ({
       openEditorSeq: s.openEditorSeq + 1,
       editing: null,
       editorTabActive: false,
       editorDirty: false,
-      pendingEditorOpen: null
+      pendingEditorOpen: null,
+      openingEditor: null
     }))
   },
 
@@ -901,17 +992,36 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
 
   /* ---------------- 远程操作 ---------------- */
 
+  setPathBusy: (sessionId, path, busy) =>
+    set((s) => {
+      const key = busyPathKey(sessionId, path)
+      const exists = s.busyPaths.includes(key)
+      if (busy === exists) return s
+      return {
+        busyPaths: busy
+          ? [...s.busyPaths, key]
+          : s.busyPaths.filter((p) => p !== key)
+      }
+    }),
+
   removeRemote: async (path) => {
     const sessionId = get().sessionId
     if (!sessionId) return
-    const done = await call(window.api.sftp.remove(sessionId, path), {
-      errorTitle: tNow('files.ui.err.delete')
-    })
-    if (done !== null) {
-      // 写操作后必须让缓存失效，否则再进这个目录看到的是删除前的旧列表
-      invalidateDir(sessionId, remoteDirname(path))
-      useToastStore.getState().push({ kind: 'success', title: tNow('files.ui.toast.deleted') })
-      await get().refreshRemote()
+    // 同一行已经在删：忽略重复请求，避免用户以为没点上又点一次
+    if (get().busyPaths.includes(busyPathKey(sessionId, path))) return
+    get().setPathBusy(sessionId, path, true)
+    try {
+      const done = await call(window.api.sftp.remove(sessionId, path), {
+        errorTitle: tNow('files.ui.err.delete')
+      })
+      if (done !== null) {
+        // 写操作后必须让缓存失效，否则再进这个目录看到的是删除前的旧列表
+        invalidateDir(sessionId, remoteDirname(path))
+        useToastStore.getState().push({ kind: 'success', title: tNow('files.ui.toast.deleted') })
+        await get().refreshRemote()
+      }
+    } finally {
+      get().setPathBusy(sessionId, path, false)
     }
   },
 
@@ -930,28 +1040,43 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   renameRemote: async (path, newName) => {
     const sessionId = get().sessionId
     if (!sessionId) return
-    const done = await call(
-      window.api.sftp.rename(sessionId, path, remoteJoin(remoteDirname(path), newName)),
-      { errorTitle: tNow('files.ui.err.rename') }
-    )
-    if (done !== null) {
-      invalidateDir(sessionId, remoteDirname(path))
-      await get().refreshRemote()
+    if (get().busyPaths.includes(busyPathKey(sessionId, path))) return
+    get().setPathBusy(sessionId, path, true)
+    try {
+      const done = await call(
+        window.api.sftp.rename(sessionId, path, remoteJoin(remoteDirname(path), newName)),
+        { errorTitle: tNow('files.ui.err.rename') }
+      )
+      if (done !== null) {
+        invalidateDir(sessionId, remoteDirname(path))
+        await get().refreshRemote()
+      }
+    } finally {
+      get().setPathBusy(sessionId, path, false)
     }
   },
 
   chmodRemote: async (path, mode) => {
     const sessionId = get().sessionId
     if (!sessionId) return
-    const done = await call(window.api.sftp.chmod(sessionId, path, mode), {
-      errorTitle: tNow('files.ui.err.chmod')
-    })
-    if (done !== null) {
-      invalidateDir(sessionId, remoteDirname(path))
-      useToastStore
-        .getState()
-        .push({ kind: 'success', title: tNow('files.ui.chmodUpdated', { mode: mode.toString(8) }) })
-      await get().refreshRemote()
+    if (get().busyPaths.includes(busyPathKey(sessionId, path))) return
+    get().setPathBusy(sessionId, path, true)
+    try {
+      const done = await call(window.api.sftp.chmod(sessionId, path, mode), {
+        errorTitle: tNow('files.ui.err.chmod')
+      })
+      if (done !== null) {
+        invalidateDir(sessionId, remoteDirname(path))
+        useToastStore
+          .getState()
+          .push({
+            kind: 'success',
+            title: tNow('files.ui.chmodUpdated', { mode: mode.toString(8) })
+          })
+        await get().refreshRemote()
+      }
+    } finally {
+      get().setPathBusy(sessionId, path, false)
     }
   },
 
@@ -989,4 +1114,19 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
  * id 复用后残留的 'shell' 会让新会话一上线就顶着兼容角标。
  * 这里只接管 close 清理，sftp→firmware 的业务依赖保持不变。
  */
-onSessionClosed((sessionId) => useSftpStore.getState().clearMode(sessionId))
+onSessionClosed((sessionId) => {
+  const state = useSftpStore.getState()
+  state.clearMode(sessionId)
+  /*
+   * 会话在打开文件或删除目录途中被直接关掉：迟到的 IPC 回包可能永远不来，
+   * 必须立刻解掉属于该会话的占位与行锁。否则重连复用会话 id 后，
+   * 同名路径会一上线就顶着「打开中 / 删除中」。
+   */
+  if (state.openingEditor?.sessionId === sessionId) state.cancelOpeningEditor()
+  const prefix = `${sessionId}:`
+  if (state.busyPaths.some((key) => key.startsWith(prefix))) {
+    useSftpStore.setState((s) => ({
+      busyPaths: s.busyPaths.filter((key) => !key.startsWith(prefix))
+    }))
+  }
+})

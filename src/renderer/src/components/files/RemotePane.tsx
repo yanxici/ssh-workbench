@@ -15,7 +15,7 @@ import {
   Trash2
 } from 'lucide-react'
 import type { RemoteFile } from '@shared/types'
-import { useSftpStore } from '@/stores/sftpStore'
+import { busyPathKey, useSftpStore } from '@/stores/sftpStore'
 import { cn, formatBytes, formatTime, parseOctalMode, remoteDirname } from '@/lib/utils'
 import {
   ConfirmDialog,
@@ -51,6 +51,8 @@ export function RemotePane(): React.JSX.Element {
   const uploadFolder = useSftpStore((s) => s.uploadFolder)
   const chmod = useSftpStore((s) => s.chmodRemote)
   const openEditor = useSftpStore((s) => s.openEditor)
+  const openingEditor = useSftpStore((s) => s.openingEditor)
+  const busyPaths = useSftpStore((s) => s.busyPaths)
 
   const [pathInput, setPathInput] = useState(dir)
   const [dialog, setDialog] = useState<{ kind: 'mkdir' | 'rename' | 'chmod'; target?: string } | null>(
@@ -68,6 +70,8 @@ export function RemotePane(): React.JSX.Element {
    * Set 化之后每行 O(1)，整体降到 O(n)。
    */
   const selSet = useMemo(() => new Set(sel), [sel])
+  /* 行级忙碌态：删除/改名/改权限在途，或文件正在被打开 */
+  const busySet = useMemo(() => new Set(busyPaths), [busyPaths])
 
   /*
    * 渲染截断：5000 项的目录一次性铺开 DOM，光节点创建就够卡。
@@ -108,11 +112,14 @@ export function RemotePane(): React.JSX.Element {
   const menuItems = (path: string): MenuEntry[] => {
     const f = files.find((x) => x.path === path)
     const targets = selSet.has(path) ? sel : [path]
+    const locked =
+      busySet.has(busyPathKey(sessionId ?? '', path)) ||
+      (openingEditor?.sessionId === sessionId && openingEditor?.path === path)
     return [
       {
         label: t('files.ui.edit'),
         icon: <Pencil size={12} />,
-        disabled: !f || f.type === 'directory',
+        disabled: !f || f.type === 'directory' || locked,
         onClick: () => void openEditor(sessionId, path)
       },
       {
@@ -127,13 +134,13 @@ export function RemotePane(): React.JSX.Element {
       },
       {
         label: t('files.ui.rename'),
-        disabled: targets.length !== 1,
+        disabled: targets.length !== 1 || locked,
         onClick: () => setDialog({ kind: 'rename', target: path })
       },
       {
         label: t('files.ui.chmod'),
         icon: <ShieldCheck size={12} />,
-        disabled: !f,
+        disabled: !f || locked,
         onClick: () => setDialog({ kind: 'chmod', target: path })
       },
       {
@@ -141,6 +148,7 @@ export function RemotePane(): React.JSX.Element {
         icon: <Trash2 size={12} />,
         danger: true,
         separatorBefore: true,
+        disabled: locked,
         onClick: () => {
           if (f) setPendingDelete(f)
         }
@@ -228,6 +236,9 @@ export function RemotePane(): React.JSX.Element {
           {vrow.getVirtualItems().map((vi) => {
             const f = files[vi.index]
             if (!f) return null
+            const isOpening =
+              openingEditor?.sessionId === sessionId && openingEditor?.path === f.path
+            const isBusy = busySet.has(busyPathKey(sessionId ?? '', f.path)) || isOpening
             return (
               <div
                 key={f.path}
@@ -239,8 +250,12 @@ export function RemotePane(): React.JSX.Element {
                   height: vi.size,
                   transform: `translateY(${vi.start}px)`
                 }}
-                draggable
+                draggable={!isBusy}
                 onDragStart={(e) => {
+                  if (isBusy) {
+                    e.preventDefault()
+                    return
+                  }
                   e.dataTransfer.setData(
                     'application/x-remote-paths',
                     JSON.stringify(selSet.has(f.path) ? sel : [f.path])
@@ -249,18 +264,28 @@ export function RemotePane(): React.JSX.Element {
                 }}
                 onClick={(e) => clickRow(f.path, e)}
                 onDoubleClick={() => {
+                  if (isBusy) return
                   if (f.type === 'directory') void nav(f.path)
                   else void openEditor(sessionId, f.path)
                 }}
-                onContextMenu={(e) => openMenu(e, f.path)}
+                onContextMenu={(e) => {
+                  if (isBusy) {
+                    e.preventDefault()
+                    return
+                  }
+                  openMenu(e, f.path)
+                }}
                 className={cn(
                   'flex h-full cursor-default items-center gap-2 rounded px-2 text-xs',
                   tokensOn && 'file-row-token-inner',
-                  selSet.has(f.path) ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60'
+                  selSet.has(f.path) ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60',
+                  isBusy && 'opacity-60'
                 )}
                 title={f.path}
               >
-                {f.type === 'directory' ? (
+                {isBusy ? (
+                  <Loader2 size={13} className="shrink-0 animate-spin text-ink-3" />
+                ) : f.type === 'directory' ? (
                   <Folder size={13} className="shrink-0 text-accent/80" />
                 ) : f.isLink ? (
                   <Link2 size={13} className="shrink-0 text-warning/80" />

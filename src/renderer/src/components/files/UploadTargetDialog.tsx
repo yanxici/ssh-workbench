@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Folder, FolderPlus, Loader2 } from 'lucide-react'
 import type { RemoteFile } from '@shared/types'
 import { Modal, PromptDialog } from '@/components/ui'
@@ -23,6 +23,7 @@ export function UploadTargetDialog({
   defaultDir,
   hint,
   busy,
+  resolvingDir,
   kind = 'file',
   onCancel,
   onConfirm
@@ -34,6 +35,8 @@ export function UploadTargetDialog({
   /** 额外说明（例如「已选 3 个本地文件」） */
   hint?: string
   busy?: boolean
+  /** 正在异步解析默认目录：列表区显示加载态，而不是「没有可靠目标目录」 */
+  resolvingDir?: boolean
   /** 确认后弹的是本地文件选择框还是文件夹选择框 */
   kind?: 'file' | 'folder'
   onCancel: () => void
@@ -53,14 +56,35 @@ export function UploadTargetDialog({
    * 怀疑跳过判断出错时能整份重传，不必去删远端文件。
    */
   const [force, setForce] = useState(false)
+  /*
+   * 用户是否已经手动改过落点（输入 / 浏览 / 新建 / 回主目录）。
+   * 默认目录是异步解析回来的：解析完成时如果用户已经自己选好，
+   * 结果只能留在后台，绝不能把输入框里的值盖回旧默认值。
+   */
+  const touchedRef = useRef(false)
+  const openedRef = useRef(false)
 
-  /* 每次打开都用最新的默认值重置（同一个组件实例会反复用） */
+  /*
+   * 每次打开先按进入时的默认值重置；打开期间 defaultDir 变化（异步解析完成）
+   * 只在用户没动过的时候补进来。用 openedRef 区分「刚打开」与「打开后收到结果」。
+   */
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      openedRef.current = false
+      return
+    }
+    if (!openedRef.current) {
+      openedRef.current = true
+      touchedRef.current = false
+      setDir(defaultDir)
+      setInput(defaultDir)
+      setError(null)
+      return
+    }
+    if (resolvingDir || touchedRef.current) return
     setDir(defaultDir)
     setInput(defaultDir)
-    setError(null)
-  }, [open, defaultDir])
+  }, [open, defaultDir, resolvingDir])
 
   useEffect(() => {
     setInput(dir)
@@ -93,6 +117,13 @@ export function UploadTargetDialog({
   }, [open, sessionId, dir])
 
   const normalized = normalizeRemoteDir(dir)
+  const inputTarget = normalizeRemoteDir(input)
+
+  /** 所有「用户主动选目录」的入口都走这里：标记已动过，异步结果不再覆盖 */
+  const pickDir = (next: string): void => {
+    touchedRef.current = true
+    setDir(next)
+  }
 
   const submit = (): void => {
     /*
@@ -119,13 +150,13 @@ export function UploadTargetDialog({
       setError(t('files.ui.uploadDlg.errEmpty'))
       return
     }
-    setDir(next)
+    pickDir(next)
   }
 
   const gotoHome = async (): Promise<void> => {
     const home = await call(window.api.sftp.home(sessionId), { silent: true })
     const next = normalizeRemoteDir(home)
-    if (next) setDir(next)
+    if (next) pickDir(next)
     else setError(t('files.ui.uploadDlg.errHome'))
   }
 
@@ -137,7 +168,7 @@ export function UploadTargetDialog({
     const done = await call(window.api.sftp.mkdir(sessionId, target), {
       errorTitle: t('files.ui.err.mkdir')
     })
-    if (done !== null) setDir(target)
+    if (done !== null) pickDir(target)
   }
 
   return (
@@ -152,8 +183,12 @@ export function UploadTargetDialog({
             <button className="btn" onClick={onCancel}>
               {t('files.ui.cancel')}
             </button>
-            <button className="btn btn-primary" disabled={busy} onClick={submit}>
-              {busy
+            <button
+              className="btn btn-primary"
+              disabled={busy || (resolvingDir && !inputTarget)}
+              onClick={submit}
+            >
+              {busy || (resolvingDir && !inputTarget)
                 ? t('files.ui.uploadDlg.preparing')
                 : kind === 'folder'
                   ? t('files.ui.uploadDlg.pickFolder')
@@ -170,7 +205,10 @@ export function UploadTargetDialog({
                 className="input selectable min-w-0 flex-1 font-mono"
                 value={input}
                 placeholder={t('files.ui.uploadDlg.targetPlaceholder')}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  touchedRef.current = true
+                  setInput(e.target.value)
+                }}
                 onKeyDown={(e) => {
                   if (isImeComposing(e)) return
                   if (e.key === 'Enter') goInput()
@@ -180,7 +218,7 @@ export function UploadTargetDialog({
                 className="btn-icon shrink-0"
                 title={t('files.ui.parentDir')}
                 disabled={!normalized}
-                onClick={() => setDir(remoteDirname(normalized || '/'))}
+                onClick={() => pickDir(remoteDirname(normalized || '/'))}
               >
                 <ArrowUp size={13} />
               </button>
@@ -225,9 +263,18 @@ export function UploadTargetDialog({
                 {normalized || t('files.ui.noDirSelected')}
               </span>
               {loading && <Loader2 size={11} className="animate-spin text-ink-3" />}
+              {!loading && resolvingDir && (
+                <Loader2 size={11} className="animate-spin text-ink-3" />
+              )}
             </div>
             <div className="scroll-thin max-h-[38vh] min-h-[96px] overflow-y-auto py-1">
-              {!normalized && (
+              {!normalized && resolvingDir && (
+                <div className="flex items-center gap-2 px-2 py-2 text-2xs text-ink-3">
+                  <Loader2 size={11} className="animate-spin" />
+                  {t('files.ui.uploadDlg.resolvingDir')}
+                </div>
+              )}
+              {!normalized && !resolvingDir && (
                 <div className="px-2 py-2 text-2xs text-ink-3">
                   {t('files.ui.uploadDlg.needTargetHint')}
                 </div>
@@ -248,7 +295,7 @@ export function UploadTargetDialog({
                     'transition-colors duration-150 hover:bg-hover'
                   )}
                   title={d.path}
-                  onClick={() => setDir(d.path)}
+                  onClick={() => pickDir(d.path)}
                 >
                   <Folder size={12} className="shrink-0 text-ink-3" />
                   <span className="truncate">{d.name}</span>

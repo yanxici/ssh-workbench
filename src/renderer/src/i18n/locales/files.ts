@@ -31,6 +31,7 @@ export const zhFiles = {
   'files.ui.readFailed': '读取失败',
   'files.ui.readRowFailed': '读取失败：{error}',
   'files.ui.expandMore': '还有 {count} 项，点击展开全部',
+  'files.ui.openingFile': '正在打开 {name}…',
 
   'files.ui.err.mkdir': '新建文件夹失败',
   'files.ui.err.rename': '重命名失败',
@@ -142,6 +143,7 @@ export const zhFiles = {
   'files.ui.uploadDlg.titleFolder': '上传文件夹到远端目录',
   'files.ui.uploadDlg.titleFile': '上传到远端目录',
   'files.ui.uploadDlg.preparing': '正在准备…',
+  'files.ui.uploadDlg.resolvingDir': '正在确定默认目录…',
   'files.ui.uploadDlg.pickFolder': '选择文件夹并上传',
   'files.ui.uploadDlg.pickFile': '选择文件并上传',
   'files.ui.uploadDlg.targetLabel': '目标目录',
@@ -284,6 +286,7 @@ export const enFiles: Record<keyof typeof zhFiles, string> = {
   'files.ui.readFailed': 'Read failed',
   'files.ui.readRowFailed': 'Failed to read: {error}',
   'files.ui.expandMore': '{count} more item(s) — click to show all',
+  'files.ui.openingFile': 'Opening {name}…',
 
   'files.ui.err.mkdir': 'Failed to create folder',
   'files.ui.err.rename': 'Failed to rename',
@@ -396,6 +399,7 @@ export const enFiles: Record<keyof typeof zhFiles, string> = {
   'files.ui.uploadDlg.titleFolder': 'Upload folder to remote',
   'files.ui.uploadDlg.titleFile': 'Upload to remote',
   'files.ui.uploadDlg.preparing': 'Preparing…',
+  'files.ui.uploadDlg.resolvingDir': 'Resolving default directory…',
   'files.ui.uploadDlg.pickFolder': 'Choose folder & upload',
   'files.ui.uploadDlg.pickFile': 'Choose files & upload',
   'files.ui.uploadDlg.targetLabel': 'Target directory',

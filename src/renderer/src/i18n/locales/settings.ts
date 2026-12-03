@@ -84,6 +84,9 @@ export const zhSettings = {
   'editor.searching': '搜索中…',
   'editor.largeFile': '大文件模式',
   'editor.loading': '正在构建编辑器…',
+  'editor.sftpChannel': '无压缩直读',
+  'editor.sftpChannelTitle':
+    '当前文件正在使用无压缩直读通道加载，大文件会比压缩传输慢一些',
   'editor.replaceLimit': '单次最多替换 {count} 处，已替换前面的匹配',
   'editor.closeFind': '关闭查找 (Esc)',
   'editor.wordWrap': '自动换行 (Alt+Z)',
@@ -615,6 +618,9 @@ export const enSettings: Record<keyof typeof zhSettings, string> = {
   'editor.searching': 'Searching…',
   'editor.largeFile': 'Large file mode',
   'editor.loading': 'Preparing editor…',
+  'editor.sftpChannel': 'Uncompressed read',
+  'editor.sftpChannelTitle':
+    'This file is loading through the uncompressed direct-read channel; large files are slower than compressed transfer.',
   'editor.replaceLimit': 'Replaced at most {count} matches in one pass',
   'editor.closeFind': 'Close find (Esc)',
   'editor.wordWrap': 'Word wrap (Alt+Z)',

@@ -1545,6 +1545,18 @@ export function RemoteEditor({
                 })
               : t('editor.loadError')}
           </span>
+          {/*
+            * 无压缩直读兼容通道的轻提示：只在 sftp 模式出现，
+            * 一行 h-7 内不改变工具栏高度，也不抢进度文字的主位。
+            */}
+          {loading && readMode === 'sftp' && (
+            <span
+              className="shrink-0 text-3xs text-ink-3/70"
+              title={t('editor.sftpChannelTitle')}
+            >
+              {t('editor.sftpChannel')}
+            </span>
+          )}
           {loading && (
             <span className="h-1 w-28 shrink-0 overflow-hidden rounded-full bg-edge">
               <span

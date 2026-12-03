@@ -36,6 +36,8 @@ export const zhPanels = {
   // SessionLogsPanel
   'panel.logs.exportError': '导出失败',
   'panel.logs.exported': '已导出会话日志',
+  'panel.logs.exporting': '导出中…',
+  'panel.logs.playerLoading': '正在加载回放器…',
   'panel.logs.title': '会话日志',
   'panel.logs.openDir': '打开日志目录',
   'panel.logs.refresh': '刷新',
@@ -296,6 +298,7 @@ export const zhPanels = {
   'panel.backup.selectDevice': '选择一台在线设备…',
   'panel.backup.diffing': '对比中…',
   'panel.backup.diffAll': '与设备对比全部',
+  'panel.backup.restoring': '还原中…',
   'panel.backup.restoreAll': '还原全部（{count}）',
   'panel.backup.noFiles': '这份备份里还没有文件。',
   'panel.backup.restoreTooltip': '把备份内容写回设备（原文件自动改名 .bak）',
@@ -686,6 +689,8 @@ export const enPanels: Record<keyof typeof zhPanels, string> = {
   // SessionLogsPanel
   'panel.logs.exportError': 'Export failed',
   'panel.logs.exported': 'Session log exported',
+  'panel.logs.exporting': 'Exporting…',
+  'panel.logs.playerLoading': 'Loading player…',
   'panel.logs.title': 'Session logs',
   'panel.logs.openDir': 'Open log folder',
   'panel.logs.refresh': 'Refresh',
@@ -950,6 +955,7 @@ export const enPanels: Record<keyof typeof zhPanels, string> = {
   'panel.backup.selectDevice': 'Select an online device…',
   'panel.backup.diffing': 'Comparing…',
   'panel.backup.diffAll': 'Diff all with device',
+  'panel.backup.restoring': 'Restoring…',
   'panel.backup.restoreAll': 'Restore all ({count})',
   'panel.backup.noFiles': 'No files in this backup.',
   'panel.backup.restoreTooltip': 'Write backup content to device (existing file saved as .bak)',

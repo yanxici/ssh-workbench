@@ -85,6 +85,8 @@ export function TabBar(): React.JSX.Element {
   const openTerminal = useSessionStore((s) => s.openTerminal)
   const openConnEditor = useUiStore((s) => s.openConnEditor)
   const editing = useSftpStore((s) => s.editing)
+  const openingEditor = useSftpStore((s) => s.openingEditor)
+  const cancelOpeningEditor = useSftpStore((s) => s.cancelOpeningEditor)
   const editorTabActive = useSftpStore((s) => s.editorTabActive)
   const editorDirty = useSftpStore((s) => s.editorDirty)
   const setEditorTabActive = useSftpStore((s) => s.setEditorTabActive)
@@ -604,6 +606,35 @@ export function TabBar(): React.JSX.Element {
                 }}
               >
                 <X size={12} />
+              </button>
+            </div>
+          </div>
+        )}
+        {/*
+          * 首开占位：还没有旧编辑器时，文件标签立刻出现，名字 + 转圈 + 取消。
+          * 有旧编辑器时不开第二个标签，主工作区的慢速占位负责反馈。
+          */}
+        {!editing && openingEditor?.slow && (
+          <div
+            data-tab-id="__editor_opening__"
+            className="no-drag flex h-full min-w-[136px] max-w-[220px] shrink-0 cursor-default select-none items-center px-0.5 py-1"
+            title={openingEditor.path}
+          >
+            <div className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-transparent bg-transparent px-2 text-xs text-ink-3">
+              <Loader2 size={11} className="shrink-0 animate-spin" />
+              <span className="min-w-0 flex-1 truncate">
+                {openingEditor.path.slice(openingEditor.path.lastIndexOf('/') + 1) ||
+                  openingEditor.path}
+              </span>
+              <button
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
+                title={t('files.ui.cancel')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  cancelOpeningEditor()
+                }}
+              >
+                <X size={11} />
               </button>
             </div>
           </div>

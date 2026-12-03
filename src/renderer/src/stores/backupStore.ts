@@ -25,6 +25,12 @@ interface BackupState {
   /** 每个文件的对比结果（path -> result） */
   diffs: Record<string, BackupDiffResult>
   diffAllRunning: boolean
+  /** 还原在途：期间禁止重入，按钮统一禁用 */
+  restoring: boolean
+  /** 本次正在还原的路径；行级按钮据此显示「还原中…」 */
+  restoringPaths: string[]
+  /** 本次还原属于哪份备份：切到另一份备份时，同名路径不能误显示“还原中” */
+  restoringBackupId: string | null
 
   createOpen: boolean
 
@@ -53,6 +59,9 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
   diffing: false,
   diffs: {},
   diffAllRunning: false,
+  restoring: false,
+  restoringPaths: [],
+  restoringBackupId: null,
 
   createOpen: false,
 
@@ -148,6 +157,8 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
   },
 
   restore: async (paths) => {
+    // 防重入：一个还原还没结束就再点，会把同一批文件写两遍
+    if (get().restoring) return
     const { selectedId, compareSessionId } = get()
     /*
      * 目标会话必须是「此刻仍连着」的那一个。
@@ -161,31 +172,38 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
       useToastStore.getState().push({ kind: 'warning', title: tNow('panel.backup.needRestoreSession') })
       return
     }
-    const res = await call(window.api.backups.restore(selectedId, target.id, paths), {
-      errorTitle: tNow('panel.backup.restoreError')
-    })
-    if (res) {
-      useToastStore.getState().push(
-        res.failed.length === 0
-          ? {
-              kind: 'success',
-              title: tNow('panel.backup.restoredOk', { count: res.restored }),
-              detail: tNow('panel.backup.restoredOkDetail')
-            }
-          : {
-              kind: 'warning',
-              title: tNow('panel.backup.restoredPartial', {
-                ok: res.restored,
-                fail: res.failed.length
-              }),
-              detail: res.failed
-                .map((f) => tNow('panel.backup.restoredFailLine', { path: f.path, error: f.error }))
-                .join('\n')
-            }
-      )
-      // 还原后刷新差异视图
-      const { diffPath } = get()
-      if (diffPath) void get().runDiff(diffPath)
+    set({ restoring: true, restoringPaths: paths, restoringBackupId: selectedId })
+    try {
+      const res = await call(window.api.backups.restore(selectedId, target.id, paths), {
+        errorTitle: tNow('panel.backup.restoreError')
+      })
+      if (res) {
+        useToastStore.getState().push(
+          res.failed.length === 0
+            ? {
+                kind: 'success',
+                title: tNow('panel.backup.restoredOk', { count: res.restored }),
+                detail: tNow('panel.backup.restoredOkDetail')
+              }
+            : {
+                kind: 'warning',
+                title: tNow('panel.backup.restoredPartial', {
+                  ok: res.restored,
+                  fail: res.failed.length
+                }),
+                detail: res.failed
+                  .map((f) =>
+                    tNow('panel.backup.restoredFailLine', { path: f.path, error: f.error })
+                  )
+                  .join('\n')
+              }
+        )
+        // 还原后刷新差异视图
+        const { diffPath } = get()
+        if (diffPath) void get().runDiff(diffPath)
+      }
+    } finally {
+      set({ restoring: false, restoringPaths: [], restoringBackupId: null })
     }
   },
 

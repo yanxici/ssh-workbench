@@ -1,6 +1,15 @@
 import type * as React from 'react'
-import { Suspense, lazy, useEffect, useState } from 'react'
-import { Download, FolderOpen, Play, RefreshCw, ScrollText, Search, Trash2 } from 'lucide-react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import {
+  Download,
+  FolderOpen,
+  Loader2,
+  Play,
+  RefreshCw,
+  ScrollText,
+  Search,
+  Trash2
+} from 'lucide-react'
 import type { SessionLogFile } from '@shared/types'
 import { useI18n } from '@/i18n'
 import { call } from '@/lib/ipc'
@@ -36,6 +45,13 @@ export function SessionLogsPanel(): React.JSX.Element {
   const [keyword, setKeyword] = useState('')
   const [playing, setPlaying] = useState<SessionLogFile | null>(null)
   const [pendingDelete, setPendingDelete] = useState<SessionLogFile | null>(null)
+  /** 正在导出的日志路径：行级按钮显示转圈，期间不再弹第二个系统保存框 */
+  const [exportingPath, setExportingPath] = useState<string | null>(null)
+  /*
+   * 用 ref 同步挡连点：setState 要等下一次渲染，两次极快的点击可能都看到
+   * exportingPath === null，各弹一个系统保存框。
+   */
+  const exportingRef = useRef(false)
 
   const reload = async (): Promise<void> => {
     setLoading(true)
@@ -52,15 +68,23 @@ export function SessionLogsPanel(): React.JSX.Element {
   const filtered = kw ? logs.filter((l) => l.name.toLowerCase().includes(kw)) : logs
 
   const exportLog = async (log: SessionLogFile): Promise<void> => {
-    const res = await call(window.api.logs.exportOne(log.path), {
-      errorTitle: t('panel.logs.exportError')
-    })
-    if (res && !res.canceled) {
-      useToastStore.getState().push({
-        kind: 'success',
-        title: t('panel.logs.exported'),
-        detail: res.path
+    if (exportingRef.current) return
+    exportingRef.current = true
+    setExportingPath(log.path)
+    try {
+      const res = await call(window.api.logs.exportOne(log.path), {
+        errorTitle: t('panel.logs.exportError')
       })
+      if (res && !res.canceled) {
+        useToastStore.getState().push({
+          kind: 'success',
+          title: t('panel.logs.exported'),
+          detail: res.path
+        })
+      }
+    } finally {
+      exportingRef.current = false
+      setExportingPath(null)
     }
   }
 
@@ -157,15 +181,27 @@ export function SessionLogsPanel(): React.JSX.Element {
                   </button>
                 )}
                 <button
-                  className="btn-icon h-5 w-5 opacity-0 group-hover:opacity-100"
+                  className={cn(
+                    'btn-icon h-5 w-5',
+                    exportingPath === log.path
+                      ? 'opacity-100'
+                      : 'opacity-0 group-hover:opacity-100'
+                  )}
                   title={
-                    log.format === 'log'
-                      ? t('panel.logs.exportTextTitle')
-                      : t('panel.logs.exportCastTitle')
+                    exportingPath === log.path
+                      ? t('panel.logs.exporting')
+                      : log.format === 'log'
+                        ? t('panel.logs.exportTextTitle')
+                        : t('panel.logs.exportCastTitle')
                   }
+                  disabled={exportingPath !== null}
                   onClick={() => void exportLog(log)}
                 >
-                  <Download size={11} />
+                  {exportingPath === log.path ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : (
+                    <Download size={11} />
+                  )}
                 </button>
                 <button
                   className="btn-icon h-5 w-5 opacity-0 hover:text-danger group-hover:opacity-100"
@@ -181,7 +217,16 @@ export function SessionLogsPanel(): React.JSX.Element {
       </div>
 
       {playing && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55">
+              <div className="flex items-center gap-2 rounded-md border border-edge bg-panel px-4 py-3 text-xs text-ink-3">
+                <Loader2 size={14} className="animate-spin" />
+                {t('panel.logs.playerLoading')}
+              </div>
+            </div>
+          }
+        >
           <LogPlayerDialog log={playing} onClose={() => setPlaying(null)} />
         </Suspense>
       )}

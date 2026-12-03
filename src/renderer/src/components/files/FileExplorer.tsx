@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import type { RemoteFile } from '@shared/types'
 import type { SessionUi } from '@/stores/sessionStore'
-import { useSftpStore } from '@/stores/sftpStore'
+import { busyPathKey, useSftpStore } from '@/stores/sftpStore'
 import { ShellModeBadge } from './ShellModeBadge'
 import { useToastStore } from '@/stores/toastStore'
 import { call } from '@/lib/ipc'
@@ -118,6 +118,9 @@ export function FileExplorer({
   const bumpTree = useSftpStore((s) => s.bumpTree)
   const syncMode = useSftpStore((s) => s.syncMode)
   const openEditor = useSftpStore((s) => s.openEditor)
+  const openingEditor = useSftpStore((s) => s.openingEditor)
+  const busyPaths = useSftpStore((s) => s.busyPaths)
+  const setPathBusy = useSftpStore((s) => s.setPathBusy)
   const downloadToStore = useSftpStore((s) => s.downloadTo)
   const downloadDefault = useSftpStore((s) => s.downloadToDefault)
   /* 展开状态在 effect 里也要读（不想因为它变化就整条 effect 重跑） */
@@ -134,6 +137,8 @@ export function FileExplorer({
 
   const sessionId = session?.id ?? null
   const connected = session?.status === 'connected'
+  /** 行级忙碌判定用 Set：busyPaths 通常只有 0-2 项，Set 化后每行 O(1) */
+  const busySet = useMemo(() => new Set(busyPaths), [busyPaths])
 
   /*
    * 切会话（或刚连上）时补一次通道模式拉取。
@@ -657,24 +662,36 @@ export function FileExplorer({
 
   const renameTo = async (target: RemoteFile, name: string): Promise<void> => {
     if (!sessionId) return
-    const done = await call(
-      window.api.sftp.rename(sessionId, target.path, remoteJoin(remoteDirname(target.path), name)),
-      { errorTitle: t('files.ui.err.rename') }
-    )
-    if (done !== null) bumpTree()
+    if (busySet.has(busyPathKey(sessionId, target.path))) return
+    setPathBusy(sessionId, target.path, true)
+    try {
+      const done = await call(
+        window.api.sftp.rename(sessionId, target.path, remoteJoin(remoteDirname(target.path), name)),
+        { errorTitle: t('files.ui.err.rename') }
+      )
+      if (done !== null) bumpTree()
+    } finally {
+      setPathBusy(sessionId, target.path, false)
+    }
   }
 
   const removeAt = async (target: RemoteFile): Promise<void> => {
     if (!sessionId) return
-    const ok = await call(window.api.sftp.remove(sessionId, target.path), {
-      errorTitle: t('files.ui.err.delete')
-    })
-    if (ok !== null) {
-      useToastStore.getState().push({
-        kind: 'success',
-        title: t('files.ui.toast.deletedItem', { name: target.name })
+    if (busySet.has(busyPathKey(sessionId, target.path))) return
+    setPathBusy(sessionId, target.path, true)
+    try {
+      const ok = await call(window.api.sftp.remove(sessionId, target.path), {
+        errorTitle: t('files.ui.err.delete')
       })
-      bumpTree()
+      if (ok !== null) {
+        useToastStore.getState().push({
+          kind: 'success',
+          title: t('files.ui.toast.deletedItem', { name: target.name })
+        })
+        bumpTree()
+      }
+    } finally {
+      setPathBusy(sessionId, target.path, false)
     }
   }
 
@@ -689,12 +706,18 @@ export function FileExplorer({
         ? target.path
         : remoteDirname(target.path)
       : currentDir
+    // 正在删除/改名/改权限（或正在被打开）的行不允许再派发操作
+    const locked = target
+      ? busySet.has(busyPathKey(sessionId ?? '', target.path)) ||
+        (openingEditor?.sessionId === sessionId && openingEditor?.path === target.path)
+      : false
     return [
       ...(target && target.type !== 'directory'
         ? [
             {
               label: t('files.ui.edit'),
               icon: <Pencil size={12} />,
+              disabled: locked,
               onClick: () => void openEditor(sessionId, target.path)
             }
           ]
@@ -742,13 +765,19 @@ export function FileExplorer({
       },
       ...(target
         ? [
-            { label: t('files.ui.rename'), separatorBefore: true, onClick: () => setDialog('rename') },
+            {
+              label: t('files.ui.rename'),
+              separatorBefore: true,
+              disabled: locked,
+              onClick: () => setDialog('rename')
+            },
             {
               label:
                 target.type === 'directory'
                   ? t('files.ui.explorer.deleteDir')
                   : t('files.ui.delete'),
               danger: true,
+              disabled: locked,
               onClick: () => setPendingDelete(target)
             }
           ]
@@ -1013,6 +1042,12 @@ export function FileExplorer({
             const isSel = selected === file.path
             /** 展开中：目录已展开但数据还没回来（批量补齐在途） */
             const isPending = isDir && isOpen && !subDirs.has(file.path)
+            /** 正在打开编辑器：第一段反馈，0ms 起转 */
+            const isOpening =
+              openingEditor?.sessionId === sessionId && openingEditor?.path === file.path
+            /** 删除/改名/改权限在途：行级锁，防止重复操作 */
+            const isBusy = busySet.has(busyPathKey(sessionId ?? '', file.path))
+            const rowLocked = isOpening || isBusy
             return (
               <div
                 key={file.path}
@@ -1029,11 +1064,13 @@ export function FileExplorer({
                 className={cn(
                   'file-row-cv group flex h-6 cursor-default items-center gap-1 pr-2 text-xs transition-colors duration-150',
                   'focus-visible:bg-hover focus-visible:outline-none',
-                  isSel ? 'bg-select text-ink' : 'text-ink-2 hover:bg-hover'
+                  isSel ? 'bg-select text-ink' : 'text-ink-2 hover:bg-hover',
+                  rowLocked && 'opacity-60'
                 )}
                 style={{ paddingLeft: 6 + depth * 12 }}
                 onClick={() => setSelected(file.path)}
                 onKeyDown={(e) => {
+                  if (rowLocked) return
                   /*
                    * Enter：目录则展开/收起，文件则打开编辑器。
                    * Delete：走现有确认框（不直接删，远端删除不可撤销）。
@@ -1052,12 +1089,17 @@ export function FileExplorer({
                   }
                 }}
                 onContextMenu={(e) => {
+                  if (rowLocked) {
+                    e.preventDefault()
+                    return
+                  }
                   // 先选中再开菜单：菜单项读的是同一个 target，避免右键后视觉选中不跟手
                   setSelected(file.path)
                   setMenuTarget(file)
                   openMenu(e, file)
                 }}
                 onDoubleClick={() => {
+                  if (rowLocked) return
                   if (isDir) {
                     /*
                      * 双击 = 进入该目录，而进入目录会清空 openDirs（见 goto）。
@@ -1079,6 +1121,7 @@ export function FileExplorer({
                 ) : isDir ? (
                   <button
                     className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-3 hover:text-ink"
+                    disabled={rowLocked}
                     onClick={(e) => {
                       e.stopPropagation()
                       toggleDir(file.path)
@@ -1093,7 +1136,9 @@ export function FileExplorer({
                   <span className="h-4 w-4 shrink-0" />
                 )}
 
-                {isDir ? (
+                {rowLocked ? (
+                  <Loader2 size={13} className="shrink-0 animate-spin text-ink-3" />
+                ) : isDir ? (
                   <Folder size={13} className={cn('shrink-0', isSel ? 'text-accent' : 'text-ink-3')} />
                 ) : (
                   <FileIcon size={13} className="shrink-0 text-ink-3" />
