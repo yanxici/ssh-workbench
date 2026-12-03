@@ -164,8 +164,12 @@ async function openTabMenu(p, tabIndex) {
   const r = await p.evaluate(TAB_RECT(tabIndex || 0))
   if (!r) return { ok: false, why: 'no-tab' }
   await mouseClick(p, r.x, r.y, 'right')
-  await sleep(350)
-  const menu = await p.evaluate(MENU_OWNER)
+  let menu = { menu: false }
+  for (let i = 0; i < 10; i++) {
+    await sleep(100)
+    menu = await p.evaluate(MENU_OWNER)
+    if (menu.menu) break
+  }
   return { ok: !!menu.menu, rect: r, owner: menu }
 }
 

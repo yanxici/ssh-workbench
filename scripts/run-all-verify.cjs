@@ -111,6 +111,9 @@ const EXCLUSIVE_SERIAL = new Set([
   'verify-icon-bundle.cjs',
   'verify-clipboard.cjs',
   'verify-notify-e2e.cjs',
+  // ContextMenu 监听 window.blur 自动关闭，与其他 Electron 窗口并发启动时会因前台焦点被抢导致右键菜单意外关闭
+  'verify-tabmenu-e2e.cjs',
+  'verify-split-e2e.cjs',
   // 对面板切换耗时（<=100ms 空白 / <=700ms 内容）有严格毫秒阈值，避免与重型 Electron 测试并发争抢 CPU
   'verify-panel-switch.cjs',
   ...NEEDS_INTERACTIVE_DESKTOP
