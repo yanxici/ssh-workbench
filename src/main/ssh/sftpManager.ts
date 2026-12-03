@@ -16,6 +16,7 @@ import type { StreamTextDecoder } from './textEncoding'
 import type {
   RemoteFile,
   RemoteText,
+  RemoteTextReadMode,
   RemoteTextStreamChunk,
   RemoteTextStreamStart,
   SftpBackendMode,
@@ -147,6 +148,30 @@ const EDIT_GZIP_FIRST_BYTES = 32 * 1024
 /** 已有明文但产量很慢时，最多再等这么久就返回首帧 */
 const EDIT_GZIP_FIRST_SETTLE_MS = 120
 const EDIT_GZIP_STDERR_MAX = 8 * 1024
+/** 通道瞬间占满（Channel open failure）时短退避重试一次，不立即放弃 gzip */
+const EDIT_GZIP_RETRY_DELAY_MS = 120
+/** 连续超限次数达到该阈值（中间没有任何 gzip 成功）才对该会话禁用 gzip */
+const GZIP_CONSECUTIVE_TIMEOUT_DISABLE = 3
+
+function isTransientChannelOpenError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err)
+  return /channel open failure|no free channels/i.test(msg)
+}
+
+function isPermanentGzipUnavailableError(err: unknown): boolean {
+  if (isTransientChannelOpenError(err)) return false
+  const msg = err instanceof Error ? err.message : String(err)
+  if (/远端输出不是 gzip 流/.test(msg)) return true
+  if (/远端 gzip 退出码 (?:126|127)\b/.test(msg)) return true
+  if (
+    /远端 gzip 退出码 \d+.*(?:not found|not recognized|command not found|illegal option|unrecognized option|invalid option|unknown option|usage:)/i.test(
+      msg
+    )
+  ) {
+    return true
+  }
+  return /exec denied|unable to execute|exec request failed/i.test(msg)
+}
 /**
  * 远端 gzip 命令要经过远端 shell，而 SFTP 路径本身允许这些字符。
  *
@@ -476,6 +501,9 @@ interface ReadPrefetch {
 
 interface ReadStreamBase {
   sessionId: string
+  path: string
+  startedAt: number
+  chunks: number
   size: number
   /** 渲染层已取消/切换文件；后台预读必须停止发起新请求 */
   cancelled: boolean
@@ -912,6 +940,7 @@ class GzipTextReader {
   private header = Buffer.alloc(0)
   private headerChecked = false
   private stderr = ''
+  private wireBytes = 0
   /** 最后一次收到压缩数据的时刻；首包之后的空闲超时从这里起算 */
   private lastActivityAt = Date.now()
   /** 第一批明文解出的时刻；首帧低延迟返回从这里起算 */
@@ -920,6 +949,7 @@ class GzipTextReader {
   private readonly onData = (chunk: Buffer): void => {
     if (this.cancelled || this.failure || chunk.length === 0) return
     this.lastActivityAt = Date.now()
+    this.wireBytes += chunk.length
     if (!this.headerChecked) {
       const need = 2 - this.header.length
       this.header = Buffer.concat([this.header, chunk.subarray(0, Math.min(need, chunk.length))])
@@ -1054,6 +1084,10 @@ class GzipTextReader {
     return { buf, eof: this.eof && this.plainBytes === 0 }
   }
 
+  getWireBytes(): number {
+    return this.wireBytes
+  }
+
   cancel(): void {
     if (this.cancelled) return
     this.cancelled = true
@@ -1064,7 +1098,18 @@ class GzipTextReader {
     this.compressedChunks.length = 0
     this.compressedBytes = 0
     /*
-     * 先让远端 gzip 收到 TERM，再结束通道。直接 close 只关本地这一端，
+     * 取消时保持暂停态而不调用 resume()：在 close() 前 resume() 会触发
+     * ssh2 Channel._read() 发出 windowAdjust() 反向扩窗，且流处于 flowing 模式时
+     * outgoing.state === 'closing' 期间仍可能继续消耗远端流量。
+     */
+    this.paused = true
+    try {
+      this.channel.pause()
+    } catch {
+      /* ignore */
+    }
+    /*
+     * 先让远端 gzip 收到 TERM，再立即 close 通道并收尾销毁。直接 close 只关本地这一端，
      * 远端进程可能继续写一个已经没人读的管道，断连时留下孤儿。
      */
     try {
@@ -1072,21 +1117,13 @@ class GzipTextReader {
     } catch {
       /* 通道已关闭或服务端不支持 signal */
     }
-    if (this.paused) {
-      this.paused = false
-      try {
-        this.channel.resume()
-      } catch {
-        /* ignore */
-      }
-    }
     try {
-      this.channel.end()
+      this.channel.close()
     } catch {
       /* ignore */
     }
     try {
-      this.channel.close()
+      this.channel.end()
     } catch {
       /* ignore */
     }
@@ -1593,6 +1630,8 @@ interface SftpManagerOptions {
   gzipIdleTimeoutMs?: number
   /** 等待 client.exec 回调的上限（测试可注入更短值） */
   gzipExecTimeoutMs?: number
+  /** 通道瞬时占满时重试 gzip 的退避时间（测试可注入更短值） */
+  gzipRetryDelayMs?: number
 }
 
 /** 导出类供回归脚本驱动（生产只使用下方的单例） */
@@ -1657,15 +1696,21 @@ export class SftpManager {
   private onMode: ((e: SftpModeEvent) => void) | null = null
   private readonly gzipIdleTimeoutMs: number
   private readonly gzipExecTimeoutMs: number
+  private readonly gzipRetryDelayMs: number
   /**
-   * 已确认远端不支持 gzip 的会话。无 gzip / 非 1f8b / exec 失败或超时
-   * 触发过一次回退后，同会话后续大文件直接走 SFTP，不再重复等超时。
+   * 已确认远端不支持 gzip 的会话。只在确认永久不可用或连续多次超时后
+   * 禁用，避免偶发 Channel open failure / 短时抖动把整条会话永久打回 SFTP。
    */
   private readonly gzipDisabledSessions = new Set<string>()
+  /** 连续 gzip 超时计数：只要成功打开一次就清零 */
+  private readonly gzipConsecutiveTimeouts = new Map<string, number>()
+  /** 正在执行 beginReadText（尚未进入 readStreams）的会话引用计数 */
+  private readonly openingReadStreams = new Map<string, number>()
 
   constructor(options: SftpManagerOptions = {}) {
     this.gzipIdleTimeoutMs = options.gzipIdleTimeoutMs ?? CHUNK_TIMEOUT_MS
     this.gzipExecTimeoutMs = options.gzipExecTimeoutMs ?? EDIT_GZIP_EXEC_TIMEOUT_MS
+    this.gzipRetryDelayMs = options.gzipRetryDelayMs ?? EDIT_GZIP_RETRY_DELAY_MS
   }
 
   setProgressHandler(handler: ProgressHandler): void {
@@ -1760,6 +1805,15 @@ export class SftpManager {
     return true
   }
 
+  /** 当前会话是否正在打开或流式拉取编辑器大文件（用于让后台探针让路） */
+  hasActiveReadStream(sessionId: string): boolean {
+    if ((this.openingReadStreams.get(sessionId) ?? 0) > 0) return true
+    for (const stream of this.readStreams.values()) {
+      if (stream.sessionId === sessionId) return true
+    }
+    return false
+  }
+
   /** 是否还有任务在跑（供测试/诊断使用） */
   hasActiveTransfers(): boolean {
     return this.controls.size > 0
@@ -1801,6 +1855,7 @@ export class SftpManager {
     this.sessionModes.delete(sessionId)
     this.pendingMode.delete(sessionId)
     this.gzipDisabledSessions.delete(sessionId)
+    this.gzipConsecutiveTimeouts.delete(sessionId)
     const wrapper = this.wrappers.get(sessionId)
     if (!wrapper) return
     this.wrappers.delete(sessionId)
@@ -2295,162 +2350,263 @@ export class SftpManager {
    * 剩余字节由渲染层按需拉取，用户不用盯着空白等完整文件。
    */
   async beginReadText(sessionId: string, path: string): Promise<RemoteTextStreamStart> {
-    if ((await this.resolveBackend(sessionId)) === 'shell') {
-      const read = await shellReadText(
-        await this.shellClient(sessionId),
-        path,
-        detectTextEncoding,
-        EDIT_SIZE_LIMIT,
-        EDIT_WRITE_TIMEOUT_MS
-      )
-      const size = Buffer.byteLength(read.content, 'utf8')
-      return {
-        streamId: null,
-        size,
-        encoding: read.encoding,
-        content: read.content,
-        received: size,
-        done: true
-      }
-    }
-
-    const sftp = await this.getSftp(sessionId)
-    const st = await pLstat(sftp, path)
-    let size = st.size
-    if (st.isSymbolicLink()) {
-      const target = await pStat(sftp, path)
-      size = target.size
-    }
-    if (size > EDIT_SIZE_LIMIT) {
-      throw new Error(
-        `文件过大（${(size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 32 MB）`
+    const timing = process.env.SWB_EDITOR_TIMING === '1'
+    const t0 = performance.now()
+    const logBegin = (mode: RemoteTextReadMode, size: number, lstatMs: number, gzipMs: number, fallback?: string): void => {
+      if (!timing) return
+      const extra = fallback ? ` fallback=${fallback}` : ''
+      console.log(
+        `[editor-begin] mode=${mode} size=${size} lstat=${Math.round(lstatMs)}ms ` +
+          `gzip=${Math.round(gzipMs)}ms total=${Math.round(performance.now() - t0)}ms${extra} path=${path}`
       )
     }
 
-    if (size <= EDIT_STREAM_THRESHOLD) {
-      const buf = await pReadFile(sftp, path).catch((err: unknown) => {
-        throw new Error(`读取失败：${err instanceof Error ? err.message : String(err)}`)
-      })
-      if (
-        buf.includes(0) &&
-        !(buf[0] === 0xff && buf[1] === 0xfe) &&
-        !(buf[0] === 0xfe && buf[1] === 0xff)
-      ) {
-        throw new Error('该文件看起来是二进制文件，无法以文本方式编辑')
-      }
-      const decoded = detectTextEncoding(buf)
-      return {
-        streamId: null,
-        size,
-        encoding: decoded.encoding,
-        content: decoded.content,
-        received: buf.length,
-        done: true
-      }
-    }
-
-    /*
-     * 大文件先尝试远端 gzip：19MB 文本日志通常能压到 3–5MB，且远端 `-1`
-     * 级别的 CPU 开销很低。任何首包异常（exec 失败 / 无 gzip / 2.5s 无输出 /
-     * 不是 1f8b 魔数）都静默回退下面的 SFTP 分块流，不改变用户可见行为。
-     */
-    const gzip = await this.tryOpenGzipText(sessionId, path, size)
-    if (gzip) {
-      if (gzip.eof) {
-        gzip.reader.cancel()
-        return {
-          streamId: null,
-          size,
-          encoding: gzip.encoding,
-          content: gzip.content + gzip.textDecoder.end(),
-          received: Math.min(size, gzip.first.length),
-          done: true
-        }
-      }
-      const streamId = randomUUID()
-      const state: GzipReadStreamState = {
-        kind: 'gzip',
-        sessionId,
-        size,
-        cancelled: false,
-        received: gzip.first.length,
-        textDecoder: gzip.textDecoder,
-        prefetch: null,
-        reader: gzip.reader
-      }
-      this.readStreams.set(streamId, state)
-      this.startPrefetch(state)
-      return {
-        streamId,
-        size,
-        encoding: gzip.encoding,
-        content: gzip.content,
-        received: gzip.first.length,
-        done: false
-      }
-    }
-
-    const handle = await pOpen(sftp, path, 'r')
+    this.openingReadStreams.set(sessionId, (this.openingReadStreams.get(sessionId) ?? 0) + 1)
     try {
-      const firstLength = Math.min(size, EDIT_STREAM_FIRST)
-      const first =
-        firstLength > 0
-          ? await readRemoteRangePipelined(sftp, handle, firstLength, 0)
-          : Buffer.alloc(0)
-      if (first.length === 0) {
-        void pClose(sftp, handle)
+      if ((await this.resolveBackend(sessionId)) === 'shell') {
+        const read = await shellReadText(
+          await this.shellClient(sessionId),
+          path,
+          detectTextEncoding,
+          EDIT_SIZE_LIMIT,
+          EDIT_WRITE_TIMEOUT_MS
+        )
+        const size = Buffer.byteLength(read.content, 'utf8')
+        logBegin('shell', size, 0, 0)
         return {
           streamId: null,
           size,
-          encoding: 'utf-8',
-          content: '',
-          received: 0,
-          done: true
+          encoding: read.encoding,
+          content: read.content,
+          received: size,
+          done: true,
+          mode: 'shell'
         }
       }
-      const decoded = decodeStreamStart(first)
-      if (first.length >= size) {
-        void pClose(sftp, handle)
+
+      const sftp = await this.getSftp(sessionId)
+      const tStatStart = performance.now()
+      const st = await pLstat(sftp, path)
+      let size = st.size
+      if (st.isSymbolicLink()) {
+        const target = await pStat(sftp, path)
+        size = target.size
+      }
+      const lstatMs = performance.now() - tStatStart
+      if (size > EDIT_SIZE_LIMIT) {
+        throw new Error(
+          `文件过大（${(size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 32 MB）`
+        )
+      }
+
+      if (size <= EDIT_STREAM_THRESHOLD) {
+        const buf = await pReadFile(sftp, path).catch((err: unknown) => {
+          throw new Error(`读取失败：${err instanceof Error ? err.message : String(err)}`)
+        })
+        if (
+          buf.includes(0) &&
+          !(buf[0] === 0xff && buf[1] === 0xfe) &&
+          !(buf[0] === 0xfe && buf[1] === 0xff)
+        ) {
+          throw new Error('该文件看起来是二进制文件，无法以文本方式编辑')
+        }
+        const decoded = detectTextEncoding(buf)
+        logBegin('small', size, lstatMs, 0)
         return {
           streamId: null,
           size,
           encoding: decoded.encoding,
-          content: decoded.content + decoded.decoder.end(),
-          received: first.length,
-          done: true
+          content: decoded.content,
+          received: buf.length,
+          done: true,
+          mode: 'small'
         }
       }
-      const streamId = randomUUID()
-      const state: SftpReadStreamState = {
-        kind: 'sftp',
-        sessionId,
-        sftp,
-        handle,
-        size,
-        cancelled: false,
-        offset: first.length,
-        received: first.length,
-        textDecoder: decoded.decoder,
-        prefetch: null
+
+      /*
+       * 大文件先尝试远端 gzip：19MB 文本日志通常能压到 3–5MB，且远端 `-1`
+       * 级别的 CPU 开销很低。任何首包异常（exec 失败 / 无 gzip / 超时 /
+       * 不是 1f8b 魔数）都静默回退下面的 SFTP 分块流，不改变用户可见行为。
+       */
+      const tGzipStart = performance.now()
+      const gzip = await this.tryOpenGzipText(sessionId, path, size)
+      const gzipMs = performance.now() - tGzipStart
+      if (gzip.ok) {
+        if (gzip.eof) {
+          gzip.reader.cancel()
+          logBegin('gzip', size, lstatMs, gzipMs)
+          return {
+            streamId: null,
+            size,
+            encoding: gzip.encoding,
+            content: gzip.content + gzip.textDecoder.end(),
+            received: Math.min(size, gzip.first.length),
+            done: true,
+            mode: 'gzip'
+          }
+        }
+        const streamId = randomUUID()
+        const state: GzipReadStreamState = {
+          kind: 'gzip',
+          sessionId,
+          path,
+          startedAt: t0,
+          chunks: 0,
+          size,
+          cancelled: false,
+          received: gzip.first.length,
+          textDecoder: gzip.textDecoder,
+          prefetch: null,
+          reader: gzip.reader
+        }
+        this.readStreams.set(streamId, state)
+        this.startPrefetch(state)
+        logBegin('gzip', size, lstatMs, gzipMs)
+        return {
+          streamId,
+          size,
+          encoding: gzip.encoding,
+          content: gzip.content,
+          received: gzip.first.length,
+          done: false,
+          mode: 'gzip'
+        }
       }
-      this.readStreams.set(streamId, state)
-      this.startPrefetch(state)
-      return {
-        streamId,
-        size,
-        encoding: decoded.encoding,
-        content: decoded.content,
-        received: first.length,
-        done: false
+
+      const handle = await pOpen(sftp, path, 'r')
+      try {
+        const firstLength = Math.min(size, EDIT_STREAM_FIRST)
+        const first =
+          firstLength > 0
+            ? await readRemoteRangePipelined(sftp, handle, firstLength, 0)
+            : Buffer.alloc(0)
+        if (first.length === 0) {
+          void pClose(sftp, handle)
+          logBegin('sftp', size, lstatMs, gzipMs, gzip.reason)
+          return {
+            streamId: null,
+            size,
+            encoding: 'utf-8',
+            content: '',
+            received: 0,
+            done: true,
+            mode: 'sftp',
+            fallbackReason: gzip.reason
+          }
+        }
+        const decoded = decodeStreamStart(first)
+        if (first.length >= size) {
+          void pClose(sftp, handle)
+          logBegin('sftp', size, lstatMs, gzipMs, gzip.reason)
+          return {
+            streamId: null,
+            size,
+            encoding: decoded.encoding,
+            content: decoded.content + decoded.decoder.end(),
+            received: first.length,
+            done: true,
+            mode: 'sftp',
+            fallbackReason: gzip.reason
+          }
+        }
+        const streamId = randomUUID()
+        const state: SftpReadStreamState = {
+          kind: 'sftp',
+          sessionId,
+          path,
+          startedAt: t0,
+          chunks: 0,
+          sftp,
+          handle,
+          size,
+          cancelled: false,
+          offset: first.length,
+          received: first.length,
+          textDecoder: decoded.decoder,
+          prefetch: null
+        }
+        this.readStreams.set(streamId, state)
+        this.startPrefetch(state)
+        logBegin('sftp', size, lstatMs, gzipMs, gzip.reason)
+        return {
+          streamId,
+          size,
+          encoding: decoded.encoding,
+          content: decoded.content,
+          received: first.length,
+          done: false,
+          mode: 'sftp',
+          fallbackReason: gzip.reason
+        }
+      } catch (err) {
+        await pClose(sftp, handle)
+        throw err
       }
-    } catch (err) {
-      await pClose(sftp, handle)
-      throw err
+    } finally {
+      const next = (this.openingReadStreams.get(sessionId) ?? 1) - 1
+      if (next <= 0) this.openingReadStreams.delete(sessionId)
+      else this.openingReadStreams.set(sessionId, next)
     }
   }
 
+  private openGzipExecChannel(client: Client, path: string): Promise<ClientChannel> {
+    return new Promise<ClientChannel>((resolve, reject) => {
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        reject(new Error('远端 gzip 启动超时'))
+      }, this.gzipExecTimeoutMs)
+      timer.unref?.()
+      try {
+        /*
+         * `exec` 让远端 shell 用 gzip 替换自身，不再多留一层中间 shell。
+         * 断连时信号直接落到 gzip，避免孤儿进程继续读一个已关闭的文件。
+         */
+        client.exec(`exec gzip -1 -c -- ${shQuote(path)}`, (err, ch) => {
+          if (settled) {
+            ch?.on('error', () => {})
+            try {
+              ch?.close()
+            } catch {
+              /* ignore */
+            }
+            try {
+              ch?.destroy()
+            } catch {
+              /* ignore */
+            }
+            return
+          }
+          settled = true
+          clearTimeout(timer)
+          if (err) {
+            ch?.on('error', () => {})
+            try {
+              ch?.close()
+            } catch {
+              /* ignore */
+            }
+            try {
+              ch?.destroy()
+            } catch {
+              /* ignore */
+            }
+            reject(err)
+          } else resolve(ch)
+        })
+      } catch (err) {
+        if (!settled) {
+          settled = true
+          clearTimeout(timer)
+          reject(err instanceof Error ? err : new Error(String(err)))
+        }
+      }
+    })
+  }
+
   /**
-   * 尝试建立远端 gzip 流。返回 null 表示静默回退 SFTP。
+   * 尝试建立远端 gzip 流。返回 ok:false 表示静默回退 SFTP，并附带原因代码。
    *
    * 这里不 catch 二进制文件错误：`decodeStreamStart` 的 NUL 拦截必须原样
    * 透给编辑器，回退 SFTP 只会把同一份二进制内容再读一遍。
@@ -2459,85 +2615,64 @@ export class SftpManager {
     sessionId: string,
     path: string,
     size: number
-  ): Promise<{
-    first: Buffer
-    encoding: TextEncoding
-    textDecoder: StreamTextDecoder
-    content: string
-    eof: boolean
-    reader: GzipTextReader
-  } | null> {
-    if (size <= EDIT_STREAM_THRESHOLD || size > EDIT_SIZE_LIMIT) return null
-    if (COMPRESSED_FILE_EXTENSIONS.has(extname(path).toLowerCase())) return null
-    if (GZIP_UNSAFE_PATH_CHARS.test(path)) return null
-    if (this.gzipDisabledSessions.has(sessionId)) return null
-
-    const client = sessionManager.getClient(sessionId)
-    if (!client) return null
-
-    const decoder = createGzipDecoder(EDIT_SIZE_LIMIT)
-    let channel: ClientChannel
-    try {
-      channel = await new Promise<ClientChannel>((resolve, reject) => {
-        let settled = false
-        const timer = setTimeout(() => {
-          if (settled) return
-          settled = true
-          reject(new Error('远端 gzip 启动超时'))
-        }, this.gzipExecTimeoutMs)
-        timer.unref?.()
-        try {
-          /*
-           * `exec` 让远端 shell 用 gzip 替换自身，不再多留一层中间 shell。
-           * 断连时信号直接落到 gzip，避免孤儿进程继续读一个已关闭的文件。
-           */
-          client.exec(`exec gzip -1 -c -- ${shQuote(path)}`, (err, ch) => {
-            if (settled) {
-              ch?.on('error', () => {})
-              try {
-                ch?.close()
-              } catch {
-                /* ignore */
-              }
-              try {
-                ch?.destroy()
-              } catch {
-                /* ignore */
-              }
-              return
-            }
-            settled = true
-            clearTimeout(timer)
-            if (err) {
-              ch?.on('error', () => {})
-              try {
-                ch?.close()
-              } catch {
-                /* ignore */
-              }
-              try {
-                ch?.destroy()
-              } catch {
-                /* ignore */
-              }
-              reject(err)
-            } else resolve(ch)
-          })
-        } catch (err) {
-          if (!settled) {
-            settled = true
-            clearTimeout(timer)
-            reject(err instanceof Error ? err : new Error(String(err)))
-          }
-        }
-      })
-    } catch {
-      this.gzipDisabledSessions.add(sessionId)
-      decoder.close()
-      return null
+  ): Promise<
+    | {
+        ok: true
+        first: Buffer
+        encoding: TextEncoding
+        textDecoder: StreamTextDecoder
+        content: string
+        eof: boolean
+        reader: GzipTextReader
+        execMs: number
+        firstMs: number
+      }
+    | { ok: false; reason: string }
+  > {
+    if (size <= EDIT_STREAM_THRESHOLD || size > EDIT_SIZE_LIMIT) {
+      return { ok: false, reason: 'size-out-of-range' }
+    }
+    if (COMPRESSED_FILE_EXTENSIONS.has(extname(path).toLowerCase())) {
+      return { ok: false, reason: 'compressed-ext' }
+    }
+    if (GZIP_UNSAFE_PATH_CHARS.test(path)) {
+      return { ok: false, reason: 'unsafe-path' }
+    }
+    if (this.gzipDisabledSessions.has(sessionId)) {
+      return { ok: false, reason: 'session-disabled' }
     }
 
+    const client = sessionManager.getClient(sessionId)
+    if (!client) return { ok: false, reason: 'no-client' }
+
+    const decoder = createGzipDecoder(EDIT_SIZE_LIMIT)
+    const execStarted = performance.now()
+    let channel: ClientChannel
+    try {
+      channel = await this.openGzipExecChannel(client, path)
+    } catch (firstErr) {
+      if (isTransientChannelOpenError(firstErr)) {
+        await sleep(this.gzipRetryDelayMs)
+        const retryClient = sessionManager.getClient(sessionId)
+        if (!retryClient) {
+          decoder.close()
+          return { ok: false, reason: 'no-client' }
+        }
+        try {
+          channel = await this.openGzipExecChannel(retryClient, path)
+        } catch (retryErr) {
+          decoder.close()
+          return { ok: false, reason: this.classifyGzipExecFailure(sessionId, retryErr) }
+        }
+      } else {
+        decoder.close()
+        return { ok: false, reason: this.classifyGzipExecFailure(sessionId, firstErr) }
+      }
+    }
+    const execMs = performance.now() - execStarted
+
     const reader = new GzipTextReader(channel, decoder, this.gzipIdleTimeoutMs)
+    const firstStarted = performance.now()
     try {
       const first = await reader.take(EDIT_STREAM_FIRST, EDIT_GZIP_FIRST_TIMEOUT_MS, {
         minBytes: EDIT_GZIP_FIRST_BYTES,
@@ -2545,24 +2680,61 @@ export class SftpManager {
       })
       if (first.buf.length === 0 && first.eof) {
         reader.cancel()
-        this.gzipDisabledSessions.add(sessionId)
-        return null
+        return { ok: false, reason: 'empty-eof' }
       }
       const decoded = decodeStreamStart(first.buf)
+      this.gzipConsecutiveTimeouts.delete(sessionId)
       return {
+        ok: true,
         first: first.buf,
         encoding: decoded.encoding,
         textDecoder: decoded.decoder,
         content: decoded.content,
         eof: first.eof,
-        reader
+        reader,
+        execMs,
+        firstMs: performance.now() - firstStarted
       }
     } catch (err) {
       reader.cancel()
       if (err instanceof Error && err.message.includes('二进制')) throw err
-      this.gzipDisabledSessions.add(sessionId)
-      return null
+      return { ok: false, reason: this.classifyGzipFirstFailure(sessionId, err) }
     }
+  }
+
+  private recordGzipTimeout(sessionId: string): void {
+    const count = (this.gzipConsecutiveTimeouts.get(sessionId) ?? 0) + 1
+    this.gzipConsecutiveTimeouts.set(sessionId, count)
+    if (count >= GZIP_CONSECUTIVE_TIMEOUT_DISABLE) {
+      this.gzipDisabledSessions.add(sessionId)
+    }
+  }
+
+  private classifyGzipExecFailure(sessionId: string, err: unknown): string {
+    if (isPermanentGzipUnavailableError(err)) {
+      this.gzipDisabledSessions.add(sessionId)
+      return 'exec-error'
+    }
+    if (isTransientChannelOpenError(err)) return 'exec-channel-busy'
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/启动超时/.test(msg)) {
+      this.recordGzipTimeout(sessionId)
+      return 'exec-timeout'
+    }
+    return 'exec-error'
+  }
+
+  private classifyGzipFirstFailure(sessionId: string, err: unknown): string {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (isPermanentGzipUnavailableError(err)) {
+      this.gzipDisabledSessions.add(sessionId)
+      return /不是 gzip 流/.test(msg) ? 'non-gzip' : 'gzip-missing'
+    }
+    if (/首包等待超时|链路中断/.test(msg)) {
+      this.recordGzipTimeout(sessionId)
+      return 'first-timeout'
+    }
+    return /退出码/.test(msg) ? 'gzip-exit' : 'first-error'
   }
 
   /**
@@ -2631,10 +2803,18 @@ export class SftpManager {
       }
       if (prefetched.buf.length === 0) {
         const content = state.textDecoder.end()
+        if (process.env.SWB_EDITOR_TIMING === '1') {
+          const wire = state.kind === 'gzip' ? state.reader.getWireBytes() : state.received
+          console.log(
+            `[editor-stream] mode=${state.kind} size=${state.size} wire=${wire} ` +
+              `chunks=${state.chunks} total=${Math.round(performance.now() - state.startedAt)}ms path=${state.path}`
+          )
+        }
         this.finishReadStream(streamId)
         return { content, received: state.received, done: true }
       }
 
+      state.chunks += 1
       if (state.kind === 'sftp') state.offset += prefetched.buf.length
       state.received = Math.min(state.size, state.received + prefetched.buf.length)
       const done =
@@ -2648,6 +2828,13 @@ export class SftpManager {
       let content = state.textDecoder.write(prefetched.buf)
       if (done) {
         content += state.textDecoder.end()
+        if (process.env.SWB_EDITOR_TIMING === '1') {
+          const wire = state.kind === 'gzip' ? state.reader.getWireBytes() : state.received
+          console.log(
+            `[editor-stream] mode=${state.kind} size=${state.size} wire=${wire} ` +
+              `chunks=${state.chunks} total=${Math.round(performance.now() - state.startedAt)}ms path=${state.path}`
+          )
+        }
         this.finishReadStream(streamId)
       }
       return { content, received: state.received, done }

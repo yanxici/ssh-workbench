@@ -153,7 +153,7 @@ async function encodingSuite() {
     return { encoding: start.encoding, out }
   })
   await both('二进制 NUL 明确报错', () => {
-    try {
+  try {
       N.decodeStreamStart(Buffer.from([1, 2, 0, 3]))
       return 'no-error'
     } catch (err) {
@@ -251,7 +251,7 @@ async function gzipSuite() {
       useNative(mode === 1)
       const decoder = N.createGzipDecoder(32 * 1024 * 1024)
       let message = ''
-      try {
+  try {
         for (let offset = 0; offset < compressed.length; offset += 4096) {
           await decoder.write(compressed.subarray(offset, offset + 4096))
         }
@@ -282,7 +282,7 @@ async function gzipSuite() {
     const decoder = N.createGzipDecoder(32 * 1024 * 1024)
     let where = 'none'
     let message = ''
-    try {
+  try {
       for (let offset = 0; offset < bomb.length; offset += 4096) {
         where = 'write'
         await decoder.write(bomb.subarray(offset, offset + 4096))
@@ -309,7 +309,7 @@ async function gzipSuite() {
     const decoder = N.createGzipDecoder(1024)
     decoder.close()
     let message = ''
-    try {
+  try {
       await decoder.write(Buffer.from([0x1f, 0x8b]))
     } catch (err) {
       message = err instanceof Error ? err.message : String(err)
@@ -338,7 +338,7 @@ async function gzipSuite() {
       where = 'finish'
       await decoder.finish()
     }
-    try {
+  try {
       await Promise.race([
         run(),
         sleep(1000).then(() => {
@@ -364,7 +364,7 @@ async function gzipSuite() {
     const decoder = N.createGzipDecoder(0x1_0000_0000)
     const out = []
     let message = ''
-    try {
+  try {
       out.push(await decoder.write(compressed))
       out.push(await decoder.finish())
     } catch (err) {
@@ -448,7 +448,7 @@ async function logIndexSuite() {
   })
   await both('非法正则明确报错', () => {
     const index = N.createLogIndex(Buffer.from(text))
-    try {
+  try {
       index.searchRegex('(', true, 10)
       return 'no-error'
     } catch (err) {
@@ -476,7 +476,7 @@ async function logIndexSuite() {
   {
     const index = N.createLogIndex(Buffer.from(text))
     let message = ''
-    try {
+  try {
       index.searchRegex('(?<=line) ', true, 10)
     } catch (err) {
       message = err instanceof Error ? err.message : String(err)
@@ -653,6 +653,15 @@ function makeFakeClient(data, mode, options = {}) {
       commands.push(command)
       if (mode === 'exec-error') {
         setTimeout(() => cb(new Error('exec denied'), null), 1)
+        return
+      }
+      if (mode === 'channel-open-always' || (mode === 'channel-open-once' && execCount === 1)) {
+        setTimeout(() => cb(new Error('(SSH) Channel open failure: open failed'), null), 1)
+        return
+      }
+      if (mode === 'exec-timeout-always' || (mode === 'exec-timeout-once' && execCount === 1)) {
+        // 模拟远端响应慢于 gzipExecTimeoutMs，同时保活事件循环以便 unref 超时定时器能如期触发
+        setTimeout(() => {}, options.execHangMs ?? 80)
         return
       }
       const ch = makeFakeChannel()
@@ -884,6 +893,7 @@ async function sftpStreamSuite() {
   const pathWithQuote = "/var/log/weird name's.log"
   const shq = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'"
 
+  const keepAlive = setInterval(() => {}, 1000)
   try {
     {
       const ctx = makeFakeClient(text, 'gzip')
@@ -969,7 +979,7 @@ async function sftpStreamSuite() {
       check('后续块静默前首块已正常返回', !first.done && first.received > 0)
       let message = ''
       const started = Date.now()
-      try {
+  try {
         for (;;) {
           const chunk = await mgr.readNextText(first.streamId)
           if (chunk.done) break
@@ -995,7 +1005,7 @@ async function sftpStreamSuite() {
       await sleep(140)
       let out = first.content
       let errMsg = ''
-      try {
+  try {
         if (!first.done) {
           for (;;) {
             const chunk = await mgr.readNextText(first.streamId)
@@ -1024,7 +1034,7 @@ async function sftpStreamSuite() {
         uncaught = err
       }
       process.on('uncaughtException', onUncaught)
-      try {
+  try {
         const ctx = makeFakeClient(text, 'late-channel', {
           execCallbackDelayMs: 80,
           execErrorDelayMs: 110
@@ -1050,7 +1060,7 @@ async function sftpStreamSuite() {
       const mgr = new SftpManager()
       const first = await mgr.beginReadText('s1', '/var/log/exit1.log')
       let message = ''
-      try {
+  try {
         for (;;) {
           const chunk = await mgr.readNextText(first.streamId)
           if (chunk.done) break
@@ -1071,7 +1081,7 @@ async function sftpStreamSuite() {
       const mgr = new SftpManager()
       const first = await mgr.beginReadText('s1', '/var/log/late-exit.log')
       let message = ''
-      try {
+  try {
         for (;;) {
           const chunk = await mgr.readNextText(first.streamId)
           if (chunk.done) break
@@ -1088,7 +1098,7 @@ async function sftpStreamSuite() {
       const mgr = new SftpManager()
       const first = await mgr.beginReadText('s1', '/var/log/truncated.log')
       let message = ''
-      try {
+  try {
         for (;;) {
           const chunk = await mgr.readNextText(first.streamId)
           if (chunk.done) break
@@ -1181,7 +1191,7 @@ async function sftpStreamSuite() {
       check('cancelReadText 立即关闭 exec 通道', ctx.channel.closeCalled)
       check('cancelReadText 释放 Rust 解码器堆缓冲', rustCloses > closesBefore)
       let message = ''
-      try {
+  try {
         await mgr.readNextText(first.streamId)
       } catch (err) {
         message = err instanceof Error ? err.message : String(err)
@@ -1227,6 +1237,14 @@ async function sftpStreamSuite() {
       const second = await loadAll(mgr, 's1', '/var/log/no-gzip-2.log')
       check('无 gzip 首次回退确实尝试过 exec', execAfterFirst === 1, `exec=${execAfterFirst}`)
       check('无 gzip 熔断后第二次 0 次 exec', ctx.execCount === 1, `exec=${ctx.execCount}`)
+      check(
+        '无 gzip 熔断后返回明确的模式与回退原因',
+        first.mode === 'sftp' &&
+          first.fallbackReason === 'gzip-missing' &&
+          second.mode === 'sftp' &&
+          second.fallbackReason === 'session-disabled',
+        `${first.mode}:${first.fallbackReason} -> ${second.mode}:${second.fallbackReason}`
+      )
       check(
         '无 gzip 熔断后第二次内容仍完整',
         Buffer.from(first.text, 'utf8').equals(text) &&
@@ -1294,7 +1312,198 @@ async function sftpStreamSuite() {
         `exec=${ctx.execCount} reads=${ctx.sftp.stats.reads}`
       )
     }
+
+    {
+      /*
+       * 取消暂停中的 gzip 流时，不能在 close() 前再调用 resume() 触发反向扩窗。
+       */
+      const bigText = Buffer.from('A'.repeat(10 * 1024 * 1024))
+      const ctx = makeFakeClient(bigText, 'gzip', { chunkSize: 16 * 1024, chunkDelay: 2 })
+      globalThis.__PORTIX_TEST_CLIENT__ = ctx.client
+      const mgr = new SftpManager()
+      const first = await mgr.beginReadText('s1', '/var/log/cancel-no-resume.log')
+      for (let i = 0; i < 30 && ctx.channel.pauseCount === 0; i += 1) await sleep(5)
+      const resumesBefore = ctx.channel.resumeCount
+      mgr.cancelReadText(first.streamId)
+      check('cancel 时已关闭底层 exec 通道', ctx.channel.closeCalled)
+      check(
+        'cancel 时不再在 close 前触发 channel.resume 扩窗',
+        ctx.channel.resumeCount === resumesBefore,
+        `before=${resumesBefore} after=${ctx.channel.resumeCount}`
+      )
+    }
+
+    {
+      /*
+       * 瞬时 Channel open failure 重试一次并保持 gzip；持久失败只降级本次，
+       * 不把整条会话永久拉黑。
+       */
+      const ctxOnce = makeFakeClient(text, 'channel-open-once')
+      globalThis.__PORTIX_TEST_CLIENT__ = ctxOnce.client
+      const mgr = new SftpManager({ gzipRetryDelayMs: 5 })
+      const outOnce = await loadAll(mgr, 's1', '/var/log/retry-once.log')
+      check(
+        '瞬时 Channel open failure 重试后保持 gzip 通道',
+        outOnce.mode === 'gzip' &&
+          ctxOnce.execCount === 2 &&
+          ctxOnce.sftp.stats.reads === 0 &&
+          Buffer.from(outOnce.text, 'utf8').equals(text),
+        `mode=${outOnce.mode} exec=${ctxOnce.execCount} reads=${ctxOnce.sftp.stats.reads}`
+      )
+
+      const ctxBusy = makeFakeClient(text, 'channel-open-always')
+      globalThis.__PORTIX_TEST_CLIENT__ = ctxBusy.client
+      const outBusy = await loadAll(mgr, 's1', '/var/log/channel-busy.log')
+      check(
+        '通道持续忙时仅本次回退 SFTP 并标明 exec-channel-busy',
+        outBusy.mode === 'sftp' &&
+          outBusy.fallbackReason === 'exec-channel-busy' &&
+          ctxBusy.execCount === 2,
+        `${outBusy.mode}:${outBusy.fallbackReason} exec=${ctxBusy.execCount}`
+      )
+
+      const ctxHealthy = makeFakeClient(text, 'gzip')
+      globalThis.__PORTIX_TEST_CLIENT__ = ctxHealthy.client
+      const outRecovered = await loadAll(mgr, 's1', '/var/log/recovered.log')
+      check(
+        'Channel open failure 回退不永久禁用会话，下一个文件恢复 gzip',
+        outRecovered.mode === 'gzip' &&
+          outRecovered.fallbackReason === undefined &&
+          ctxHealthy.sftp.stats.reads === 0,
+        `${outRecovered.mode}:${outRecovered.fallbackReason} reads=${ctxHealthy.sftp.stats.reads}`
+      )
+    }
+
+    {
+      /*
+       * 单次 exec 超时只降级本次；连续 3 次超时无任何成功才熔断会话。
+       */
+      const ctxTimeoutOnce = makeFakeClient(text, 'exec-timeout-once')
+      globalThis.__PORTIX_TEST_CLIENT__ = ctxTimeoutOnce.client
+      const mgr = new SftpManager({ gzipExecTimeoutMs: 20 })
+      const first = await loadAll(mgr, 's1', '/var/log/timeout-once.log')
+      const second = await loadAll(mgr, 's1', '/var/log/timeout-recovered.log')
+      check(
+        '单次 exec 超时只降级当前文件，下一个文件仍尝试并恢复 gzip',
+        first.mode === 'sftp' &&
+          first.fallbackReason === 'exec-timeout' &&
+          second.mode === 'gzip' &&
+          ctxTimeoutOnce.execCount === 2,
+        `${first.mode}:${first.fallbackReason} -> ${second.mode} exec=${ctxTimeoutOnce.execCount}`
+      )
+
+      const ctxTimeoutAlways = makeFakeClient(text, 'exec-timeout-always')
+      globalThis.__PORTIX_TEST_CLIENT__ = ctxTimeoutAlways.client
+      const r1 = await loadAll(mgr, 's2', '/var/log/t1.log')
+      const r2 = await loadAll(mgr, 's2', '/var/log/t2.log')
+      const r3 = await loadAll(mgr, 's2', '/var/log/t3.log')
+      const execBefore4 = ctxTimeoutAlways.execCount
+      const r4 = await loadAll(mgr, 's2', '/var/log/t4.log')
+      check(
+        '连续 3 次 exec 超时后第 4 次跳过 exec 并标记 session-disabled',
+        r1.fallbackReason === 'exec-timeout' &&
+          r2.fallbackReason === 'exec-timeout' &&
+          r3.fallbackReason === 'exec-timeout' &&
+          execBefore4 === 3 &&
+          ctxTimeoutAlways.execCount === 3 &&
+          r4.fallbackReason === 'session-disabled',
+        `exec=${execBefore4}->${ctxTimeoutAlways.execCount} r4=${r4.fallbackReason}`
+      )
+    }
+
+    {
+      /*
+       * hasActiveReadStream 准确反映大文件读取生命周期，供后台探针跳过该会话。
+       */
+      const ctx = makeFakeClient(text, 'gzip', { chunkSize: 16 * 1024, chunkDelay: 2 })
+      globalThis.__PORTIX_TEST_CLIENT__ = ctx.client
+      const mgr = new SftpManager()
+      check('打开前 hasActiveReadStream 为 false', !mgr.hasActiveReadStream('s1'))
+      const first = await mgr.beginReadText('s1', '/var/log/active-cancel.log')
+      check('流式拉取期间 hasActiveReadStream 为 true', mgr.hasActiveReadStream('s1'))
+      mgr.cancelReadText(first.streamId)
+      check('cancelReadText 后 hasActiveReadStream 复位为 false', !mgr.hasActiveReadStream('s1'))
+
+      await loadAll(mgr, 's1', '/var/log/active-done.log')
+      check('完整读完后 hasActiveReadStream 复位为 false', !mgr.hasActiveReadStream('s1'))
+    }
+
+    {
+      /*
+       * SessionManager.probeTick 行为回归：probeBusyChecker 返回 true 时跳过本次探针，
+       * 返回 false 时照常调用 client.exec('echo')。
+       */
+      const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'portix-session-probe-'))
+  try {
+        const proxyStub = path.join(stubDir, 'proxy-stub.cjs')
+        fs.writeFileSync(
+          proxyStub,
+          `const fn = () => {};
+const proxy = new Proxy(fn, {
+  get: (_t, prop) => (prop === '__esModule' ? true : prop === 'default' ? proxy : proxy),
+  apply: () => proxy,
+  construct: () => proxy
+});
+module.exports = proxy;
+`
+        )
+        const smBundle = path.join(stubDir, 'session-bundle.cjs')
+        await esbuild.build({
+          entryPoints: [path.join(ROOT, 'src/main/ssh/sessionManager.ts')],
+          bundle: true,
+          platform: 'node',
+          format: 'cjs',
+          outfile: smBundle,
+          external: ['ssh2', 'electron'],
+          logLevel: 'error',
+          alias: { '@shared': path.join(ROOT, 'src/shared') },
+          plugins: [
+            {
+              name: 'stub-session-deps',
+              setup(build) {
+                build.onResolve({ filter: /^\./ }, (args) => {
+                  if (args.importer.endsWith('sessionManager.ts')) {
+                    return { path: proxyStub }
+                  }
+                  return null
+                })
+                build.onResolve({ filter: /^electron$|^ssh2$|^serialport$/ }, () => ({
+                  path: proxyStub
+                }))
+              }
+            }
+          ]
+        })
+        const { sessionManager } = require(smBundle)
+        let probeExecs = 0
+        const fakeRecord = {
+          id: 's-probe',
+          closed: false,
+          status: 'connected',
+          probedAt: 0,
+          probing: false,
+          client: {
+            exec(cmd, cb) {
+              if (cmd === 'echo') probeExecs += 1
+              cb(new Error('stubbed'), null)
+            }
+          }
+        }
+        sessionManager.sessions.set('s-probe', fakeRecord)
+        let busy = true
+        sessionManager.setProbeBusyChecker(() => busy)
+        sessionManager.probeTick()
+        check('probeBusyChecker 为 true 时 probeTick 跳过 echo 探测', probeExecs === 0, `execs=${probeExecs}`)
+
+        busy = false
+        sessionManager.probeTick()
+        check('probeBusyChecker 为 false 时 probeTick 正常探测', probeExecs === 1, `execs=${probeExecs}`)
+      } finally {
+        fs.rmSync(stubDir, { recursive: true, force: true })
+      }
+    }
   } finally {
+    clearInterval(keepAlive)
     prototype.close = originalClose
     globalThis.__PORTIX_TEST_CLIENT__ = null
   }
@@ -2243,7 +2452,7 @@ async function main() {
   if (skipPureBench) {
     // 门禁模式保留异步 walkSummary 事件循环阻塞断言（缩小 NTFS 文件数避免 1 万个 .bin 触发 Defender 耗时 80s+）
     const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'portix-walkgap-'))
-    try {
+  try {
       for (let d = 0; d < 20; d += 1) {
         const dir = path.join(tree, `d${d}`)
         fs.mkdirSync(dir)

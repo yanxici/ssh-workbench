@@ -292,6 +292,8 @@ export function MainWorkspace({
               encoding={editing.encoding}
               active={editorTabActive}
               readMs={editorReadMs}
+              readMode={editing.readMode}
+              fallbackReason={editing.fallbackReason}
               size={editing.size}
               received={editing.received}
               loading={editing.loading}

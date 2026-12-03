@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type {
   LocalFile,
   RemoteFile,
+  RemoteTextReadMode,
   SftpBackendMode,
   TextEncoding,
   TransferProgressEvent,
@@ -154,6 +155,8 @@ interface SftpState {
     received: number
     loading: boolean
     streamId: string | null
+    readMode?: RemoteTextReadMode
+    fallbackReason?: string
   } | null
   /** 编辑器文件标签是否在前台；切回终端时编辑器保持挂载，未保存内容不丢 */
   editorTabActive: boolean
@@ -792,7 +795,9 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
           size: read.size,
           received: read.received,
           loading: !read.done,
-          streamId: read.streamId
+          streamId: read.streamId,
+          readMode: read.mode,
+          fallbackReason: read.fallbackReason
         },
         editorTabActive: true,
         editorDirty: false,
@@ -806,12 +811,13 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   closeEditor: () => {
     const streamId = get().editing?.streamId
     if (streamId) void call(window.api.sftp.cancelReadText(streamId), { silent: true })
-    set({
+    set((s) => ({
+      openEditorSeq: s.openEditorSeq + 1,
       editing: null,
       editorTabActive: false,
       editorDirty: false,
       pendingEditorOpen: null
-    })
+    }))
   },
 
   setEditorTabActive: (active) => set({ editorTabActive: active }),

@@ -52,6 +52,11 @@ async function main() {
     path.join(ROOT, 'src/main/ssh/sftpManager.ts'),
     'utf8'
   )
+  const mainEntrySrc = fs.readFileSync(path.join(ROOT, 'src/main/index.ts'), 'utf8')
+  const sessionSrc = fs.readFileSync(
+    path.join(ROOT, 'src/main/ssh/sessionManager.ts'),
+    'utf8'
+  )
 
   check(
     '编辑器使用 CodeMirror EditorState / EditorView',
@@ -202,6 +207,18 @@ async function main() {
       /data-editor-eol/.test(editorSrc) &&
       /isolateHistory\.of\('full'\)/.test(editorSrc) &&
       /undoDepth\(/.test(editorSrc)
+  )
+  check(
+    '编辑器面板输出流模式与回退原因诊断属性',
+    /data-editor-read-mode/.test(editorSrc) && /data-editor-fallback-reason/.test(editorSrc)
+  )
+  check(
+    '大文件流式拉取期间跳过后台延迟探针，关闭编辑器作废在途请求',
+    /setProbeBusyChecker\(\s*\(sessionId\)\s*=>\s*sftpManager\.hasActiveReadStream\(sessionId\)\s*\)/.test(
+      mainEntrySrc
+    ) &&
+      /this\.probeBusyChecker\?\.\(record\.id\)/.test(sessionSrc) &&
+      /openEditorSeq:\s*s\.openEditorSeq\s*\+\s*1/.test(storeSrc)
   )
 
   const bundle = path.join(OUT, 'remote-editor-search.cjs')

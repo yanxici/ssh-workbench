@@ -1034,6 +1034,9 @@ export interface RemoteText {
   encoding: TextEncoding
 }
 
+/** 流式读取实际采用的通道类型 */
+export type RemoteTextReadMode = 'small' | 'shell' | 'gzip' | 'sftp'
+
 /**
  * 大文件流式读取的首包。
  *
@@ -1049,6 +1052,10 @@ export interface RemoteTextStreamStart {
   /** 已读取的原始字节数（不是字符数） */
   received: number
   done: boolean
+  /** 实际采用的读取通道（供诊断与性能排障） */
+  mode?: RemoteTextReadMode
+  /** 本次从 gzip 回退到 sftp 时的简短原因代码（未回退则省略） */
+  fallbackReason?: string
 }
 
 /** 流式读取的后续分块 */

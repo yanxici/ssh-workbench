@@ -15,7 +15,7 @@ import {
   WrapText,
   X
 } from 'lucide-react'
-import type { TextEncoding } from '@shared/types'
+import type { RemoteTextReadMode, TextEncoding } from '@shared/types'
 import {
   Annotation,
   Compartment,
@@ -391,6 +391,8 @@ export function RemoteEditor({
   encoding = 'utf-8',
   active,
   readMs = 0,
+  readMode,
+  fallbackReason,
   size,
   received: initialReceived,
   loading: initialLoading,
@@ -408,6 +410,8 @@ export function RemoteEditor({
   encoding?: TextEncoding
   active: boolean
   readMs?: number
+  readMode?: RemoteTextReadMode
+  fallbackReason?: string
   size: number
   received: number
   loading: boolean
@@ -1442,6 +1446,8 @@ export function RemoteEditor({
       data-editor-active={active ? '1' : '0'}
       data-editor-pending={pendingOpenPath ? '1' : '0'}
       data-editor-read-ms={String(readMs)}
+      data-editor-read-mode={readMode ?? ''}
+      data-editor-fallback-reason={fallbackReason ?? ''}
       data-editor-build-ms={String(buildMs)}
       data-editor-loading={loading ? '1' : '0'}
       data-editor-received={String(received)}

@@ -1930,6 +1930,7 @@ class SessionManager {
    */
   private probeTimer: NodeJS.Timeout | null = null
   private probeCursor = 0
+  private probeBusyChecker: ((sessionId: string) => boolean) | null = null
 
   private ensureProbeTicker(): void {
     if (this.probeTimer) return
@@ -1954,6 +1955,7 @@ class SessionManager {
     const record = live[this.probeCursor]
     if (!record || record.closed || record.status !== 'connected') return
     if (Date.now() - (record.probedAt ?? 0) < PROBE_MIN_GAP_MS) return
+    if (this.probeBusyChecker?.(record.id)) return
     this.probeOne(record)
   }
 
@@ -2011,6 +2013,11 @@ class SessionManager {
   /** 注入 SFTP 预挂载实现（见 sftpPrewarm 字段说明） */
   setSftpPrewarm(fn: (sessionId: string) => Promise<void>): void {
     this.sftpPrewarm = fn
+  }
+
+  /** 注入会话繁忙检查：编辑器大文件流式拉取期间跳过延迟探针，避免争抢 exec 槽位 */
+  setProbeBusyChecker(fn: (sessionId: string) => boolean): void {
+    this.probeBusyChecker = fn
   }
 
   /**

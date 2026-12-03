@@ -320,6 +320,7 @@ if (!gotLock) {
      * 只有在两者都完成模块初始化之后才能安全地建立这条引用。
      */
     sessionManager.setSftpPrewarm((sessionId) => sftpManager.prewarm(sessionId))
+    sessionManager.setProbeBusyChecker((sessionId) => sftpManager.hasActiveReadStream(sessionId))
 
     // 自动重连进度转发到渲染层（标签栏显示倒计时/重试次数）
     sessionManager.setReconnectHandler((event) => {
