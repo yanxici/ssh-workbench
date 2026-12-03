@@ -150,13 +150,32 @@ async function main() {
     '超长单行高亮先截断，避免滚动时反复扫描整行',
     /HIGHLIGHT_LINE_MAX/.test(editorSrc) && /line\.text\.slice\(0, HIGHLIGHT_LINE_MAX\)/.test(editorSrc)
   )
+  check(
+    '搜索命中在视口内挂出 CodeMirror Decoration.mark 高亮并区分当前命中',
+    /searchHighlightExtension/.test(editorSrc) &&
+      /Decoration\.mark\(\s*\{\s*class:\s*'cm-searchMatch'\s*\}\s*\)/.test(editorSrc) &&
+      /cm-searchMatch-selected/.test(editorSrc) &&
+      /collectVisibleSearchHighlights/.test(editorSrc)
+  )
+  check(
+    '搜索高亮样式使用双栈共有 --c-* 变量',
+    /\.cm-searchMatch/.test(editorSrc) &&
+      /\.cm-searchMatch\.cm-searchMatch-selected/.test(editorSrc) &&
+      /rgb\(var\(--c-warning\)/.test(editorSrc) &&
+      /rgb\(var\(--c-accent\)\)/.test(editorSrc)
+  )
 
   const bundle = path.join(OUT, 'remote-editor-search.cjs')
   await esbuild.build({
     stdin: {
       contents: `
         export { stepMatchIndex } from './src/renderer/src/lib/editorText'
-        export { findLiteralMatches, findLiteralMatchesRaw } from './src/renderer/src/lib/editorSearch'
+        export {
+          findLiteralMatches,
+          findLiteralMatchesRaw,
+          collectVisibleSearchHighlights,
+          SEARCH_HIGHLIGHT_DECO_LIMIT
+        } from './src/renderer/src/lib/editorSearch'
       `,
       resolveDir: ROOT,
       loader: 'ts'
@@ -168,7 +187,13 @@ async function main() {
     logLevel: 'error'
   })
 
-  const { stepMatchIndex, findLiteralMatches, findLiteralMatchesRaw } = require(bundle)
+  const {
+    stepMatchIndex,
+    findLiteralMatches,
+    findLiteralMatchesRaw,
+    collectVisibleSearchHighlights,
+    SEARCH_HIGHLIGHT_DECO_LIMIT
+  } = require(bundle)
   const matches = [
     { start: 0, end: 3 },
     { start: 8, end: 11 },
@@ -191,6 +216,68 @@ async function main() {
   check('字面量查找区分大小写只命中 1 处', literalSensitive.positions.length === 2 && literalSensitive.positions[0] === 8)
   const capped = findLiteralMatchesRaw('aaaa', 'aa', 1)
   check('查找上限会标记 truncated', capped.truncated && capped.positions.length === 2)
+
+  // 视口高亮：只扫可视区，区分当前命中与普通命中，不遗漏跨边界命中且不超过装饰上限
+  const sampleDoc = 'line0 09\nline1 09 foo 09\nline2 bar\nline3 09'
+  const sliceDoc = (from, to) => sampleDoc.slice(from, to)
+  const visible = collectVisibleSearchHighlights(
+    sliceDoc,
+    sampleDoc.length,
+    [{ from: 9, to: 24 }],
+    '09',
+    false,
+    { start: 15, end: 17 }
+  )
+  check(
+    '视口高亮仅收集可视区命中并标记当前激活项',
+    visible.length === 2 &&
+      visible[0].from === 15 &&
+      visible[0].to === 17 &&
+      visible[0].active === true &&
+      visible[1].from === 22 &&
+      visible[1].to === 24 &&
+      visible[1].active === false,
+    visible
+  )
+  const crossEdge = collectVisibleSearchHighlights(
+    sliceDoc,
+    sampleDoc.length,
+    [{ from: 7, to: 16 }],
+    '09',
+    false,
+    null
+  )
+  check(
+    '视口边界截断匹配词时向前/向后补齐不漏染',
+    crossEdge.some((r) => r.from === 6 && r.to === 8) &&
+      crossEdge.some((r) => r.from === 15 && r.to === 17),
+    crossEdge
+  )
+  const dense = 'a'.repeat(SEARCH_HIGHLIGHT_DECO_LIMIT + 500)
+  const denseActive = { start: dense.length - 1, end: dense.length }
+  const cappedDeco = collectVisibleSearchHighlights(
+    (from, to) => dense.slice(from, to),
+    dense.length,
+    [{ from: 0, to: dense.length }],
+    'a',
+    true,
+    denseActive
+  )
+  check(
+    '极端单字符查询受视口装饰上限保护且仍保留当前激活命中',
+    cappedDeco.length <= SEARCH_HIGHLIGHT_DECO_LIMIT + 1 &&
+      cappedDeco.some((r) => r.active && r.from === denseActive.start && r.to === denseActive.end),
+    { count: cappedDeco.length, last: cappedDeco[cappedDeco.length - 1] }
+  )
+  const cleared = collectVisibleSearchHighlights(
+    sliceDoc,
+    sampleDoc.length,
+    [{ from: 0, to: sampleDoc.length }],
+    '',
+    false,
+    { start: 6, end: 8 }
+  )
+  check('空查询不产生任何搜索高亮', cleared.length === 0, cleared)
 
   console.log(`\n${failed === 0 ? '远程编辑器回归全部通过' : `${failed} 项失败`}`)
   process.exit(failed === 0 ? 0 : 1)

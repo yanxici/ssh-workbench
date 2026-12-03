@@ -45,3 +45,91 @@ export function findLiteralMatches(
     limit
   )
 }
+
+export interface SearchHighlightRange {
+  from: number
+  to: number
+  active: boolean
+}
+
+/** 单段可视区域最多扫描字符数，防止 20MB 单行日志滚动时阻塞主线程 */
+export const SEARCH_HIGHLIGHT_RANGE_MAX = 256 * 1024
+/** 单次视口最多挂出的搜索高亮装饰数，防止搜索空格等高频字符塞爆 DOM */
+export const SEARCH_HIGHLIGHT_DECO_LIMIT = 2000
+
+/**
+ * 计算当前 CodeMirror 可视区域内应挂出的搜索高亮区间。
+ *
+ * 只扫描 `visibleRanges`（与行级输出高亮同口径），即使全文命中超过 5000+
+ * 截断上限，滚动到文档任意位置依然能即时高亮可视区里的全部命中。
+ */
+export function collectVisibleSearchHighlights(
+  sliceText: (from: number, to: number) => string,
+  docLength: number,
+  visibleRanges: ReadonlyArray<{ from: number; to: number }>,
+  query: string,
+  caseSensitive: boolean,
+  activeRange: { start: number; end: number } | null
+): SearchHighlightRange[] {
+  if (!query || docLength <= 0 || visibleRanges.length === 0) return []
+
+  const active =
+    activeRange &&
+    activeRange.start >= 0 &&
+    activeRange.end <= docLength &&
+    activeRange.start < activeRange.end
+      ? activeRange
+      : null
+
+  const pad = Math.max(0, query.length - 1)
+  const out: SearchHighlightRange[] = []
+  let lastTo = 0
+  let activeAdded = false
+
+  for (const range of visibleRanges) {
+    if (out.length >= SEARCH_HIGHLIGHT_DECO_LIMIT) break
+    const scanFrom = Math.max(lastTo, Math.max(0, range.from - pad))
+    const scanTo = Math.min(
+      docLength,
+      range.to + pad,
+      scanFrom + SEARCH_HIGHLIGHT_RANGE_MAX
+    )
+    if (scanTo <= scanFrom) continue
+
+    const segment = sliceText(scanFrom, scanTo)
+    const remaining = SEARCH_HIGHLIGHT_DECO_LIMIT - out.length
+    const { positions } = findLiteralMatches(segment, query, caseSensitive, remaining)
+    for (let i = 0; i + 1 < positions.length; i += 2) {
+      const from = scanFrom + positions[i]
+      const to = scanFrom + positions[i + 1]
+      if (to <= from || from < lastTo || to > docLength) continue
+      const isActive = active !== null && from === active.start && to === active.end
+      if (isActive) activeAdded = true
+      out.push({ from, to, active: isActive })
+      lastTo = to
+    }
+  }
+
+  /*
+   * 极端场景（单行超长被截断或单字符查询提前触达装饰上限）：
+   * 只要当前激活命中落在可视区内且文本仍匹配，就补挂激活态装饰。
+   */
+  if (
+    active &&
+    !activeAdded &&
+    visibleRanges.some((range) => active.end > range.from && active.start < range.to)
+  ) {
+    const actual = sliceText(active.start, active.end)
+    const matched = caseSensitive
+      ? actual === query
+      : actual.toLowerCase() === query.toLowerCase()
+    if (matched) {
+      const merged = out.filter((item) => item.to <= active.start || item.from >= active.end)
+      merged.push({ from: active.start, to: active.end, active: true })
+      merged.sort((a, b) => a.from - b.from)
+      return merged
+    }
+  }
+
+  return out
+}

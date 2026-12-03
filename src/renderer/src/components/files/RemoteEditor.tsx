@@ -39,7 +39,7 @@ import {
   indentWithTab
 } from '@codemirror/commands'
 import { compileRules, matchRule, normalizeHighlight, stripAnsi } from '@/lib/highlight'
-import { findLiteralMatches } from '@/lib/editorSearch'
+import { collectVisibleSearchHighlights, findLiteralMatches } from '@/lib/editorSearch'
 import { useI18n } from '@/i18n'
 import { isImeComposing } from '@/lib/ime'
 import { useOverlayEscape } from '@/lib/overlayKeys'
@@ -154,6 +154,57 @@ function logHighlightExtension(rules: ReturnType<typeof compileRules>['compiled'
   )
 }
 
+const searchMatchMark = Decoration.mark({ class: 'cm-searchMatch' })
+const activeSearchMatchMark = Decoration.mark({ class: 'cm-searchMatch cm-searchMatch-selected' })
+
+/**
+ * 视口级搜索命中高亮扩展。
+ *
+ * 与 logHighlightExtension 同口径：只在 visibleRanges 里挂 Decoration.mark，
+ * 焦点停在搜索框或文档超过 5000+ 命中截断时，可视区命中与当前跳转项依然清晰可见。
+ */
+function searchHighlightExtension(
+  query: string,
+  caseSensitive: boolean,
+  activeRange: EditorMatch | null
+): Extension {
+  if (!query) return []
+
+  const decorate = (view: EditorView): DecorationSet => {
+    const doc = view.state.doc
+    const ranges = collectVisibleSearchHighlights(
+      (from, to) => doc.sliceString(from, to),
+      doc.length,
+      view.visibleRanges,
+      query,
+      caseSensitive,
+      activeRange
+    )
+    const builder = new RangeSetBuilder<Decoration>()
+    for (const item of ranges) {
+      builder.add(item.from, item.to, item.active ? activeSearchMatchMark : searchMatchMark)
+    }
+    return builder.finish()
+  }
+
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+
+      constructor(view: EditorView) {
+        this.decorations = decorate(view)
+      }
+
+      update(update: ViewUpdate): void {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = decorate(update.view)
+        }
+      }
+    },
+    { decorations: (value) => value.decorations }
+  )
+}
+
 // 必须用双库共有的 --c-* 三通道变量与等宽字体兜底，避免同步到 TW3 发布库时 var(--color-*) / var(--font-mono) 失效
 const editorTheme = EditorView.theme({
   '&': {
@@ -186,6 +237,16 @@ const editorTheme = EditorView.theme({
     color: 'rgb(var(--c-ink-2))'
   },
   '.cm-selectionBackground, ::selection': { backgroundColor: 'rgb(var(--c-select))' },
+  '.cm-searchMatch': {
+    backgroundColor: 'rgb(var(--c-warning) / 0.28)',
+    boxShadow: 'inset 0 0 0 1px rgb(var(--c-warning) / 0.45)',
+    borderRadius: '2px'
+  },
+  '.cm-searchMatch.cm-searchMatch-selected': {
+    backgroundColor: 'rgb(var(--c-accent))',
+    color: 'rgb(var(--c-on-accent))',
+    boxShadow: 'none'
+  },
   '.cm-cursor': { borderLeftColor: 'rgb(var(--c-accent))' }
 })
 
@@ -235,6 +296,7 @@ export function RemoteEditor({
   const [initialLineSeparator] = useState(() => detectLineSeparator(content))
   const initialBytes = size
   const rulesCompartmentRef = useRef(new Compartment())
+  const searchCompartmentRef = useRef(new Compartment())
   const rulesRef = useRef<ReturnType<typeof compileRules>['compiled']>([])
   const onSaveRef = useRef(onSave)
   const onCloseRef = useRef(onClose)
@@ -708,7 +770,8 @@ export function RemoteEditor({
             autocapitalize: 'off',
             'aria-label': path
           }),
-          rulesCompartmentRef.current.of(logHighlightExtension(rulesRef.current))
+          rulesCompartmentRef.current.of(logHighlightExtension(rulesRef.current)),
+          searchCompartmentRef.current.of([])
         ]
       })
       const view = new EditorView({ state, parent: host })
@@ -752,6 +815,25 @@ export function RemoteEditor({
       effects: rulesCompartmentRef.current.reconfigure(logHighlightExtension(rules))
     })
   }, [rules])
+
+  const activeMatchRange =
+    findOpen && activeMatch >= 0 && activeMatch < matches.length ? matches[activeMatch] : null
+  const activeMatchStart = activeMatchRange?.start ?? -1
+  const activeMatchEnd = activeMatchRange?.end ?? -1
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const activeRange =
+      activeMatchStart >= 0 && activeMatchEnd > activeMatchStart
+        ? { start: activeMatchStart, end: activeMatchEnd }
+        : null
+    view.dispatch({
+      effects: searchCompartmentRef.current.reconfigure(
+        searchHighlightExtension(findOpen ? query : '', caseSensitive, activeRange)
+      )
+    })
+  }, [ready, findOpen, query, caseSensitive, activeMatchStart, activeMatchEnd])
 
   /*
    * 后台流式拉取剩余内容。
