@@ -6,7 +6,7 @@
  * 终端在首个会话打开时（或启动空闲时）再拉。
  *
  * 数据不丢的保障在 sessionDataBus：chunk 下载期间到达的字节先入每会话
- * 有界 FIFO，TerminalView 完成 registry.set + ensureZmodem 后统一排空。
+ * 有界 FIFO，TerminalView 完成 registry.set 后统一排空。
  */
 import { lazy } from 'react'
 

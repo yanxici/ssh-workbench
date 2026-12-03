@@ -9,24 +9,20 @@
  *
  * 设计要点：
  * - 每会话一条有界 FIFO，上限 256 KB；超限从头部淘汰最旧分片。
- * - 每帧同时保留 `data`（已解码文本）与 `raw`（base64 原始字节）。
- *   缓冲期间到达的 ZMODEM 协议帧必须在终端就绪后仍能走 feedZmodem，
- *   只留文本会把二进制协议帧损坏成乱码。
- * - 终端就绪（registry.set + ensureZmodem 完成后）才排空；排空走同一个
- *   sink，所以协议帧与普通输出共享一条派发路径，顺序不会被打乱。
+ * - 只保留已解码文本：ZMODEM 协议帧已在主进程被截走，渲染层拿到的
+ *   永远是普通终端输出，不再需要 base64 原始字节。
+ * - 终端就绪后才排空；排空走同一个 sink，顺序不会被打乱。
  * - 本模块不 import 任何 store / xterm，便于在 node 里直接做单元回归。
  */
 
 export interface SessionDataFrame {
-  /** 已解码文本（渲染用）；二进制协议帧可能是替换字符，仅作兜底 */
+  /** 已解码文本（渲染用） */
   data: string
-  /** 原始字节的 base64；主进程未提供时为空串 */
-  raw: string
 }
 
 export type SessionDataSink = (sessionId: string, frame: SessionDataFrame) => void
 
-/** 单会话缓冲上限：按字符串常驻内存估算（UTF-16 每字符 2 字节 + base64） */
+/** 单会话缓冲上限：按字符串常驻内存估算（UTF-16 每字符 2 字节） */
 export const SESSION_DATA_MAX_BYTES = 256 * 1024
 
 interface QueuedFrame extends SessionDataFrame {
@@ -53,8 +49,8 @@ function ensureChannel(sessionId: string): ChannelState {
 
 function frameBytes(frame: SessionDataFrame): number {
   // 不逐帧 new TextEncoder：输出高峰每秒几百帧，这里估算的是常驻内存而非
-  // 线路字节。UTF-16 下字符串 2 字节/字符，raw 是 base64 原样保留。
-  return frame.data.length * 2 + frame.raw.length
+  // 线路字节。UTF-16 下字符串 2 字节/字符。
+  return frame.data.length * 2
 }
 
 /**
@@ -67,7 +63,7 @@ function drain(sessionId: string, channel: ChannelState): void {
     const frame = channel.queue.shift()
     channel.bytes -= frame?.bytes ?? 0
     if (!frame) break
-    sink(sessionId, { data: frame.data, raw: frame.raw })
+    sink(sessionId, { data: frame.data })
   }
   channel.bytes = 0
 }
@@ -86,7 +82,7 @@ export function setSessionDataSink(next: SessionDataSink | null): void {
   }
 }
 
-/** 终端已挂载且 ZMODEM Sentry 已建立：之后到达的帧直接派发，并排空积压。 */
+/** 终端已挂载：之后到达的帧直接派发，并排空积压。 */
 export function markSessionReady(sessionId: string): void {
   const channel = ensureChannel(sessionId)
   channel.ready = true
@@ -96,9 +92,9 @@ export function markSessionReady(sessionId: string): void {
 /** 主进程输出入口：未就绪则入队，就绪则直通。 */
 export function pushSessionData(
   sessionId: string,
-  frame: { data: string; raw?: string }
+  frame: { data: string }
 ): void {
-  const normalized: SessionDataFrame = { data: frame.data, raw: frame.raw ?? '' }
+  const normalized: SessionDataFrame = { data: frame.data }
   const channel = ensureChannel(sessionId)
   if (channel.ready && sink) {
     sink(sessionId, normalized)

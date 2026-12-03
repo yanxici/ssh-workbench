@@ -17,6 +17,7 @@ type Rule =
   | 'string[]'
   | 'number'
   | 'number?'
+  | 'boolean'
   | 'boolean?'
   | 'object'
   | 'object?'
@@ -49,6 +50,8 @@ function checkRule(value: unknown, rule: Rule, label: string): string | null {
       return isFiniteNumber(value) ? null : `${label} 必须是有限数字`
     case 'number?':
       return value === undefined || isFiniteNumber(value) ? null : `${label} 必须是数字或省略`
+    case 'boolean':
+      return typeof value === 'boolean' ? null : `${label} 必须是布尔值`
     case 'boolean?':
       return value === undefined || typeof value === 'boolean'
         ? null
@@ -94,11 +97,16 @@ const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
   'sftp:bootstrap': ['nonEmptyString'],
   'sftp:home': ['nonEmptyString'],
   'sftp:mode': ['nonEmptyString'],
+  'editor:search-native': ['nonEmptyString', 'string?', 'string', 'boolean?', 'number'],
+  'editor:search-evict': ['nonEmptyString'],
   'sftp:mkdir': ['nonEmptyString', 'nonEmptyString'],
   'sftp:delete': ['nonEmptyString', 'nonEmptyString'],
   'sftp:rename': ['nonEmptyString', 'nonEmptyString', 'nonEmptyString'],
   'sftp:chmod': ['nonEmptyString', 'nonEmptyString', 'number'],
   'sftp:read': ['nonEmptyString', 'nonEmptyString'],
+  'sftp:read-begin': ['nonEmptyString', 'nonEmptyString'],
+  'sftp:read-next': ['nonEmptyString'],
+  'sftp:read-cancel': ['nonEmptyString'],
   'sftp:write': ['nonEmptyString', 'nonEmptyString', 'string', 'string?'],
   'sftp:upload': ['nonEmptyString', 'string[]', 'string', 'object?'],
   'sftp:download': ['nonEmptyString', 'string[]', 'nonEmptyString'],
@@ -115,11 +123,10 @@ const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
   'local:delete': ['string[]'],
   'local:rename': ['nonEmptyString', 'nonEmptyString'],
 
-  // suggestedName 允许空串：zmodem.ts 的 safeFileName 会兜底成 download.bin
-  'zm:save-begin': ['nonEmptyString', 'string', 'object?'],
-  'zm:save-append': ['nonEmptyString', 'string'],
-  'zm:save-finish': ['nonEmptyString', 'object?'],
-  'zm:send-bytes': ['nonEmptyString', 'string'],
+  'zm:confirm': ['nonEmptyString', 'boolean', 'boolean?'],
+  'zm:choose-dir': ['nonEmptyString'],
+  'zm:abort': ['nonEmptyString'],
+  'zm:state': ['nonEmptyString'],
   'trzsz:upload': ['nonEmptyString', 'string[]?'],
   'trzsz:cancel': ['nonEmptyString'],
 

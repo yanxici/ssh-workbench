@@ -52,6 +52,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build native Rust core
+        run: npm run build:native
+
       # 门禁第一步：类型检查 + 全部 verify 脚本，含 ssh2 lab server 用例。
       # 单独成步而不是塞进 verify:prepackage：串在一个 command 里时，
       # 失败只看到整条命令红了，不知道是类型错、还是某个 verify 挂了。

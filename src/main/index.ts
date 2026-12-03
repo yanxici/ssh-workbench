@@ -15,6 +15,7 @@ import { netScanner } from './ssh/netScan'
 import { initUpdater, registerDeferredUpdaterInit } from './updater'
 import { tftpServer } from './tftp/server'
 import { sessionManager } from './ssh/sessionManager'
+import { loadSsh2 } from './ssh/ssh2Loader'
 import { recorder } from './ssh/recorder'
 import { JsonStore } from './store/jsonStore'
 import { SerialWatcher } from './transport/serialWatcher'
@@ -281,11 +282,10 @@ if (!gotLock) {
       })
 
     sessionManager.setHandlers({
-      onData: (sessionId, data, raw) =>
+      onData: (sessionId, data) =>
         sendToMainWindow(IPC.EVT_SESSION_DATA, {
           sessionId,
-          data,
-          raw: raw?.length ? raw.toString('base64') : undefined
+          data
         }),
       onStatus: (sessionId, status, error, phase) =>
         sendToMainWindow(IPC.EVT_SESSION_STATUS, { sessionId, status, error, phase }),
@@ -298,7 +298,13 @@ if (!gotLock) {
        * 已经在 onData 里下发了。两条路分开的好处是重绘频率互不影响。
        */
       onTrzszState: (sessionId, state) =>
-        sendToMainWindow(IPC.EVT_TRZSZ_STATE, { sessionId, ...state })
+        sendToMainWindow(IPC.EVT_TRZSZ_STATE, { sessionId, ...state }),
+      /*
+       * ZMODEM 协议已经在主进程里跑完，渲染层只拿状态与确认请求。
+       * 不把协议字节再塞回 IPC —— 这正是本次要移除的每帧 base64 冗余。
+       */
+      onZmodemState: (state) => sendToMainWindow(IPC.EVT_ZMODEM_STATE, state),
+      onZmodemConfirm: (event) => sendToMainWindow(IPC.EVT_ZMODEM_CONFIRM, event)
     })
 
     /*
@@ -476,6 +482,15 @@ if (!gotLock) {
      */
     win.webContents.once('did-finish-load', () => {
       const deferredTimer = setTimeout(() => {
+        /*
+         * 首屏空闲时把 ssh2 的 ~270ms 冷加载提前吃掉，第一次点连接
+         * 不再等。放在延迟定时器里，开窗路径本身仍是零拖慢。
+         */
+        try {
+          loadSsh2()
+        } catch (err) {
+          log(`ssh2 preload failed: ${String(err)}`)
+        }
         void runUpdaterInit()
         void listConnections()
           .then((conns) => {

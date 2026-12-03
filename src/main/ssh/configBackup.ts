@@ -1,5 +1,6 @@
 import type { BackupDetail, BackupDiffResult, BackupFileEntry } from '@shared/types'
-import { diffStats, lineDiff } from '../util/lineDiff'
+import { diffStats } from '../util/lineDiff'
+import { lineDiff } from '../native'
 import { backupStore } from '../store/backups'
 import { sessionManager } from './sessionManager'
 import { sftpManager } from './sftpManager'

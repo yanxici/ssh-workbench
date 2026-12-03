@@ -58,6 +58,9 @@ import type {
   RemoteFile,
   RemoteListeningPort,
   RemoteText,
+  RemoteTextStreamChunk,
+  RemoteTextStreamStart,
+  NativeEditorSearchResult,
   SerialPortInfo,
   SessionDataEvent,
   SessionInfo,
@@ -80,7 +83,9 @@ import type {
   TunnelInput,
   TunnelRuntimeInfo,
   UpdateStatus,
-  UploadScanResult
+  UploadScanResult,
+  ZmodemConfirmEvent,
+  ZmodemStateEvent
 } from '@shared/types'
 
 /*
@@ -342,6 +347,20 @@ export const api = {
     > => invoke(IPC.SUPPORT_BUNDLE)
   },
 
+  /** 内嵌编辑器：主进程原生查找（大文档），Web Worker 是回退 */
+  editor: {
+    searchNative: (
+      key: string,
+      text: string | null,
+      query: string,
+      caseSensitive: boolean,
+      limit: number
+    ): Promise<IpcResult<NativeEditorSearchResult>> =>
+      invoke(IPC.EDITOR_SEARCH_NATIVE, key, text, query, caseSensitive, limit),
+    evict: (key: string): Promise<IpcResult<void>> =>
+      invoke(IPC.EDITOR_SEARCH_EVICT, key)
+  },
+
   sftp: {
     list: (sessionId: string, path: string): Promise<IpcResult<RemoteFile[]>> =>
       invoke(IPC.SFTP_LIST, sessionId, path),
@@ -375,6 +394,15 @@ export const api = {
       invoke(IPC.SFTP_CHMOD, sessionId, path, mode),
     readText: (sessionId: string, path: string): Promise<IpcResult<RemoteText>> =>
       invoke(IPC.SFTP_READ, sessionId, path),
+    beginReadText: (
+      sessionId: string,
+      path: string
+    ): Promise<IpcResult<RemoteTextStreamStart>> =>
+      invoke(IPC.SFTP_READ_BEGIN, sessionId, path),
+    readTextChunk: (streamId: string): Promise<IpcResult<RemoteTextStreamChunk>> =>
+      invoke(IPC.SFTP_READ_NEXT, streamId),
+    cancelReadText: (streamId: string): Promise<IpcResult<void>> =>
+      invoke(IPC.SFTP_READ_CANCEL, streamId),
     writeText: (
       sessionId: string,
       path: string,
@@ -490,39 +518,22 @@ export const api = {
     webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]),
 
   zmodem: {
-    pickFiles: (): Promise<
-      IpcResult<{
-        canceled: boolean
-        files: Array<{ name: string; path: string; size: number; data: string }>
-      }>
-    > => invoke(IPC.ZM_PICK_FILES),
-    /** 选一次保存文件夹（多文件 sz 只问一次） */
-    pickDir: (): Promise<IpcResult<{ canceled: boolean; token?: string; dir?: string }>> =>
-      invoke(IPC.ZM_PICK_DIR),
-    /** 在已选目录建目标文件（开启 skipExisting 时跳过同名同大小已下载文件，其余重名自动编号） */
-    saveBegin: (
-      token: string,
-      suggestedName: string,
-      opts?: { skipExisting?: boolean; size?: number | null; mtime?: number | null }
-    ): Promise<
-      IpcResult<
-        | { skipped: true; path: string; size: number }
-        | { skipped?: false; saveId: string; path: string }
-      >
-    > => invoke(IPC.ZM_SAVE_BEGIN, token, suggestedName, opts),
-    /** 追加一块数据，避免整份文件驻留渲染进程内存 */
-    saveAppend: (saveId: string, base64: string): Promise<IpcResult<{ bytes: number }>> =>
-      invoke(IPC.ZM_SAVE_APPEND, saveId, base64),
-    saveFinish: (
-      saveId: string,
-      opts?: { canceled?: boolean; aborted?: boolean }
-    ): Promise<IpcResult<{ path: string; size: number }>> =>
-      invoke(IPC.ZM_SAVE_FINISH, saveId, opts),
-    sendBytes: (
-      sessionId: string,
-      base64: string
-    ): Promise<IpcResult<{ ok: boolean; reason?: string }>> =>
-      invoke(IPC.ZM_SEND_BYTES, sessionId, base64)
+    /** 答复主进程的接管请求；skipExisting 只对接收方向有意义 */
+    confirm: (
+      requestId: string,
+      accepted: boolean,
+      skipExisting?: boolean
+    ): Promise<IpcResult<void>> => invoke(IPC.ZM_CONFIRM, requestId, accepted, skipExisting),
+    /** 传输中重新选择接收目录 */
+    chooseDir: (
+      sessionId: string
+    ): Promise<IpcResult<{ canceled: boolean; dir?: string }>> =>
+      invoke(IPC.ZM_CHOOSE_DIR, sessionId),
+    /** 用户主动中断（进度面板 / Esc / Ctrl-C） */
+    abort: (sessionId: string): Promise<IpcResult<void>> => invoke(IPC.ZM_ABORT, sessionId),
+    /** 切回标签时取一次当前状态快照 */
+    state: (sessionId: string): Promise<IpcResult<ZmodemStateEvent | null>> =>
+      invoke(IPC.ZM_STATE, sessionId)
   },
 
   trzsz: {
@@ -771,6 +782,10 @@ export const api = {
      */
     trzszState: (cb: (e: { sessionId: string } & TrzszTransferState) => void): (() => void) =>
       subscribe(IPC.EVT_TRZSZ_STATE, cb),
+    zmodemState: (cb: (e: ZmodemStateEvent) => void): (() => void) =>
+      subscribe(IPC.EVT_ZMODEM_STATE, cb),
+    zmodemConfirm: (cb: (e: ZmodemConfirmEvent) => void): (() => void) =>
+      subscribe(IPC.EVT_ZMODEM_CONFIRM, cb),
     /**
      * 传输记录已变更（只有信号，没有内容）。
      *

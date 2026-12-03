@@ -2,7 +2,8 @@
  * 行级 diff 自检（无需构建环境）。
  * 用法：node node_modules/typescript/bin/tsc -p tsconfig.verify.json && node scripts/verify-diff.cjs
  */
-const { lineDiff, diffStats } = require('../.tsc-verify/main/util/lineDiff.js')
+const { lineDiff } = require('../.tsc-verify/main/native/index.js')
+const { diffStats } = require('../.tsc-verify/main/util/lineDiff.js')
 
 let pass = 0
 let fail = 0

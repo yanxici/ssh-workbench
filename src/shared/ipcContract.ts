@@ -68,6 +68,9 @@ import type {
   RemoteFile,
   RemoteListeningPort,
   RemoteText,
+  RemoteTextStreamChunk,
+  RemoteTextStreamStart,
+  NativeEditorSearchResult,
   SerialPortInfo,
   SessionDataEvent,
   SessionInfo,
@@ -90,7 +93,9 @@ import type {
   TunnelInput,
   TunnelRuntimeInfo,
   UpdateStatus,
-  UploadScanResult
+  UploadScanResult,
+  ZmodemConfirmEvent,
+  ZmodemStateEvent
 } from './types'
 
 /* ------------------------------------------------------------------ *
@@ -167,40 +172,9 @@ export interface TransferRecordStats {
   withDetail: number
 }
 
-export interface ZmPickFilesResult {
+export interface ZmChooseDirResult {
   canceled: boolean
-  files: Array<{ name: string; path: string; size: number; data: string }>
-}
-
-export interface ZmPickDirResult {
-  canceled: boolean
-  token?: string
   dir?: string
-}
-
-export interface ZmSaveBeginOptions {
-  skipExisting?: boolean
-  size?: number | null
-  mtime?: number | null
-}
-
-export type ZmSaveBeginResult =
-  | { skipped: true; path: string; size: number }
-  | { skipped?: false; saveId: string; path: string }
-
-export interface ZmSaveFinishOptions {
-  canceled?: boolean
-  aborted?: boolean
-}
-
-export interface ZmSaveFinishResult {
-  path: string
-  size: number
-}
-
-export interface ZmSendBytesResult {
-  ok: boolean
-  reason?: string
 }
 
 export interface TunnelQuickStartInput {
@@ -228,7 +202,7 @@ export interface NotifyClickEvent {
 }
 
 /* ------------------------------------------------------------------ *
- *  invoke 契约：171 个非 EVT_ 通道
+ *  invoke 契约：177 个非 EVT_ 通道
  * ------------------------------------------------------------------ */
 
 export interface IpcInvokeContract {
@@ -323,6 +297,9 @@ export interface IpcInvokeContract {
   'sftp:rename': { args: [string, string, string]; result: void }
   'sftp:chmod': { args: [string, string, number]; result: void }
   'sftp:read': { args: [string, string]; result: RemoteText }
+  'sftp:read-begin': { args: [string, string]; result: RemoteTextStreamStart }
+  'sftp:read-next': { args: [string]; result: RemoteTextStreamChunk }
+  'sftp:read-cancel': { args: [string]; result: void }
   'sftp:write': { args: [string, string, string, TextEncoding?]; result: void }
   'sftp:upload': { args: [string, string[], string, SftpUploadOptions?]; result: string[] }
   'sftp:download': { args: [string, string[], string]; result: string[] }
@@ -340,6 +317,12 @@ export interface IpcInvokeContract {
   'sftp:transfer-cancel': { args: [string]; result: boolean }
   'sftp:mode': { args: [string]; result: SftpBackendMode }
 
+  'editor:search-native': {
+    args: [string, string | null, string, boolean, number]
+    result: NativeEditorSearchResult
+  }
+  'editor:search-evict': { args: [string]; result: void }
+
   /* 传输记录 */
   'transfer:record-list': { args: []; result: TransferRecord[] }
   'transfer:record-upsert': { args: [TransferRecord]; result: void }
@@ -350,12 +333,10 @@ export interface IpcInvokeContract {
   'transfer:open-dir': { args: [string]; result: void }
 
   /* ZMODEM */
-  'zm:pick-files': { args: []; result: ZmPickFilesResult }
-  'zm:pick-dir': { args: []; result: ZmPickDirResult }
-  'zm:save-begin': { args: [string, string, ZmSaveBeginOptions?]; result: ZmSaveBeginResult }
-  'zm:save-append': { args: [string, string]; result: { bytes: number } }
-  'zm:save-finish': { args: [string, ZmSaveFinishOptions?]; result: ZmSaveFinishResult }
-  'zm:send-bytes': { args: [string, string]; result: ZmSendBytesResult }
+  'zm:confirm': { args: [string, boolean, boolean?]; result: void }
+  'zm:choose-dir': { args: [string]; result: ZmChooseDirResult }
+  'zm:abort': { args: [string]; result: void }
+  'zm:state': { args: [string]; result: ZmodemStateEvent | null }
 
   /* trzsz */
   'trzsz:upload': { args: [string, string[]?]; result: void }
@@ -471,12 +452,14 @@ export interface IpcInvokeContract {
 }
 
 /* ------------------------------------------------------------------ *
- *  event 契约：18 个 EVT_ 通道
+ *  event 契约：20 个 EVT_ 通道
  * ------------------------------------------------------------------ */
 
 export interface IpcEventContract {
   'evt:update-status': UpdateStatus
   'evt:session-data': SessionDataEvent
+  'evt:zmodem-state': ZmodemStateEvent
+  'evt:zmodem-confirm': ZmodemConfirmEvent
   'evt:session-status': SessionStatusEvent
   'evt:session-latency': LatencyEvent
   'evt:reconnect': ReconnectEvent

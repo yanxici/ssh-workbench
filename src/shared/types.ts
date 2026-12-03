@@ -1032,6 +1032,30 @@ export interface RemoteText {
   encoding: TextEncoding
 }
 
+/**
+ * 大文件流式读取的首包。
+ *
+ * `content` 是已经解码好的第一段（足够铺满首屏并留出滚动余量），
+ * 剩余内容由渲染层通过 read-next 逐块拉取。小文件会一次性返回
+ * `done: true, streamId: null`，调用方不需要区分两条路径。
+ */
+export interface RemoteTextStreamStart {
+  streamId: string | null
+  size: number
+  encoding: TextEncoding
+  content: string
+  /** 已读取的原始字节数（不是字符数） */
+  received: number
+  done: boolean
+}
+
+/** 流式读取的后续分块 */
+export interface RemoteTextStreamChunk {
+  content: string
+  received: number
+  done: boolean
+}
+
 /** 传输进度推送（主进程 -> 渲染进程，节流发送） */
 export interface TransferProgressEvent {
   taskId: string
@@ -1615,12 +1639,42 @@ export interface SessionStatusEvent {
 export interface SessionDataEvent {
   sessionId: string
   data: string
-  /**
-   * 与 data 对应的原始字节（base64）。
-   * ZMODEM 等二进制协议只有在原始字节上才能正确解析，
-   * 而 data 是经 StringDecoder 解码的文本，不能用于协议解析。
-   */
-  raw?: string
+}
+
+/* ------------------------------------------------------------------ *
+ *  ZMODEM 文件传输（sz / rz）
+ * ------------------------------------------------------------------ */
+
+export type ZmodemDirection = 'send' | 'receive'
+
+/**
+ * 主进程 ZMODEM 状态快照。
+ *
+ * 协议与落盘都已下沉主进程，渲染层只负责展示与确认；所有字段做成
+ * 可序列化的普通对象，避免主进程状态对象被 IPC 深拷贝后失真。
+ */
+export interface ZmodemStateEvent {
+  sessionId: string
+  phase: 'detected' | 'active' | 'done' | 'error' | 'canceled'
+  direction: ZmodemDirection
+  fileName?: string
+  bytesDone: number
+  bytesTotal: number
+  message?: string
+  /** 标准状态对应的 i18n 键（主进程不拼中文 UI 文案） */
+  messageKey?: string
+  transferId?: string
+  localPath?: string
+  remotePath?: string
+  fileIndex?: number
+  fileCount?: number
+}
+
+/** 主进程请求渲染层确认一次 ZMODEM 接管 */
+export interface ZmodemConfirmEvent {
+  requestId: string
+  sessionId: string
+  direction: ZmodemDirection
 }
 
 /* ------------------------------------------------------------------ *
@@ -1785,4 +1839,13 @@ export interface TaskNotifyPayload {
   sessionId?: string
   /** 这条不响（逐条覆盖，最终是否出声还看偏好里的 sound） */
   silent?: boolean
+}
+
+/** 主进程原生编辑器查找结果；supported=false 时渲染层回退 Web Worker */
+export interface NativeEditorSearchResult {
+  supported: boolean
+  /** 主进程是否已有这份文档的缓存（text 传 null 时可能为 false） */
+  cached: boolean
+  positions: Uint32Array
+  truncated: boolean
 }

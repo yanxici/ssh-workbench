@@ -1,12 +1,23 @@
-import type { Client, OpenMode, SFTPWrapper, Stats } from 'ssh2'
+import type { Client, ClientChannel, OpenMode, SFTPWrapper, Stats } from 'ssh2'
 import { existsSync, promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { loadIconv } from '../util/iconvLoader'
+import { assertSafeReadPath } from '../store/pathGuard'
+import {
+  createGzipDecoder,
+  decodeStreamStart,
+  detectTextEncoding,
+  encodeText,
+  walkSummary
+} from '../native'
+import type { GzipDecoder } from '../native'
+import type { StreamTextDecoder } from './textEncoding'
 import type {
   RemoteFile,
   RemoteText,
+  RemoteTextStreamChunk,
+  RemoteTextStreamStart,
   SftpBackendMode,
   SftpModeEvent,
   TextEncoding,
@@ -112,9 +123,102 @@ export function uniqueLocalPath(
 }
 
 const PROGRESS_THROTTLE_MS = 150
-const EDIT_SIZE_LIMIT = 2 * 1024 * 1024
-/** 文本保存的超时：2 MB 走慢链路也可能要几十秒，比元数据操作宽松得多 */
-const EDIT_WRITE_TIMEOUT_MS = 60_000
+/** 编辑器上限：20 MB 日志/配置要能直接打开，再往上用下载更合适 */
+const EDIT_SIZE_LIMIT = 32 * 1024 * 1024
+/** 文本读写超时：20 MB 走慢链路需要几分钟，比元数据操作宽松得多 */
+const EDIT_WRITE_TIMEOUT_MS = 180_000
+/**
+ * 超过这个大小就走「首屏优先」的流式读取。
+ * 4 MB 以下整份读只多花几十毫秒，没必要为它维护一个远端句柄。
+ */
+const EDIT_STREAM_THRESHOLD = 4 * 1024 * 1024
+/** 首包只读这么多：足够铺满几十屏，又不会把首帧拖到整份文件读完之后 */
+const EDIT_STREAM_FIRST = 256 * 1024
+/** 后续每块 2 MB，20 MB 只有 10 次 IPC 往返 */
+const EDIT_STREAM_CHUNK = 2 * 1024 * 1024
+/** 远端 gzip 首包（第一段明文或进程退出）的静默等待上限 */
+const EDIT_GZIP_FIRST_TIMEOUT_MS = 1200
+/** 连 exec 回调都拿不到时的兜底，避免打开文件卡死 */
+const EDIT_GZIP_EXEC_TIMEOUT_MS = 1200
+/** 压缩数据积压到半块就先暂停通道，给解压/渲染留出追赶时间 */
+const EDIT_GZIP_COMPRESSED_HWM = 256 * 1024
+/** 首帧低延迟：解出这么多明文就不等整块，先把屏幕铺开 */
+const EDIT_GZIP_FIRST_BYTES = 32 * 1024
+/** 已有明文但产量很慢时，最多再等这么久就返回首帧 */
+const EDIT_GZIP_FIRST_SETTLE_MS = 120
+const EDIT_GZIP_STDERR_MAX = 8 * 1024
+/**
+ * 远端 gzip 命令要经过远端 shell，而 SFTP 路径本身允许这些字符。
+ *
+ * OpenSSH for Windows 默认把命令交给 cmd.exe，单引号不是引号；fish 里单引号
+ * 内的反斜杠也会破坏 shQuote。命中任一字符就直接回退 SFTP：慢一点无所谓，
+ * 绝不能把路径拼进命令行。
+ */
+const GZIP_UNSAFE_PATH_CHARS = /[&|;<>()^%$!"`\\]/
+/**
+ * 明显已经压缩/二进制的扩展名不再尝试远端 gzip。
+ *
+ * 这类文件通常压不动，额外起一个远端进程只会多花一次 RTT；真正的文本
+ * 日志（.log/.txt/.conf/.json/...) 不在名单里，仍会走压缩通道。
+ */
+const COMPRESSED_FILE_EXTENSIONS = new Set([
+  '.gz',
+  '.tgz',
+  '.zip',
+  '.rar',
+  '.7z',
+  '.bz2',
+  '.xz',
+  '.zst',
+  '.lz4',
+  '.jar',
+  '.war',
+  '.apk',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.ico',
+  '.pdf',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.mp3',
+  '.mp4',
+  '.mkv',
+  '.mov',
+  '.avi',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.exe',
+  '.dll',
+  '.so',
+  '.dylib',
+  '.bin',
+  '.iso',
+  '.img',
+  '.deb',
+  '.rpm',
+  '.class',
+  '.pyc',
+  '.sqlite',
+  '.db'
+])
+/**
+ * 编辑器流式读取的并行度。
+ *
+ * SFTP 的 read 每次最多回来 64 KB（老设备 32/16 KB），串行补读 1 MB 就是
+ * 16 次 RTT —— 20 MB 要走几百次，链路一有延迟就变成秒级。SFTP 允许同一个
+ * 句柄上挂多个带 offset 的 outstanding request，这里切成 32 KB（ssh2 对
+ * 非 OpenSSH 服务端的单包上限）并发拉，
+ * 把「延迟 × 次数」压成「延迟 × 批数」。
+ */
+const EDIT_READ_SEGMENT = 32 * 1024
+const EDIT_READ_CONCURRENCY = 16
 
 /** 分块传输：单块大小与在途并发数（兼顾吞吐与可中断粒度） */
 const CHUNK_SIZE = 256 * 1024
@@ -364,71 +468,37 @@ class TransferPartialError extends Error {
   }
 }
 
-/**
- * 猜一段字节的文本编码。
- *
- * 顺序是有讲究的：BOM 最确定 → 严格 UTF-8 校验（合法的 UTF-8 几乎不可能是
- * GB18030 的巧合，反过来则经常成立）→ GB18030。旧实现无条件 buf.toString('utf-8')，
- * 一个 GBK 编码的 nginx.conf 打开就是满屏方块，保存回写把原注释彻底毁掉。
- *
- * 都猜不中时退回 UTF-8（带替换字符）并标记为 utf-8：至少用户还能看见拉丁字符，
- * 而不是被一句「不支持的文件」挡在门外。
- */
-function detectTextEncoding(buf: Buffer): { content: string; encoding: TextEncoding } {
-  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
-    return { content: buf.subarray(3).toString('utf-8'), encoding: 'utf-8' }
-  }
-  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
-    return { content: buf.subarray(2).toString('utf-16le'), encoding: 'utf-16le' }
-  }
-  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
-    /*
-     * Node 没有 utf-16be，用字节交换绕过去。
-     * 截断的文件（奇数个字节）会让 swap16() 抛 RangeError，直接崩在打开文件上；
-     * 丢掉最后那个孤立字节，把剩下的照常显示出来。
-     */
-    const pairs = buf.length >= 3 ? buf.subarray(2, 2 + ((buf.length - 2) & ~1)) : Buffer.alloc(0)
-    const swapped = Buffer.from(pairs)
-    swapped.swap16()
-    return { content: swapped.toString('utf-16le'), encoding: 'utf-16be' }
-  }
-  try {
-    // fatal 模式：遇到非法序列直接抛，不会静默替换成 U+FFFD
-    const content = new TextDecoder('utf-8', { fatal: true }).decode(buf)
-    return { content, encoding: 'utf-8' }
-  } catch {
-    /* 不是合法 UTF-8，继续往下猜 */
-  }
-  // GB18030 是 GBK/GB2312 的超集，中文 Windows 上的配置文件基本都是它
-  try {
-    const content = loadIconv().decode(buf, 'gb18030')
-    // 解出来还带替换字符说明也不是 GB18030，别硬认
-    if (!content.includes('�')) return { content, encoding: 'gb18030' }
-  } catch {
-    /* 走兜底 */
-  }
-  return { content: buf.toString('utf-8'), encoding: 'utf-8' }
+interface ReadPrefetch {
+  buf: Buffer
+  /** 本块之后是否还有数据（false 表示还要继续拉） */
+  eof: boolean
 }
 
-/**
- * 按编码把文本编回字节（写回远程文件时用，必须与读入时一致）。
- *
- * UTF-16 必须把 detectTextEncoding 剥掉的 BOM 补回去：
- * 第一，没有 BOM 时 detect 会把它当成含 NUL 的二进制而拒绝打开，用户保存一次就再也打不开原文件；
- * 第二，Windows 记事本/PowerShell 5 缺 BOM 会按 ANSI 解释，中文全变乱码。
- * 能走到 utf-16 两个分支的一定是原本带 BOM 的文件，所以补 BOM 是无损还原。
- * utf-8 / gb18030 没有这个约定，保持原样不加。
- */
-function encodeText(content: string, encoding: TextEncoding): Buffer {
-  if (encoding === 'utf-8') return Buffer.from(content, 'utf-8')
-  if (encoding === 'utf-16le') return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(content, 'utf16le')])
-  if (encoding === 'utf-16be') {
-    const buf = Buffer.from(content, 'utf16le')
-    buf.swap16()
-    return Buffer.concat([Buffer.from([0xfe, 0xff]), buf])
-  }
-  return loadIconv().encode(content, 'gb18030')
+interface ReadStreamBase {
+  sessionId: string
+  size: number
+  /** 渲染层已取消/切换文件；后台预读必须停止发起新请求 */
+  cancelled: boolean
+  /** 已交给渲染层的明文字节数（进度用，钳位到 size） */
+  received: number
+  textDecoder: StreamTextDecoder
+  /** 只在途 1 块，最多 2MB；readNextText 直接 await 它 */
+  prefetch: Promise<ReadPrefetch> | null
 }
+
+interface SftpReadStreamState extends ReadStreamBase {
+  kind: 'sftp'
+  sftp: SFTPWrapper
+  handle: Buffer
+  offset: number
+}
+
+interface GzipReadStreamState extends ReadStreamBase {
+  kind: 'gzip'
+  reader: GzipTextReader
+}
+
+type ReadStreamState = SftpReadStreamState | GzipReadStreamState
 
 /** 唤醒所有挂在暂停点上的等待者 */
 function wake(ctl: TransferControl): void {
@@ -736,6 +806,486 @@ async function readRemoteRange(
   return buf.subarray(0, filled)
 }
 
+/**
+ * 与 readRemoteRange 相同的语义，但把 64 KB 分片并行发出。
+ *
+ * 只给编辑器首屏/后续块用，不动下载链路：下载侧已经有 CHUNK_INFLIGHT 的
+ * 外层并发，再叠一层会把老设备的请求队列打爆。这里每个分片仍然自己循环
+ * 补读短包，所以 32 KB/16 KB 的 sftp-server 也不会读出零洞。
+ */
+async function readRemoteRangePipelined(
+  sftp: SFTPWrapper,
+  handle: Buffer,
+  length: number,
+  position: number,
+  shouldStop?: () => boolean
+): Promise<Buffer> {
+  if (length <= 0) return Buffer.alloc(0)
+  const buf = Buffer.allocUnsafe(length)
+  const segmentCount = Math.ceil(length / EDIT_READ_SEGMENT)
+  const segmentGot = new Array<number>(segmentCount).fill(-1)
+  let next = 0
+  let stopped = false
+
+  const worker = async (): Promise<void> => {
+    while (!stopped) {
+      if (shouldStop?.()) {
+        stopped = true
+        return
+      }
+      const index = next
+      next += 1
+      if (index >= segmentCount) return
+      const start = index * EDIT_READ_SEGMENT
+      const want = Math.min(EDIT_READ_SEGMENT, length - start)
+      let got = 0
+      while (got < want) {
+        if (shouldStop?.()) {
+          stopped = true
+          return
+        }
+        const n = await withTimeout(
+          pRead(sftp, handle, buf, start + got, want - got, position + start + got),
+          CHUNK_TIMEOUT_MS,
+          '下载分块'
+        )
+        if (n <= 0) {
+          stopped = true
+          break
+        }
+        got += n
+      }
+      segmentGot[index] = got
+      if (got < want) stopped = true
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(EDIT_READ_CONCURRENCY, segmentCount) }, () => worker())
+  )
+
+  /*
+   * 并行完成顺序不可控，但分片起点是连续的。只统计从头开始完整/半完整
+   * 且连续的部分；一旦遇到未执行的分片（-1）就说明有分片先撞到 EOF。
+   */
+  let total = 0
+  for (let i = 0; i < segmentCount; i += 1) {
+    const got = segmentGot[i]
+    if (got < 0) break
+    total += got
+    const want = Math.min(EDIT_READ_SEGMENT, length - i * EDIT_READ_SEGMENT)
+    if (got < want) break
+  }
+  return buf.subarray(0, total)
+}
+
+/**
+ * 远端 `gzip -1 -c` 的增量读取器。
+ *
+ * 责任边界：
+ * - 从 exec 通道收压缩字节，按到达顺序喂给 Rust/Node 解码器；
+ * - 把明文按 2MB 切块排队，通道积压或明文到达一块时 pause()，消费后 resume()；
+ * - 首包阶段（还没有任何明文）允许 fail fast，由调用方静默回退 SFTP；
+ * - 一旦开始供数，任何 CRC/截断/远端退出码异常都保存为 failure，
+ *   后续 take() 直接抛出，绝不让编辑器拿到半截文件。
+ *
+ * 停止条件必须等通道 close（而不是只看 stdout end）：SSH 的 exit-status
+ * 可能在 end 之后才到达，提前收工会把 `gzip` 的非零退出码吞掉。
+ */
+class GzipTextReader {
+  private readonly compressedChunks: Buffer[] = []
+  private compressedBytes = 0
+  private readonly plainChunks: Buffer[] = []
+  private plainBytes = 0
+  private pumping = false
+  private decoderFinished = false
+  private streamEnded = false
+  private channelClosed = false
+  private exitCode: number | null = null
+  private exitSignal: string | null = null
+  private eof = false
+  private cancelled = false
+  private failure: Error | null = null
+  private readonly waiters: Array<() => void> = []
+  private paused = false
+  private detached = false
+  private header = Buffer.alloc(0)
+  private headerChecked = false
+  private stderr = ''
+  /** 最后一次收到压缩数据的时刻；首包之后的空闲超时从这里起算 */
+  private lastActivityAt = Date.now()
+  /** 第一批明文解出的时刻；首帧低延迟返回从这里起算 */
+  private firstPlainAt = 0
+
+  private readonly onData = (chunk: Buffer): void => {
+    if (this.cancelled || this.failure || chunk.length === 0) return
+    this.lastActivityAt = Date.now()
+    if (!this.headerChecked) {
+      const need = 2 - this.header.length
+      this.header = Buffer.concat([this.header, chunk.subarray(0, Math.min(need, chunk.length))])
+      if (this.header.length >= 2) {
+        this.headerChecked = true
+        if (this.header[0] !== 0x1f || this.header[1] !== 0x8b) {
+          this.fail(new Error('远端输出不是 gzip 流'))
+          return
+        }
+      }
+    }
+    this.compressedChunks.push(chunk)
+    this.compressedBytes += chunk.length
+    if (this.compressedBytes >= EDIT_GZIP_COMPRESSED_HWM) this.pause()
+    void this.pump()
+  }
+
+  private readonly onEnd = (): void => {
+    this.streamEnded = true
+    void this.pump()
+  }
+
+  private readonly onClose = (code?: number | null, signal?: string | null): void => {
+    if (this.cancelled) return
+    if (typeof code === 'number') this.exitCode = code
+    if (typeof signal === 'string' && signal) this.exitSignal = signal
+    this.channelClosed = true
+    /*
+     * 少数服务器在异常断开时只发 close 不发 end。把 close 也视为数据结束，
+     * 让 pump 走到 finish()，由 CRC 校验给出明确结论。
+     */
+    this.streamEnded = true
+    void this.pump()
+  }
+
+  private readonly onExit = (code: number | null, signal?: string): void => {
+    if (typeof code === 'number') this.exitCode = code
+    else if (typeof signal === 'string' && signal) this.exitSignal = signal
+    void this.pump()
+  }
+
+  private readonly onError = (err: Error): void => {
+    this.fail(err)
+  }
+
+  private readonly onStderr = (chunk: Buffer): void => {
+    if (this.stderr.length >= EDIT_GZIP_STDERR_MAX) return
+    const text = chunk.toString('utf8')
+    this.stderr += text.slice(0, EDIT_GZIP_STDERR_MAX - this.stderr.length)
+  }
+
+  constructor(
+    private readonly channel: ClientChannel,
+    private readonly decoder: GzipDecoder,
+    private readonly idleTimeoutMs = CHUNK_TIMEOUT_MS
+  ) {
+    channel.on('data', this.onData)
+    channel.on('end', this.onEnd)
+    channel.on('close', this.onClose)
+    channel.on('exit', this.onExit)
+    channel.on('error', this.onError)
+    channel.stderr?.on('data', this.onStderr)
+  }
+
+  /**
+   * 取下一块明文。
+   *
+   * 首包阶段只对「一点输出都没有」用 firstByteTimeoutMs 快速失败回退；
+   * 一旦有明文输出（以及后续所有块），改用 idleTimeoutMs 判断链路是否静默，
+   * 避免把慢链路当成坏链路，又不给静默断链留下无限等待。
+   */
+  async take(
+    max: number,
+    firstByteTimeoutMs = 0,
+    earlyReturn?: { minBytes: number; settleMs: number }
+  ): Promise<ReadPrefetch> {
+    const firstDeadline = firstByteTimeoutMs > 0 ? Date.now() + firstByteTimeoutMs : 0
+    const waitStartedAt = Date.now()
+    for (;;) {
+      if (this.cancelled) throw new Error('读取流已取消')
+      if (this.failure) throw this.failure
+      if (this.plainBytes >= max || this.eof) break
+      /*
+       * 首帧不为「攒满 256KB」死等：满 32KB 立刻返回，或已有明文且
+       * 距首字节超过 120ms 就把手上这些先交给渲染层。
+       */
+      if (earlyReturn && this.plainBytes > 0) {
+        if (this.plainBytes >= earlyReturn.minBytes) break
+        const firstAt = this.firstPlainAt || waitStartedAt
+        if (Date.now() - firstAt >= earlyReturn.settleMs) break
+      }
+      if (firstDeadline > 0 && this.plainBytes === 0) {
+        const left = firstDeadline - Date.now()
+        if (left <= 0) throw new Error('gzip 首包等待超时')
+        await this.waitWake(left)
+      } else {
+        /*
+         * 已经解出部分明文（或首包之后）不能再无限等：ssh2 静默断链时
+         * 回调不会触发，只能靠「多久没收到压缩数据」判死。
+         * 以 waitStartedAt 兜底：若此前因背压 pause() 或等待慢消费者（输入法组词/
+         * 后台标签）很久，不能拿暂停前的 lastActivityAt 把恢复后的健康流误杀。
+         */
+        const idleAnchor = Math.max(this.lastActivityAt, waitStartedAt)
+        let left = idleAnchor + this.idleTimeoutMs - Date.now()
+        if (left <= 0) {
+          const err = new Error('gzip 链路中断：长时间没有收到新数据')
+          this.fail(err)
+          throw err
+        }
+        if (earlyReturn && this.plainBytes > 0) {
+          const firstAt = this.firstPlainAt || waitStartedAt
+          const settleLeft = Math.max(1, firstAt + earlyReturn.settleMs - Date.now())
+          left = Math.min(left, settleLeft)
+        }
+        await this.waitWake(left)
+      }
+    }
+
+    const length = Math.min(max, this.plainBytes)
+    const buf = this.takePlain(length)
+    if (
+      !this.eof &&
+      !this.streamEnded &&
+      this.plainBytes < EDIT_STREAM_CHUNK &&
+      this.compressedBytes < EDIT_GZIP_COMPRESSED_HWM
+    ) {
+      this.resume()
+    }
+    if (this.compressedChunks.length > 0 && this.plainBytes < EDIT_STREAM_CHUNK) {
+      void this.pump()
+    }
+    return { buf, eof: this.eof && this.plainBytes === 0 }
+  }
+
+  cancel(): void {
+    if (this.cancelled) return
+    this.cancelled = true
+    this.detach()
+    this.wake()
+    this.plainChunks.length = 0
+    this.plainBytes = 0
+    this.compressedChunks.length = 0
+    this.compressedBytes = 0
+    /*
+     * 先让远端 gzip 收到 TERM，再结束通道。直接 close 只关本地这一端，
+     * 远端进程可能继续写一个已经没人读的管道，断连时留下孤儿。
+     */
+    try {
+      this.channel.signal('TERM')
+    } catch {
+      /* 通道已关闭或服务端不支持 signal */
+    }
+    if (this.paused) {
+      this.paused = false
+      try {
+        this.channel.resume()
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      this.channel.end()
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.channel.close()
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.channel.destroy()
+    } catch {
+      /* ignore */
+    }
+    this.decoder.close()
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return
+    this.pumping = true
+    try {
+      while (!this.cancelled && !this.failure) {
+        /*
+         * 已有一整块明文待消费时停止继续解压：exec 通道可能已经 pause，
+         * 但它之前缓冲的压缩数据仍能解出数倍明文，继续泵会突破上限。
+         * take() 消费后再重新唤醒 pump。
+         */
+        if (this.plainBytes >= EDIT_STREAM_CHUNK) break
+        const chunk = this.compressedChunks.shift()
+        if (!chunk) break
+        this.compressedBytes -= chunk.length
+
+        let out: Buffer
+        try {
+          out = await this.decoder.write(chunk)
+        } catch (err) {
+          this.fail(err)
+          break
+        }
+        if (this.cancelled || this.failure) break
+        if (out.length > 0) this.appendPlain(out)
+        if (
+          !this.streamEnded &&
+          this.compressedBytes < EDIT_GZIP_COMPRESSED_HWM &&
+          this.plainBytes < EDIT_STREAM_CHUNK
+        ) {
+          this.resume()
+        }
+      }
+
+      if (
+        !this.cancelled &&
+        !this.failure &&
+        this.streamEnded &&
+        this.channelClosed &&
+        this.compressedBytes === 0
+      ) {
+        await this.finishDecoder()
+      }
+    } finally {
+      this.pumping = false
+      if (
+        !this.cancelled &&
+        !this.failure &&
+        this.compressedChunks.length > 0 &&
+        this.plainBytes < EDIT_STREAM_CHUNK
+      ) {
+        void this.pump()
+      }
+    }
+  }
+
+  private async finishDecoder(): Promise<void> {
+    if (this.decoderFinished) return
+    this.decoderFinished = true
+
+    if (this.exitSignal) {
+      this.fail(new Error(`远端 gzip 被信号 ${this.exitSignal} 终止`))
+      return
+    }
+    if (this.exitCode !== null && this.exitCode !== 0) {
+      const detail = this.stderr.trim().replace(/\s+/g, ' ').slice(0, 200)
+      this.fail(
+        new Error(`远端 gzip 退出码 ${this.exitCode}${detail ? `：${detail}` : ''}`)
+      )
+      return
+    }
+
+    let out: Buffer
+    try {
+      out = await this.decoder.finish()
+    } catch (err) {
+      this.fail(err)
+      return
+    }
+    if (this.cancelled || this.failure) return
+    if (out.length > 0) this.appendPlain(out)
+    this.eof = true
+    this.detach()
+    this.decoder.close()
+    this.wake()
+  }
+
+  private appendPlain(out: Buffer): void {
+    if (this.plainBytes === 0 && out.length > 0) this.firstPlainAt = Date.now()
+    for (let offset = 0; offset < out.length; offset += EDIT_STREAM_CHUNK) {
+      const end = Math.min(offset + EDIT_STREAM_CHUNK, out.length)
+      const piece = out.subarray(offset, end)
+      this.plainChunks.push(piece)
+      this.plainBytes += piece.length
+    }
+    this.wake()
+    if (this.plainBytes >= EDIT_STREAM_CHUNK) this.pause()
+  }
+
+  private takePlain(length: number): Buffer {
+    if (length <= 0) return Buffer.alloc(0)
+    const parts: Buffer[] = []
+    let remaining = length
+    while (remaining > 0 && this.plainChunks.length > 0) {
+      const head = this.plainChunks[0]
+      if (head.length <= remaining) {
+        parts.push(head)
+        this.plainChunks.shift()
+        remaining -= head.length
+      } else {
+        parts.push(head.subarray(0, remaining))
+        this.plainChunks[0] = head.subarray(remaining)
+        remaining = 0
+      }
+    }
+    this.plainBytes -= length - remaining
+    if (parts.length === 1) return parts[0]
+    return Buffer.concat(parts, length - remaining)
+  }
+
+  private fail(err: unknown): void {
+    if (this.failure || this.cancelled) return
+    this.failure = err instanceof Error ? err : new Error(String(err))
+    this.pause()
+    this.detach()
+    try {
+      this.channel.close()
+    } catch {
+      /* ignore */
+    }
+    this.decoder.close()
+    this.wake()
+  }
+
+  private waitWake(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = (): void => {
+        if (timer) clearTimeout(timer)
+        const index = this.waiters.indexOf(done)
+        if (index >= 0) this.waiters.splice(index, 1)
+        resolve()
+      }
+      this.waiters.push(done)
+      if (ms > 0) timer = setTimeout(done, ms)
+    })
+  }
+
+  private wake(): void {
+    const waiters = this.waiters.splice(0)
+    for (const resolve of waiters) resolve()
+  }
+
+  private pause(): void {
+    if (this.paused || this.cancelled) return
+    this.paused = true
+    try {
+      this.channel.pause()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private resume(): void {
+    if (!this.paused || this.cancelled) return
+    this.paused = false
+    this.lastActivityAt = Date.now()
+    try {
+      this.channel.resume()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private detach(): void {
+    if (this.detached) return
+    this.detached = true
+    this.channel.off('data', this.onData)
+    this.channel.off('end', this.onEnd)
+    this.channel.off('close', this.onClose)
+    this.channel.off('exit', this.onExit)
+    this.channel.stderr?.off('data', this.onStderr)
+    /*
+     * error 监听故意保留：detach 后仍可能因 close()/destroy() 异步收到
+     * error，没有监听会升级成进程级 uncaughtException；fail() 自带幂等保护。
+     */
+  }
+}
+
 function pWrite(
   sftp: SFTPWrapper,
   handle: Buffer,
@@ -1038,11 +1588,30 @@ export function isSftpSubsystemUnavailableError(err: unknown): boolean {
 
 /* ------------------------------ 管理器 ------------------------------ */
 
+interface SftpManagerOptions {
+  /** gzip 首包之后等待下一批数据的空闲上限（测试可注入更短值） */
+  gzipIdleTimeoutMs?: number
+  /** 等待 client.exec 回调的上限（测试可注入更短值） */
+  gzipExecTimeoutMs?: number
+}
+
 /** 导出类供回归脚本驱动（生产只使用下方的单例） */
 export class SftpManager {
   private wrappers = new Map<string, SFTPWrapper>()
+  /**
+   * 正在流式读取的编辑器文件。
+   * 句柄必须跨 IPC 调用保留；渲染层关闭/切文件时通过 cancel 显式释放，
+   * 会话断开时 clearSession 兜底清理。
+   */
+  private readStreams = new Map<string, ReadStreamState>()
   /** 正在挂载中的 SFTP 通道（并发请求共享同一次挂载，避免重复 sftp 子系统） */
   private pendingMounts = new Map<string, Promise<SFTPWrapper>>()
+  /**
+   * 前台元数据操作在途数（目录展开 / 刷新 / stat）。
+   * 大文件后台预读看到它就让出一拍，避免同一条 SSH 连接被
+   * 2MB 预读堵住，文件树卡在 loading。
+   */
+  private activeMetaOps = 0
 
   /**
    * 已被占位、但还没落盘的下载目标路径（原样大小写）。
@@ -1086,6 +1655,19 @@ export class SftpManager {
   private pendingMode = new Map<string, Promise<SftpBackendMode>>()
   /** 首次确认降级时的通知钩子（主进程转成 IPC 事件推给渲染层） */
   private onMode: ((e: SftpModeEvent) => void) | null = null
+  private readonly gzipIdleTimeoutMs: number
+  private readonly gzipExecTimeoutMs: number
+  /**
+   * 已确认远端不支持 gzip 的会话。无 gzip / 非 1f8b / exec 失败或超时
+   * 触发过一次回退后，同会话后续大文件直接走 SFTP，不再重复等超时。
+   */
+  private readonly gzipDisabledSessions = new Set<string>()
+
+  constructor(options: SftpManagerOptions = {}) {
+    this.gzipIdleTimeoutMs = options.gzipIdleTimeoutMs ?? CHUNK_TIMEOUT_MS
+    this.gzipExecTimeoutMs = options.gzipExecTimeoutMs ?? EDIT_GZIP_EXEC_TIMEOUT_MS
+  }
+
   setProgressHandler(handler: ProgressHandler): void {
     this.onProgress = handler
   }
@@ -1205,6 +1787,10 @@ export class SftpManager {
   clearSession(sessionId: string): void {
     this.pendingMounts.delete(sessionId)
     this.homes.delete(sessionId)
+    for (const [streamId, stream] of [...this.readStreams]) {
+      if (stream.sessionId !== sessionId) continue
+      this.finishReadStream(streamId)
+    }
     /*
      * 后端判定必须跟着会话一起清掉。
      *
@@ -1214,6 +1800,7 @@ export class SftpManager {
      */
     this.sessionModes.delete(sessionId)
     this.pendingMode.delete(sessionId)
+    this.gzipDisabledSessions.delete(sessionId)
     const wrapper = this.wrappers.get(sessionId)
     if (!wrapper) return
     this.wrappers.delete(sessionId)
@@ -1510,23 +2097,28 @@ export class SftpManager {
   }
 
   async list(sessionId: string, dir: string): Promise<RemoteFile[]> {
-    const mode = await this.resolveBackend(sessionId)
-    if (mode === 'shell') {
-      return shellList(await this.shellClient(sessionId), dir)
-    }
-    const sftp = await this.getSftp(sessionId)
+    this.activeMetaOps += 1
     try {
-      return toRemoteFiles(dir, await pReaddir(sftp, dir))
-    } catch (err) {
-      /*
-       * 只有「通道本身坏了」才作废重挂。
-       * ssh2 的 SFTP 状态错误带数字 code（2=不存在、3=没权限），那是目录的问题；
-       * 以前一律 invalidate，结果一个没权限的目录让整条通道作废，
-       * 下一个请求要重新握手（几百毫秒）—— 用户感知就是「刷新很慢」。
-       * listMany 的判定本来就是对的，这里对齐。
-       */
-      if (typeof (err as { code?: unknown }).code !== 'number') this.invalidate(sessionId)
-      throw new Error(`读取目录失败：${err instanceof Error ? err.message : String(err)}`)
+      const mode = await this.resolveBackend(sessionId)
+      if (mode === 'shell') {
+        return shellList(await this.shellClient(sessionId), dir)
+      }
+      const sftp = await this.getSftp(sessionId)
+      try {
+        return toRemoteFiles(dir, await pReaddir(sftp, dir))
+      } catch (err) {
+        /*
+         * 只有「通道本身坏了」才作废重挂。
+         * ssh2 的 SFTP 状态错误带数字 code（2=不存在、3=没权限），那是目录的问题；
+         * 以前一律 invalidate，结果一个没权限的目录让整条通道作废，
+         * 下一个请求要重新握手（几百毫秒）—— 用户感知就是「刷新很慢」。
+         * listMany 的判定本来就是对的，这里对齐。
+         */
+        if (typeof (err as { code?: unknown }).code !== 'number') this.invalidate(sessionId)
+        throw new Error(`读取目录失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    } finally {
+      this.activeMetaOps -= 1
     }
   }
 
@@ -1546,40 +2138,45 @@ export class SftpManager {
     sessionId: string,
     dirs: string[]
   ): Promise<{ dirs: Record<string, RemoteFile[]>; errors: Record<string, string> }> {
-    const mode = await this.resolveBackend(sessionId)
-    if (mode === 'shell') {
-      // shell 侧自带并发池（SHELL_LIST_CONCURRENCY），语义与这里一致
-      return shellListMany(await this.shellClient(sessionId), dirs)
-    }
-    const sftp = await this.getSftp(sessionId)
-    const dirsOut: Record<string, RemoteFile[]> = {}
-    const errors: Record<string, string> = {}
-    const queue = [...new Set(dirs)]
-    /*
-     * 只有「通道本身坏了」才作废重挂：ssh2 的 SFTP 状态错误带数字 code（2=不存在、
-     * 3=没权限），那是单个目录的问题。以前按「一个都没读成」来判断，展开一个全是
-     * 无权限目录的父目录时整条通道被拆掉重连，用户感知就是面板卡几百毫秒。
-     */
-    let channelBroken = false
+    this.activeMetaOps += 1
+    try {
+      const mode = await this.resolveBackend(sessionId)
+      if (mode === 'shell') {
+        // shell 侧自带并发池（SHELL_LIST_CONCURRENCY），语义与这里一致
+        return shellListMany(await this.shellClient(sessionId), dirs)
+      }
+      const sftp = await this.getSftp(sessionId)
+      const dirsOut: Record<string, RemoteFile[]> = {}
+      const errors: Record<string, string> = {}
+      const queue = [...new Set(dirs)]
+      /*
+       * 只有「通道本身坏了」才作废重挂：ssh2 的 SFTP 状态错误带数字 code（2=不存在、
+       * 3=没权限），那是单个目录的问题。以前按「一个都没读成」来判断，展开一个全是
+       * 无权限目录的父目录时整条通道被拆掉重连，用户感知就是面板卡几百毫秒。
+       */
+      let channelBroken = false
 
-    const worker = async (): Promise<void> => {
-      for (;;) {
-        const dir = queue.shift()
-        if (dir === undefined) return
-        try {
-          dirsOut[dir] = toRemoteFiles(dir, await pReaddir(sftp, dir))
-        } catch (err) {
-          if (typeof (err as { code?: unknown }).code !== 'number') channelBroken = true
-          errors[dir] = err instanceof Error ? err.message : String(err)
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          const dir = queue.shift()
+          if (dir === undefined) return
+          try {
+            dirsOut[dir] = toRemoteFiles(dir, await pReaddir(sftp, dir))
+          } catch (err) {
+            if (typeof (err as { code?: unknown }).code !== 'number') channelBroken = true
+            errors[dir] = err instanceof Error ? err.message : String(err)
+          }
         }
       }
-    }
 
-    await Promise.all(
-      Array.from({ length: Math.min(LIST_MANY_CONCURRENCY, queue.length) }, () => worker())
-    )
-    if (channelBroken) this.invalidate(sessionId)
-    return { dirs: dirsOut, errors }
+      await Promise.all(
+        Array.from({ length: Math.min(LIST_MANY_CONCURRENCY, queue.length) }, () => worker())
+      )
+      if (channelBroken) this.invalidate(sessionId)
+      return { dirs: dirsOut, errors }
+    } finally {
+      this.activeMetaOps -= 1
+    }
   }
 
   /**
@@ -1691,12 +2288,405 @@ export class SftpManager {
   /* ------------------------------ 远程编辑 ------------------------------ */
 
   /**
+   * 开始读取远程文本：小文件直接整份返回，大文件只返回首屏并保留远端句柄。
+   *
+   * 这是 20MB 日志能「看起来秒开」的关键：SFTP 拉完 20MB 本身就要几百毫秒
+   * 到几秒（取决于链路），继续优化渲染层没有意义。先把首屏交给 CodeMirror，
+   * 剩余字节由渲染层按需拉取，用户不用盯着空白等完整文件。
+   */
+  async beginReadText(sessionId: string, path: string): Promise<RemoteTextStreamStart> {
+    if ((await this.resolveBackend(sessionId)) === 'shell') {
+      const read = await shellReadText(
+        await this.shellClient(sessionId),
+        path,
+        detectTextEncoding,
+        EDIT_SIZE_LIMIT,
+        EDIT_WRITE_TIMEOUT_MS
+      )
+      const size = Buffer.byteLength(read.content, 'utf8')
+      return {
+        streamId: null,
+        size,
+        encoding: read.encoding,
+        content: read.content,
+        received: size,
+        done: true
+      }
+    }
+
+    const sftp = await this.getSftp(sessionId)
+    const st = await pLstat(sftp, path)
+    let size = st.size
+    if (st.isSymbolicLink()) {
+      const target = await pStat(sftp, path)
+      size = target.size
+    }
+    if (size > EDIT_SIZE_LIMIT) {
+      throw new Error(
+        `文件过大（${(size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 32 MB）`
+      )
+    }
+
+    if (size <= EDIT_STREAM_THRESHOLD) {
+      const buf = await pReadFile(sftp, path).catch((err: unknown) => {
+        throw new Error(`读取失败：${err instanceof Error ? err.message : String(err)}`)
+      })
+      if (
+        buf.includes(0) &&
+        !(buf[0] === 0xff && buf[1] === 0xfe) &&
+        !(buf[0] === 0xfe && buf[1] === 0xff)
+      ) {
+        throw new Error('该文件看起来是二进制文件，无法以文本方式编辑')
+      }
+      const decoded = detectTextEncoding(buf)
+      return {
+        streamId: null,
+        size,
+        encoding: decoded.encoding,
+        content: decoded.content,
+        received: buf.length,
+        done: true
+      }
+    }
+
+    /*
+     * 大文件先尝试远端 gzip：19MB 文本日志通常能压到 3–5MB，且远端 `-1`
+     * 级别的 CPU 开销很低。任何首包异常（exec 失败 / 无 gzip / 2.5s 无输出 /
+     * 不是 1f8b 魔数）都静默回退下面的 SFTP 分块流，不改变用户可见行为。
+     */
+    const gzip = await this.tryOpenGzipText(sessionId, path, size)
+    if (gzip) {
+      if (gzip.eof) {
+        gzip.reader.cancel()
+        return {
+          streamId: null,
+          size,
+          encoding: gzip.encoding,
+          content: gzip.content + gzip.textDecoder.end(),
+          received: Math.min(size, gzip.first.length),
+          done: true
+        }
+      }
+      const streamId = randomUUID()
+      const state: GzipReadStreamState = {
+        kind: 'gzip',
+        sessionId,
+        size,
+        cancelled: false,
+        received: gzip.first.length,
+        textDecoder: gzip.textDecoder,
+        prefetch: null,
+        reader: gzip.reader
+      }
+      this.readStreams.set(streamId, state)
+      this.startPrefetch(state)
+      return {
+        streamId,
+        size,
+        encoding: gzip.encoding,
+        content: gzip.content,
+        received: gzip.first.length,
+        done: false
+      }
+    }
+
+    const handle = await pOpen(sftp, path, 'r')
+    try {
+      const firstLength = Math.min(size, EDIT_STREAM_FIRST)
+      const first =
+        firstLength > 0
+          ? await readRemoteRangePipelined(sftp, handle, firstLength, 0)
+          : Buffer.alloc(0)
+      if (first.length === 0) {
+        void pClose(sftp, handle)
+        return {
+          streamId: null,
+          size,
+          encoding: 'utf-8',
+          content: '',
+          received: 0,
+          done: true
+        }
+      }
+      const decoded = decodeStreamStart(first)
+      if (first.length >= size) {
+        void pClose(sftp, handle)
+        return {
+          streamId: null,
+          size,
+          encoding: decoded.encoding,
+          content: decoded.content + decoded.decoder.end(),
+          received: first.length,
+          done: true
+        }
+      }
+      const streamId = randomUUID()
+      const state: SftpReadStreamState = {
+        kind: 'sftp',
+        sessionId,
+        sftp,
+        handle,
+        size,
+        cancelled: false,
+        offset: first.length,
+        received: first.length,
+        textDecoder: decoded.decoder,
+        prefetch: null
+      }
+      this.readStreams.set(streamId, state)
+      this.startPrefetch(state)
+      return {
+        streamId,
+        size,
+        encoding: decoded.encoding,
+        content: decoded.content,
+        received: first.length,
+        done: false
+      }
+    } catch (err) {
+      await pClose(sftp, handle)
+      throw err
+    }
+  }
+
+  /**
+   * 尝试建立远端 gzip 流。返回 null 表示静默回退 SFTP。
+   *
+   * 这里不 catch 二进制文件错误：`decodeStreamStart` 的 NUL 拦截必须原样
+   * 透给编辑器，回退 SFTP 只会把同一份二进制内容再读一遍。
+   */
+  private async tryOpenGzipText(
+    sessionId: string,
+    path: string,
+    size: number
+  ): Promise<{
+    first: Buffer
+    encoding: TextEncoding
+    textDecoder: StreamTextDecoder
+    content: string
+    eof: boolean
+    reader: GzipTextReader
+  } | null> {
+    if (size <= EDIT_STREAM_THRESHOLD || size > EDIT_SIZE_LIMIT) return null
+    if (COMPRESSED_FILE_EXTENSIONS.has(extname(path).toLowerCase())) return null
+    if (GZIP_UNSAFE_PATH_CHARS.test(path)) return null
+    if (this.gzipDisabledSessions.has(sessionId)) return null
+
+    const client = sessionManager.getClient(sessionId)
+    if (!client) return null
+
+    const decoder = createGzipDecoder(EDIT_SIZE_LIMIT)
+    let channel: ClientChannel
+    try {
+      channel = await new Promise<ClientChannel>((resolve, reject) => {
+        let settled = false
+        const timer = setTimeout(() => {
+          if (settled) return
+          settled = true
+          reject(new Error('远端 gzip 启动超时'))
+        }, this.gzipExecTimeoutMs)
+        timer.unref?.()
+        try {
+          /*
+           * `exec` 让远端 shell 用 gzip 替换自身，不再多留一层中间 shell。
+           * 断连时信号直接落到 gzip，避免孤儿进程继续读一个已关闭的文件。
+           */
+          client.exec(`exec gzip -1 -c -- ${shQuote(path)}`, (err, ch) => {
+            if (settled) {
+              ch?.on('error', () => {})
+              try {
+                ch?.close()
+              } catch {
+                /* ignore */
+              }
+              try {
+                ch?.destroy()
+              } catch {
+                /* ignore */
+              }
+              return
+            }
+            settled = true
+            clearTimeout(timer)
+            if (err) {
+              ch?.on('error', () => {})
+              try {
+                ch?.close()
+              } catch {
+                /* ignore */
+              }
+              try {
+                ch?.destroy()
+              } catch {
+                /* ignore */
+              }
+              reject(err)
+            } else resolve(ch)
+          })
+        } catch (err) {
+          if (!settled) {
+            settled = true
+            clearTimeout(timer)
+            reject(err instanceof Error ? err : new Error(String(err)))
+          }
+        }
+      })
+    } catch {
+      this.gzipDisabledSessions.add(sessionId)
+      decoder.close()
+      return null
+    }
+
+    const reader = new GzipTextReader(channel, decoder, this.gzipIdleTimeoutMs)
+    try {
+      const first = await reader.take(EDIT_STREAM_FIRST, EDIT_GZIP_FIRST_TIMEOUT_MS, {
+        minBytes: EDIT_GZIP_FIRST_BYTES,
+        settleMs: EDIT_GZIP_FIRST_SETTLE_MS
+      })
+      if (first.buf.length === 0 && first.eof) {
+        reader.cancel()
+        this.gzipDisabledSessions.add(sessionId)
+        return null
+      }
+      const decoded = decodeStreamStart(first.buf)
+      return {
+        first: first.buf,
+        encoding: decoded.encoding,
+        textDecoder: decoded.decoder,
+        content: decoded.content,
+        eof: first.eof,
+        reader
+      }
+    } catch (err) {
+      reader.cancel()
+      if (err instanceof Error && err.message.includes('二进制')) throw err
+      this.gzipDisabledSessions.add(sessionId)
+      return null
+    }
+  }
+
+  /**
+   * 启动「下一块」的后台预读（最多 1 块）。
+   *
+   * 渲染层还在 dispatch 当前块时，主进程已经把下一块网络读取 / 解压跑完；
+   * readNextText 直接 await 这个 Promise，形成网络与 CodeMirror 拼接的流水线。
+   * 每个 Promise 都挂一个空 catch：取消时可能没人再 await，不能让它变成
+   * unhandledRejection。
+   */
+  private startPrefetch(state: ReadStreamState): void {
+    if (state.prefetch) return
+
+    if (state.kind === 'sftp') {
+      const remaining = Math.max(0, state.size - state.offset)
+      if (remaining <= 0) {
+        state.prefetch = Promise.resolve({ buf: Buffer.alloc(0), eof: true })
+        return
+      }
+      const requested = Math.min(EDIT_STREAM_CHUNK, remaining)
+      const position = state.offset
+      const promise = this.afterMetaOpsPause(() =>
+        readRemoteRangePipelined(state.sftp, state.handle, requested, position, () => state.cancelled)
+      ).then((buf) => ({ buf, eof: buf.length < requested }))
+      state.prefetch = promise
+      void promise.catch(() => undefined)
+      return
+    }
+
+    const promise = this.afterMetaOpsPause(() => state.reader.take(EDIT_STREAM_CHUNK))
+    state.prefetch = promise
+    void promise.catch(() => undefined)
+  }
+
+  /**
+   * 大文件后台预读给前台目录操作让路：有 list/listMany 在途时先跳一个
+   * 宏任务，让它们把 SFTP 请求排到前面。只让一拍，不会饿死读流。
+   */
+  private afterMetaOpsPause<T>(run: () => Promise<T>): Promise<T> {
+    if (this.activeMetaOps === 0) return run()
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        run().then(resolve, reject)
+      }, 0)
+      timer.unref?.()
+    })
+  }
+
+  /** 拉取流式读取的下一块；渲染层串行调用，主进程预读一块形成流水线 */
+  async readNextText(streamId: string): Promise<RemoteTextStreamChunk> {
+    const state = this.readStreams.get(streamId)
+    if (!state) throw new Error('读取流已结束或不存在，请重新打开文件')
+
+    let pending = state.prefetch
+    if (!pending) {
+      this.startPrefetch(state)
+      pending = state.prefetch
+    }
+    if (!pending) throw new Error('读取流没有可用的预读块，请重新打开文件')
+    state.prefetch = null
+    try {
+      const prefetched = await pending
+      if (this.readStreams.get(streamId) !== state) throw new Error('读取流已取消')
+      if (prefetched.buf.length === 0 && !prefetched.eof) {
+        throw new Error('读取流返回空块但未结束')
+      }
+      if (prefetched.buf.length === 0) {
+        const content = state.textDecoder.end()
+        this.finishReadStream(streamId)
+        return { content, received: state.received, done: true }
+      }
+
+      if (state.kind === 'sftp') state.offset += prefetched.buf.length
+      state.received = Math.min(state.size, state.received + prefetched.buf.length)
+      const done =
+        prefetched.eof || (state.kind === 'sftp' && state.received >= state.size)
+      /*
+       * 先启动下一块预读，再解码当前块。即使解码/渲染要花几十毫秒，
+       * 下一块也已经在这段时间里从网络回来了。
+       */
+      if (!done) this.startPrefetch(state)
+
+      let content = state.textDecoder.write(prefetched.buf)
+      if (done) {
+        content += state.textDecoder.end()
+        this.finishReadStream(streamId)
+      }
+      return { content, received: state.received, done }
+    } catch (err) {
+      const cancelled = state.cancelled
+      this.finishReadStream(streamId)
+      throw cancelled ? new Error('读取流已取消') : err
+    }
+  }
+
+  /** 渲染层切文件/关标签时主动放弃剩余内容 */
+  cancelReadText(streamId: string): void {
+    this.finishReadStream(streamId)
+  }
+
+  private finishReadStream(streamId: string): void {
+    const state = this.readStreams.get(streamId)
+    if (!state) return
+    state.cancelled = true
+    this.readStreams.delete(streamId)
+    const pending = state.prefetch
+    state.prefetch = null
+    if (pending) void pending.catch(() => undefined)
+    if (state.kind === 'gzip') {
+      state.reader.cancel()
+      return
+    }
+    void pClose(state.sftp, state.handle)
+  }
+
+  /**
    * 读取远程文本文件。
    *
    * 返回值带编码：写回时必须用同一种编码，否则一个 GBK 的 nginx.conf
    * 存一次就变成满屏问号，中文注释永久丢失（旧实现就是这个行为）。
    */
   async readText(sessionId: string, path: string): Promise<RemoteText> {
+    const timing = process.env.SWB_EDITOR_TIMING === '1'
+    const t0 = performance.now()
     /*
      * shell 模式下没有 readFile：用 wc -c 先探大小（超限就不 cat，避免把
      * 一个 500 MB 的日志整体拉进内存），再用 cat 收原始字节，编码探测仍走
@@ -1708,31 +2698,41 @@ export class SftpManager {
         await this.shellClient(sessionId),
         path,
         detectTextEncoding,
-        EDIT_SIZE_LIMIT
+        EDIT_SIZE_LIMIT,
+        EDIT_WRITE_TIMEOUT_MS
       )
     }
     const sftp = await this.getSftp(sessionId)
     const st = await pLstat(sftp, path)
+    const tStat = performance.now()
     if (st.isSymbolicLink()) {
       // 链接是「指路牌」，编辑器把它当成普通文件保存会把链接换成普通文件
       const target = await pStat(sftp, path)
       if (target.size > EDIT_SIZE_LIMIT) {
         throw new Error(
-          `文件过大（${(target.size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 2 MB）`
+          `文件过大（${(target.size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 32 MB）`
         )
       }
     } else if (st.size > EDIT_SIZE_LIMIT) {
       throw new Error(
-        `文件过大（${(st.size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 2 MB）`
+        `文件过大（${(st.size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 32 MB）`
       )
     }
     const buf = await pReadFile(sftp, path).catch((err: unknown) => {
       throw new Error(`读取失败：${err instanceof Error ? err.message : String(err)}`)
     })
+    const tRead = performance.now()
     if (buf.includes(0) && !(buf[0] === 0xff && buf[1] === 0xfe) && !(buf[0] === 0xfe && buf[1] === 0xff)) {
       throw new Error('该文件看起来是二进制文件，无法以文本方式编辑')
     }
-    return detectTextEncoding(buf)
+    const decoded = detectTextEncoding(buf)
+    if (timing) {
+      console.log(
+        `[editor-read] size=${buf.length} stat=${Math.round(tStat - t0)}ms ` +
+          `read=${Math.round(tRead - tStat)}ms decode=${Math.round(performance.now() - tRead)}ms`
+      )
+    }
+    return decoded
   }
 
   /**
@@ -1890,7 +2890,12 @@ export class SftpManager {
     let totalFiles = 0
     let totalBytes = 0
     for (const p of localPaths) {
-      const st = await fs.stat(p).catch(() => null)
+      /*
+       * 扫描预览是只读，但它会把目录结构与体积回传渲染层；先过只读路径守卫，
+       * 防止渲染层被污染后拿它当任意目录探测器。正常上传目录照常放行。
+       */
+      const safe = assertSafeReadPath(p, '扫描待上传目录')
+      const st = await fs.stat(safe).catch(() => null)
       if (!st) continue
       if (!st.isDirectory()) {
         items.push({ localPath: p, name: basename(p), isDir: false, files: 1, bytes: st.size })
@@ -1898,37 +2903,23 @@ export class SftpManager {
         totalBytes += st.size
         continue
       }
-      const files = await walkLocal(p, SCAN_FILE_LIMIT)
       /*
-       * 并发 stat：2 万文件串行 await 是 2 万次「等一次磁盘/网络往返」，
-       * 用户选完文件夹后要干等十几秒才看到「N 个文件、共 X MB」。
-       * 这里的量级是本地 stat，用 LIST_MANY_CONCURRENCY 复用同一个常量，
-       * 不必为一个纯 IO 累加再发明一个新数字。
+       * 原生 walkdir 一次遍历同时拿到文件数与字节数；回退实现保持同样的
+       * 「跳过符号链接、命中 limit 立即停」语义。2 万文件串行 stat 会让
+       * 用户选完文件夹后干等十几秒，这条热路径不再走 JS 并发循环。
        */
-      let bytes = 0
-      let cursor = 0
-      const workers = Array.from({ length: Math.min(LIST_MANY_CONCURRENCY, files.length) }, async () => {
-        for (;;) {
-          const idx = cursor
-          cursor += 1
-          const f = files[idx]
-          if (!f) return
-          const s = await fs.stat(f.full).catch(() => null)
-          if (s) bytes += s.size
-        }
-      })
-      await Promise.all(workers)
+      const summary = await walkSummary(safe, SCAN_FILE_LIMIT)
       items.push({
         localPath: p,
         name: basename(p),
         isDir: true,
-        files: files.length,
-        bytes,
+        files: summary.files,
+        bytes: summary.bytes,
         // 命中上限：数字是下限，UI 提示「至少」
-        truncated: files.length >= SCAN_FILE_LIMIT
+        truncated: summary.truncated
       })
-      totalFiles += files.length
-      totalBytes += bytes
+      totalFiles += summary.files
+      totalBytes += summary.bytes
     }
     return { totalFiles, totalBytes, items }
   }
@@ -2709,14 +3700,6 @@ async function walkLocalTree(root: string, limit?: number): Promise<LocalTree> {
     }
   }
   return { files, dirs, links, truncated: false }
-}
-
-/** 只要文件清单（扫描预览用） */
-async function walkLocal(
-  root: string,
-  limit?: number
-): Promise<Array<{ rel: string; full: string }>> {
-  return (await walkLocalTree(root, limit)).files
 }
 
 /** 远端目录递归遍历 */

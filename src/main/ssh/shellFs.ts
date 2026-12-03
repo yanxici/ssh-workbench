@@ -738,7 +738,8 @@ export async function shellReadText(
   client: Client,
   path: string,
   detectEncoding: (buf: Buffer) => RemoteText,
-  maxBytes: number
+  maxBytes: number,
+  timeoutMs = TRANSFER_TIMEOUT_MS
 ): Promise<RemoteText> {
   const sizeRes = await execChannel(client, 'wc -c < ' + shQuote(path), {
     timeoutMs: SMALL_OP_TIMEOUT_MS
@@ -753,7 +754,9 @@ export async function shellReadText(
   }
 
   const readRes = await execChannel(client, 'cat -- ' + shQuote(path), {
-    timeoutMs: TRANSFER_TIMEOUT_MS
+    timeoutMs,
+    // 默认可执行输出上限是 8 MB；大文本读取必须显式放到与编辑器上限一致
+    maxStdout: limit + 1
   })
   if (readRes.code !== 0) {
     throw new Error('读取远端文件失败：' + (readRes.stderr || 'exit ' + String(readRes.code)))

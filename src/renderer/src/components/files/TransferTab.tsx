@@ -12,7 +12,7 @@ import {
   RotateCcw,
   X
 } from 'lucide-react'
-import type { TransferRecord } from '@shared/types'
+import type { TransferRecord, ZmodemStateEvent } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { cn, formatBytes, formatRelativeTime } from '@/lib/utils'
 import { useTransferStore, isFailedRecord, isLiveRecord } from '@/stores/transferStore'
@@ -21,7 +21,7 @@ import { useSessionStore } from '@/stores/sessionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { amountText, basename, locateKind, parentOf, STATUS_CLASS, statusLabel } from '@/lib/transferFormat'
-import { getZmodemRecordProgress, watchZmodem, type ZmodemProgress } from '@/lib/zmodem'
+import { getZmodemRecordProgress, watchZmodem } from '@/lib/zmodemState'
 import { type I18nKey, useI18n } from '@/i18n'
 
 /**
@@ -303,9 +303,9 @@ function StatusDot({ record }: { record: TransferRecord }): React.JSX.Element {
 }
 
 /** 订阅单条 ZMODEM 进行中记录的实时进度（仅在活任务行启用，避免每行重复订阅或空订阅） */
-function useZmodemLive(record: TransferRecord, enabled: boolean): ZmodemProgress | null {
+function useZmodemLive(record: TransferRecord, enabled: boolean): ZmodemStateEvent | null {
   const sessionId = enabled && record.via === 'zmodem' ? record.sessionId : undefined
-  const [zm, setZm] = useState<ZmodemProgress | null>(() =>
+  const [zm, setZm] = useState<ZmodemStateEvent | null>(() =>
     sessionId ? getZmodemRecordProgress(sessionId, record.id) : null
   )
   useEffect(() => {
@@ -315,7 +315,7 @@ function useZmodemLive(record: TransferRecord, enabled: boolean): ZmodemProgress
     }
     setZm(getZmodemRecordProgress(sessionId, record.id))
     return watchZmodem(sessionId, (p) => {
-      if (p.transferId !== record.id) return
+      if (!p || p.transferId !== record.id) return
       setZm(p.phase === 'active' ? p : null)
     })
   }, [sessionId, record.id])
@@ -328,7 +328,7 @@ function LiveAmount({
   zm
 }: {
   record: TransferRecord
-  zm: ZmodemProgress | null
+  zm: ZmodemStateEvent | null
 }): React.JSX.Element {
   const { t } = useI18n()
   const task = useSftpStore((s) =>
@@ -370,7 +370,7 @@ function LiveProgressBar({
   zm
 }: {
   record: TransferRecord
-  zm: ZmodemProgress | null
+  zm: ZmodemStateEvent | null
 }): React.JSX.Element | null {
   const task = useSftpStore((s) =>
     record.via === 'sftp' ? s.transfers.find((t) => t.id === record.id) : undefined

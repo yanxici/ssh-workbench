@@ -1,0 +1,19 @@
+[package]
+name = "portix-napi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thin napi-rs binding for portix-core"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "2", default-features = false, features = ["napi8", "async", "tokio_rt"] }
+napi-derive = "2"
+portix-core = { path = "../portix-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+
+[build-dependencies]
+napi-build = "2"
+

@@ -128,6 +128,10 @@ export const IPC = {
   SFTP_RENAME: 'sftp:rename',
   SFTP_CHMOD: 'sftp:chmod',
   SFTP_READ: 'sftp:read',
+  /** 大文件编辑：先返回首屏，剩余内容由渲染层按需拉取 */
+  SFTP_READ_BEGIN: 'sftp:read-begin',
+  SFTP_READ_NEXT: 'sftp:read-next',
+  SFTP_READ_CANCEL: 'sftp:read-cancel',
   SFTP_WRITE: 'sftp:write',
   SFTP_UPLOAD: 'sftp:upload',
   SFTP_DOWNLOAD: 'sftp:download',
@@ -147,10 +151,15 @@ export const IPC = {
   /** 该会话当前的文件通道后端（'sftp' | 'shell'），打开面板时对齐首帧 */
   SFTP_MODE: 'sftp:mode',
 
+  /** 超大文档查找：主进程原生行索引，渲染层 worker 作为回退 */
+  EDITOR_SEARCH_NATIVE: 'editor:search-native',
+  /** 关闭编辑器时立即释放该文档的原生索引缓存 */
+  EDITOR_SEARCH_EVICT: 'editor:search-evict',
+
   /* ---------------- 传输记录（历史账本） ---------------- */
   /** 列出全部传输记录（新的在前） */
   TRANSFER_RECORD_LIST: 'transfer:record-list',
-  /** 渲染层回报一条记录（ZMODEM 跑在渲染进程，走这条通道） */
+  /** 渲染层回报一条记录（保留给渲染层发起的传输场景） */
   TRANSFER_RECORD_UPSERT: 'transfer:record-upsert',
   /** 标记旧记录已被某条新记录重试过 */
   TRANSFER_RECORD_RETRIED: 'transfer:record-retried',
@@ -164,12 +173,14 @@ export const IPC = {
   TRANSFER_OPEN_DIR: 'transfer:open-dir',
 
   /* ---------------- ZMODEM 文件传输（sz / rz） ---------------- */
-  ZM_PICK_FILES: 'zm:pick-files',
-  ZM_PICK_DIR: 'zm:pick-dir',
-  ZM_SAVE_BEGIN: 'zm:save-begin',
-  ZM_SAVE_APPEND: 'zm:save-append',
-  ZM_SAVE_FINISH: 'zm:save-finish',
-  ZM_SEND_BYTES: 'zm:send-bytes',
+  /** 渲染层对主进程接管请求的答复 */
+  ZM_CONFIRM: 'zm:confirm',
+  /** 传输中重新选择接收目录 */
+  ZM_CHOOSE_DIR: 'zm:choose-dir',
+  /** 用户主动中断（进度面板 / Esc / Ctrl-C） */
+  ZM_ABORT: 'zm:abort',
+  /** 取某会话当前状态快照（切换标签回来时对齐） */
+  ZM_STATE: 'zm:state',
 
   /* ---------------- trzsz 文件传输（trz / tsz） ---------------- */
   /**
@@ -325,6 +336,10 @@ export const IPC = {
   /** 更新状态机变化（检查中/有新版/下载进度/待重启安装/失败） */
   EVT_UPDATE_STATUS: 'evt:update-status',
   EVT_SESSION_DATA: 'evt:session-data',
+  /** ZMODEM 状态/进度（主进程解析协议后推送，约 150ms 节流） */
+  EVT_ZMODEM_STATE: 'evt:zmodem-state',
+  /** ZMODEM 接管确认（渲染层弹窗） */
+  EVT_ZMODEM_CONFIRM: 'evt:zmodem-confirm',
   EVT_SESSION_STATUS: 'evt:session-status',
   EVT_SESSION_LATENCY: 'evt:session-latency',
   /** 自动重连进度（scheduled / connecting / restored / failed / gave-up） */

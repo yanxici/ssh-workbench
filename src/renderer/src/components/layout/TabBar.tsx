@@ -14,6 +14,7 @@ import {
   Rows2,
   X,
   Plus,
+  FileText,
   Pencil,
   XCircle,
   CircleSlash2,
@@ -25,6 +26,7 @@ import {
 import type { ConnStatus } from '@shared/types'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useUiStore } from '@/stores/uiStore'
+import { useSftpStore } from '@/stores/sftpStore'
 import { cn } from '@/lib/utils'
 import { ContextMenu, useContextMenu, type MenuEntry } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
@@ -82,6 +84,12 @@ export function TabBar(): React.JSX.Element {
   const reconnect = useSessionStore((s) => s.reconnect)
   const openTerminal = useSessionStore((s) => s.openTerminal)
   const openConnEditor = useUiStore((s) => s.openConnEditor)
+  const editing = useSftpStore((s) => s.editing)
+  const editorTabActive = useSftpStore((s) => s.editorTabActive)
+  const editorDirty = useSftpStore((s) => s.editorDirty)
+  const setEditorTabActive = useSftpStore((s) => s.setEditorTabActive)
+  const requestCloseEditor = useSftpStore((s) => s.requestCloseEditor)
+  const hidePanel = useSftpStore((s) => s.hidePanel)
   /*
    * 旧实现每个标签各 find 一次，标签一多就是 O(n²)；
    * 且每次会话状态变化都要重扫。改成一次建索引 + 复用。
@@ -390,7 +398,7 @@ export function TabBar(): React.JSX.Element {
         {tabs.slice(0, MAX_TABS).map((s, i) => {
           // 该标签的自动重连进度（有就说明正在自动恢复）
           const rc = reconnectById[s.id]
-          const isActive = s.id === activeOwner
+          const isActive = s.id === activeOwner && !editorTabActive
           return (
             <div
               key={s.id}
@@ -420,7 +428,10 @@ export function TabBar(): React.JSX.Element {
               }}
               className="no-drag group relative flex h-full min-w-[136px] max-w-[220px] shrink-0 cursor-default select-none items-center px-0.5 py-1"
               onMouseDown={(e) => {
-                if (e.button === 0) setActive(s.id)
+                if (e.button === 0) {
+                  setEditorTabActive(false)
+                  setActive(s.id)
+                }
               }}
               onDoubleClick={() => startRename(s.id, s.title)}
               onContextMenu={(e) => openMenu(e, s.id)}
@@ -548,6 +559,55 @@ export function TabBar(): React.JSX.Element {
             +{hiddenTabs}
           </div>
         )}
+        {editing && (
+          <div
+            data-tab-id="__editor__"
+            className="no-drag group relative flex h-full min-w-[136px] max-w-[220px] shrink-0 cursor-default select-none items-center px-0.5 py-1"
+            onMouseDown={(e) => {
+              if (e.button !== 0) return
+              hidePanel()
+              setEditorTabActive(true)
+            }}
+            title={editing.path}
+          >
+            <div
+              className={cn(
+                'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-150',
+                editorTabActive
+                  ? 'border-edge bg-app font-medium text-ink shadow-card'
+                  : 'border-transparent bg-transparent text-ink-3 hover:bg-hover/80 hover:text-ink-2'
+              )}
+            >
+              {editorTabActive && <span className="h-3.5 w-0.5 shrink-0 rounded-full bg-brand" />}
+              <FileText size={11} className="shrink-0 text-ink-3" />
+              <span className="min-w-0 flex-1 truncate">
+                {editing.path.slice(editing.path.lastIndexOf('/') + 1) || editing.path}
+              </span>
+              {editorDirty && (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
+                  title={t('files.ui.editor.unsaved')}
+                  aria-label={t('files.ui.editor.unsaved')}
+                />
+              )}
+              <button
+                className={cn(
+                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-150',
+                  editorTabActive
+                    ? 'text-ink-3 hover:bg-hover hover:text-ink'
+                    : 'text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100'
+                )}
+                title={t('editor.close')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  requestCloseEditor()
+                }}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/*
@@ -562,7 +622,10 @@ export function TabBar(): React.JSX.Element {
               : t('common.tab.newTerminalHint')
           }
           disabled={activeSession.status !== 'connected' || activeSession.kind === 'serial'}
-          onClick={() => openTerminal(activeSession.id)}
+          onClick={() => {
+            setEditorTabActive(false)
+            openTerminal(activeSession.id)
+          }}
         >
           <SquarePlus size={14} />
         </button>

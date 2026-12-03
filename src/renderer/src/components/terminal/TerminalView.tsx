@@ -31,8 +31,6 @@ import { useConnectionStore } from '@/stores/connectionStore'
 import { useToastStore } from '@/stores/toastStore'
 import { useSplitStore } from '@/stores/splitStore'
 import { MAX_PANES, countLeaves, leafIds } from '@/lib/paneTree'
-import { ensureZmodem, detachZmodem, bytesToBase64, requestZmodemConfirm } from '@/lib/zmodem'
-import { writeSessionData } from '@/lib/highlightRuntime'
 import { isCanvasFontApplied } from '@/lib/canvasFont'
 import { forgetSessionData, markSessionReady } from '@/lib/sessionDataBus'
 import { isImeComposing } from '@/lib/ime'
@@ -594,35 +592,15 @@ export function TerminalView({
 
     terminalRegistry.set(sessionId, { term, fit, search })
 
-    // ZMODEM：挂上 Sentry，之后本会话的输出统一经它转发
-    // （协议帧被拦下，普通输出回落到 term.write）
-    ensureZmodem(sessionId, {
-      // 走统一写入口：ZMODEM 转发的普通输出也要经过高亮（命中行才染色）
-      write: (text) => writeSessionData(sessionId, term, text),
-      send: async (bytes) => {
-        // 协议控制字节是二进制，必须走专用通道；
-        // session.write 会按 UTF-8 编码，>127 的字节会失真。
-        const res = await window.api.zmodem.sendBytes(sessionId, bytesToBase64(bytes))
-        return res.ok ? res.data : { ok: false, reason: res.error }
-      },
-      confirm: (direction) => requestZmodemConfirm(sessionId, direction),
-      afterTransfer: () => {
-        // 传输结束后补换行：远端 sz/rz 退出时不补 \r\n，
-        // 提示符会与最后一行进度挤在一起。
-        term.write('\r\n')
-      }
-    })
     /*
-     * 就绪点必须在 registry.set 与 ensureZmodem 都完成之后：
-     * 先置 ready 会把缓冲里的 ZMODEM 帧当作普通输出写进终端，
-     * 协议数据（以及紧随其后的非协议字节）就全乱了。
+     * 就绪点必须在 registry.set 之后：缓冲里的普通输出要能找到 xterm 实例。
+     * ZMODEM 协议帧已在主进程被截走，这里不再需要等 Sentry 建立。
      */
     markSessionReady(sessionId)
 
     return () => {
       forgetSessionData(sessionId)
       terminalRegistry.delete(sessionId)
-      detachZmodem(sessionId)
       if (webglRef.current) {
         try {
           webglRef.current.dispose()

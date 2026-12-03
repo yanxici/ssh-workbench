@@ -4,6 +4,7 @@ import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
 import { LazyTerminalView as TerminalView, loadTerminalChunk } from '@/lib/terminalChunk'
 import { useSplitStore } from '@/stores/splitStore'
+import { useSftpStore } from '@/stores/sftpStore'
 import { WelcomeQuickLaunch } from './WelcomeQuickLaunch'
 import { isNestedPane } from '@/lib/paneRegistry'
 import { useI18n } from '@/i18n'
@@ -17,6 +18,9 @@ import {
 
 const ZmodemOverlay = lazy(() =>
   import('@/components/terminal/ZmodemOverlay').then((m) => ({ default: m.ZmodemOverlay }))
+)
+const RemoteEditor = lazy(() =>
+  import('@/components/files/RemoteEditor').then((m) => ({ default: m.RemoteEditor }))
 )
 
 /**
@@ -190,6 +194,16 @@ export function MainWorkspace({
 }): React.JSX.Element {
   const trees = useSplitStore((s) => s.trees)
   const syncByTab = useSplitStore((s) => s.syncByTab)
+  const editing = useSftpStore((s) => s.editing)
+  const editorTabActive = useSftpStore((s) => s.editorTabActive)
+  const editorReadMs = useSftpStore((s) => s.editorReadMs)
+  const editorCloseRequest = useSftpStore((s) => s.editorCloseRequest)
+  const pendingEditorOpen = useSftpStore((s) => s.pendingEditorOpen)
+  const closeEditor = useSftpStore((s) => s.closeEditor)
+  const saveEditor = useSftpStore((s) => s.saveEditor)
+  const setEditorDirty = useSftpStore((s) => s.setEditorDirty)
+  const confirmPendingEditorOpen = useSftpStore((s) => s.confirmPendingEditorOpen)
+  const cancelPendingEditorOpen = useSftpStore((s) => s.cancelPendingEditorOpen)
   const stageRef = useRef<HTMLDivElement | null>(null)
   /*
    * 标签 = 顶层的那些会话。嵌套格不单独成为标签，否则标签栏里会出现
@@ -200,6 +214,7 @@ export function MainWorkspace({
 
   // 首个会话出现时立刻预热终端 chunk，与「打开会话」的 IPC 并行，不等渲染
   const hasTabs = tabs.length > 0
+  const editorVisible = editing !== null && editorTabActive
   useEffect(() => {
     if (hasTabs) void loadTerminalChunk()
   }, [hasTabs])
@@ -262,13 +277,44 @@ export function MainWorkspace({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      {editing && (
+        <div
+          className={cn(
+            'absolute inset-0 z-10 bg-app',
+            !editorTabActive && 'pointer-events-none invisible'
+          )}
+        >
+          <Suspense fallback={<div className="h-full w-full bg-app" />}>
+            <RemoteEditor
+              key={`${editing.sessionId}:${editing.path}`}
+              path={editing.path}
+              content={editing.content}
+              encoding={editing.encoding}
+              active={editorTabActive}
+              readMs={editorReadMs}
+              size={editing.size}
+              received={editing.received}
+              loading={editing.loading}
+              streamId={editing.streamId}
+              closeRequest={editorCloseRequest}
+              pendingOpenPath={pendingEditorOpen?.path ?? null}
+              onClose={closeEditor}
+              onSave={(content, close) => saveEditor(content, { close })}
+              onDirtyChange={setEditorDirty}
+              onConfirmPendingOpen={() => void confirmPendingEditorOpen()}
+              onCancelPendingOpen={cancelPendingEditorOpen}
+            />
+          </Suspense>
+        </div>
+      )}
+
       {tabs.length === 0 ? (
         /*
          * 空态不再是一句「双击左侧连接」的提示语，而是一个能直接动手的启动页：
          * 上半部给四个动作入口，下半部给最近连接。用户盯着的是一块空白区，
          * 他要的是「怎么让它有东西」，所以这里铺的是按钮和可点的行，不是文案。
          */
-        <WelcomeQuickLaunch onNewConnection={onNewConnection} />
+        !editorVisible && <WelcomeQuickLaunch onNewConnection={onNewConnection} />
       ) : (
         /*
          * 同步条走普通流式布局，不盖在格子上。
@@ -277,7 +323,12 @@ export function MainWorkspace({
          * 柱状布局里格子高度自动减去条高，layoutPaneTree 的百分比仍然按
          * 剩余区域算 —— 分屏比例不受影响。
          */
-        <div className="absolute inset-0 flex flex-col">
+        <div
+          className={cn(
+            'absolute inset-0 flex flex-col',
+            editorVisible && 'pointer-events-none invisible'
+          )}
+        >
           {activeOwnerId !== null && activeMulti ? (
             <SyncBar ownerId={activeOwnerId} syncOn={syncOn} />
           ) : null}
@@ -333,7 +384,7 @@ export function MainWorkspace({
       {/*
         * ZMODEM 传输确认与进度（跟随当前活动会话；无会话时不拉取 zmodem chunk）
         */}
-      {tabs.length > 0 && (
+      {tabs.length > 0 && !editorVisible && (
         <Suspense fallback={null}>
           <ZmodemOverlay />
         </Suspense>

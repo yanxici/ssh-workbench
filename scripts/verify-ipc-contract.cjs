@@ -2,9 +2,9 @@
  * IPC 契约门禁：通道覆盖、注册覆盖、标题覆盖、高危通道校验。
  *
  * 检查的是「三份清单是否同源」：
- *   src/shared/ipc.ts          常量（189 = 171 invoke + 18 event）
+ *   src/shared/ipc.ts          常量（199 = 179 invoke + 20 event）
  *   src/shared/ipcContract.ts  每个通道的 args/result
- *   src/main/ipc/handle.ts     171 个中文错误标题
+ *   src/main/ipc/handle.ts     179 个中文错误标题
  *   src/main/ipc/*.ts          实际注册的 handle(IPC.X) / ipcMain.handle(IPC.X)
  *
  * 另外把 validators.ts 打包后真跑几组坏参数，确认高危守卫不是「只写了个名字」。
@@ -42,9 +42,9 @@ const invokeValues = new Set(
 const eventValues = new Set(
   [...constants].filter(([key]) => key.startsWith('EVT_')).map(([, value]) => value)
 )
-check('ipc.ts 常量总数为 194', constants.size === 194, String(constants.size))
-check('invoke 通道 176 个', invokeValues.size === 176, String(invokeValues.size))
-check('event 通道 18 个', eventValues.size === 18, String(eventValues.size))
+check('ipc.ts 常量总数为 199', constants.size === 199, String(constants.size))
+check('invoke 通道 179 个', invokeValues.size === 179, String(invokeValues.size))
+check('event 通道 20 个', eventValues.size === 20, String(eventValues.size))
 
 /* ---------- 2. ipcContract.ts 覆盖 ---------- */
 const contractSrc = read('src/shared/ipcContract.ts')
@@ -59,8 +59,8 @@ const eventBody = interfaceBody('IpcEventContract')
 const contractInvoke = new Set([...invokeBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 const contractEvent = new Set([...eventBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 
-check('IpcInvokeContract 恰好 176 条', contractInvoke.size === 176, String(contractInvoke.size))
-check('IpcEventContract 恰好 18 条', contractEvent.size === 18, String(contractEvent.size))
+check('IpcInvokeContract 恰好 179 条', contractInvoke.size === 179, String(contractInvoke.size))
+check('IpcEventContract 恰好 20 条', contractEvent.size === 20, String(contractEvent.size))
 const missingInvoke = [...invokeValues].filter((channel) => !contractInvoke.has(channel))
 const extraInvoke = [...contractInvoke].filter((channel) => !invokeValues.has(channel))
 check('每个 invoke 常量都有契约', missingInvoke.length === 0, missingInvoke.join(','))
@@ -171,7 +171,10 @@ const bad = [
   ['session:write', ['', 'x']],
   ['sftp:list', [42, '/tmp']],
   ['sftp:upload', ['s', 'not-an-array', '/tmp']],
-  ['zm:save-append', ['save', 123]],
+  ['zm:confirm', ['req', 'yes']],
+  ['zm:choose-dir', [123]],
+  ['zm:abort', ['']],
+  ['zm:state', [42]],
   ['batch:run', ['run', ['s'], 'uptime', 'oops']],
   ['diag:report-export', ['id', 'pdf']],
   ['conn:import-apply', ['/tmp/a.swconn', undefined, 'merge']],
@@ -195,9 +198,11 @@ const good = [
   ['sftp:write', ['s1', '/etc/a.conf', '']],
   ['sftp:upload', ['s1', ['C:/a.txt'], '']],
   ['sftp:upload-dialog', ['s1', '']],
-  ['zm:save-append', ['save1', '']],
-  ['zm:send-bytes', ['s1', '']],
-  ['zm:save-finish', ['save', { canceled: true }]],
+  ['zm:confirm', ['req', true, true]],
+  ['zm:confirm', ['req', false]],
+  ['zm:choose-dir', ['s1']],
+  ['zm:abort', ['s1']],
+  ['zm:state', ['s1']],
   ['batch:run', ['run', ['s'], 'uptime', 5000]],
   ['diag:report-export', ['id', 'md']],
   ['conn:import-apply', ['/tmp/a.swconn', undefined, 'skip']],

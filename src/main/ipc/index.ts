@@ -3,6 +3,7 @@ import { registerCommandIpc } from './commands'
 import { registerConnectionIpc } from './connections'
 import { registerDeviceIpc } from './devices'
 import { registerDiagnosticsIpc } from './diagnostics'
+import { registerEditorIpc } from './editor'
 import { registerErrorIpc } from './errors'
 import { registerLocalFsIpc } from './localFs'
 import { registerSessionIpc } from './sessions'
@@ -36,6 +37,7 @@ export function registerAllIpc(): void {
   registerSettingsIpc()
   registerSupportIpc()
   registerSftpIpc()
+  registerEditorIpc()
   registerZmodemIpc()
   registerTrzszIpc()
   registerTransferRecordIpc()

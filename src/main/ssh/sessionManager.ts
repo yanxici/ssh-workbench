@@ -8,7 +8,9 @@ import type {
   SerialConfig,
   SerialPortInfo,
   SessionInfo,
-  ConnPhase
+  ConnPhase,
+  ZmodemConfirmEvent,
+  ZmodemStateEvent
 } from '@shared/types'
 import type { Transport, TransportEvents } from '../transport/types'
 import { SshTransport } from '../transport/sshTransport'
@@ -45,6 +47,8 @@ import {
 } from './trzszBridge'
 import { upsertRecord } from '../store/transferRecord'
 import { pickTrzszSaveDirectory, pickTrzszSendFiles } from './trzszDialogs'
+import { zmodemManager, type ZmodemBridgeHooks } from './zmodemBridge'
+import { pickZmodemSaveDirectory, pickZmodemSendFiles } from './zmodemDialogs'
 import { getSecret } from '../store/vault'
 import {
   buildConnectConfig,
@@ -67,7 +71,7 @@ import {
  */
 
 export interface SessionEvents {
-  onData: (sessionId: string, data: string, raw: Buffer) => void
+  onData: (sessionId: string, data: string) => void
   onStatus: (sessionId: string, status: ConnStatus, error?: string, phase?: ConnPhase) => void
   onLatency: (sessionId: string, ms: number) => void
   /**
@@ -77,6 +81,8 @@ export interface SessionEvents {
    * 而进度条文本每 200ms 重绘一次、还要从里面正则抠，渲染层不该重复解析。
    */
   onTrzszState?: (sessionId: string, state: TrzszState) => void
+  onZmodemState?: (state: ZmodemStateEvent) => void
+  onZmodemConfirm?: (event: ZmodemConfirmEvent) => void
 }
 
 interface SessionRecord {
@@ -582,8 +588,6 @@ class SessionManager {
       record.client = client
       this.wireClientEvents(record)
       this.emitStatus(record, 'connecting', undefined, 'shell')
-      // 后台预热 SFTP：把首次打开文件面板的握手延迟提前吃掉
-      void this.prewarmSftp(record.id)
 
       // ---- 打开交互式 shell ----
       const transport = new SshTransport({ getClient: () => Promise.resolve(client) }, this.transportEvents(record))
@@ -591,6 +595,15 @@ class SessionManager {
       await transport.open({ cols: record.cols, rows: record.rows })
       // shell 打开完才算真正可用；这一步的 status 仍应是 connecting（有 phase=shell）
       this.emitStatus(record, 'connected')
+      /*
+       * 交互式提示符绝对优先：SFTP 子系统握手会和 PTY shell 抢同一条
+       * 连接的通道与远端 CPU。等 connected 广播出去、再让出 300ms 后
+       * 才在后台预热，首次打开文件面板仍能命中缓存。
+       */
+      const prewarmTimer = setTimeout(() => {
+        if (!record.closed) void this.prewarmSftp(record.id)
+      }, 300)
+      prewarmTimer.unref?.()
       /*
        * 重连标志必须在 open 返回前取：runReconnect 一 await 完就删 reconnectState，
        * 下游再问 isReconnecting() 永远是 false。
@@ -1062,6 +1075,11 @@ class SessionManager {
   write(sessionId: string, data: string): void {
     const rec = this.sessions.get(sessionId)
     if (!rec || rec.status !== 'connected') return
+    /*
+     * ZMODEM 接管期间终端只剩一个有效按键：Ctrl-C。
+     * 其余输入若继续发往远端，会被对端当成文件数据的一部分，直接把帧打坏。
+     */
+    if (rec.kind === 'ssh' && zmodemManager.interceptInput(sessionId, data)) return
     /*
      * trzsz 已接管这个会话时，输入必须先过过滤器：
      * 传输中它只放行 Ctrl-C（用来中断），其余按键一律吞掉 ——
@@ -1637,6 +1655,9 @@ class SessionManager {
   private cleanup(record: SessionRecord): void {
     if (record.cleaned) return
     record.cleaned = true
+    // 协议句柄与后台回调必须先于传输层释放，避免关闭途中仍往已断开的连接写字节
+    zmodemManager.drop(record.id)
+    trzszManager.drop(record.id)
     if (record.flushTimer) clearTimeout(record.flushTimer)
     record.flushTimer = undefined
     record.probedAt = undefined
@@ -1706,6 +1727,19 @@ class SessionManager {
       raw.length > 0 ? raw.length : Buffer.byteLength(text, 'utf8')
     )
     /*
+     * 已经接管的 ZMODEM 会话只喂原始字节：text 是按 UTF-8 解码的产物，
+     * 二进制帧里的非 UTF-8 字节早被替换成 U+FFFD，再交给协议只会错帧。
+     */
+    if (record.kind === 'ssh' && zmodemManager.isActive(record.id)) {
+      const zm = zmodemManager.feed(record.id, raw, this.zmodemHooks(record))
+      if (zm.passthrough.length > 0) {
+        const shown = zm.passthrough.toString('utf8')
+        this.handlers?.onData(record.id, shown)
+        recorder.appendOutput(record.id, shown)
+      }
+      return
+    }
+    /*
      * trzsz 分流。
      *
      * 只在文本里出现 ::TRZSZ:TRANSFER: 握手串时才为这个会话创建过滤器；
@@ -1729,7 +1763,7 @@ class SessionManager {
        */
       record.tail = ''
       const shown = live.processServerBytes(raw)
-      if (shown) this.handlers?.onData(record.id, shown, Buffer.alloc(0))
+      if (shown) this.handlers?.onData(record.id, shown)
       return
     }
     const trzsz = record.kind === 'ssh' ? this.trzszFor(record, text) : undefined
@@ -1744,7 +1778,7 @@ class SessionManager {
       if (re.rest !== undefined) record.tail = keepTrzszTail('', re.rest)
       const shown = trzsz.processServerOutput(re.feed)
       const visible = re.shownSkip > 0 ? shown.slice(re.shownSkip) : shown
-      if (visible) this.handlers?.onData(record.id, visible, Buffer.alloc(0))
+      if (visible) this.handlers?.onData(record.id, visible)
       // 录制：握手整行剔掉（回放时那是一屏乱码），其余照常
       const recorded = stripTrzszHandshake(text.slice(re.recordSkip))
       if (recorded) recorder.appendOutput(record.id, recorded)
@@ -1761,8 +1795,29 @@ class SessionManager {
     if (record.kind === 'ssh' && text && looksLikeTrzszMissing(text)) {
       this.handlers?.onTrzszState?.(record.id, { active: false, notice: 'no-remote-trz' })
     }
+    /*
+     * ZMODEM 嗅探放在 trzsz 之后：Sentry 未命中时完全透明，
+     * 只会在帧头真正成形的那一帧接管；命中后本帧不再下发文本。
+     */
+    if (record.kind === 'ssh' && raw.length > 0) {
+      const zm = zmodemManager.feed(record.id, raw, this.zmodemHooks(record))
+      /*
+       * handled=true 表示这一帧的输出已经由桥接层裁好（命中、跨帧扣留，
+       * 或疑似帧头但尚未确认）。此时绝不能再把原始 text 整帧吐出去 ——
+       * 那正是跨帧 `**` 被显示到终端、以及握手后重复回显的根因。
+       */
+      if (zm.handled) {
+        record.tail = ''
+        if (zm.passthrough.length > 0) {
+          const shown = zm.passthrough.toString('utf8')
+          this.handlers?.onData(record.id, shown)
+          recorder.appendOutput(record.id, shown)
+        }
+        return
+      }
+    }
     if (text || raw.length) {
-      this.handlers?.onData(record.id, text, raw)
+      this.handlers?.onData(record.id, text)
       if (text) recorder.appendOutput(record.id, text)
     }
   }
@@ -1812,7 +1867,7 @@ class SessionManager {
       // 于是回滚、搜索、会话录制全都自动生效
       emitText: (text: string) => {
         if (!text) return
-        this.handlers?.onData(record.id, text, Buffer.alloc(0))
+        this.handlers?.onData(record.id, text)
         recorder.appendOutput(record.id, text)
       },
       emitState: (state: TrzszState) => this.handlers?.onTrzszState?.(record.id, state),
@@ -1833,6 +1888,31 @@ class SessionManager {
       },
       pickSaveDirectory: pickTrzszSaveDirectory,
       pickSendFiles: pickTrzszSendFiles
+    }
+  }
+
+  private zmodemHooks(record: SessionRecord): ZmodemBridgeHooks {
+    return {
+      sendToServer: (bytes: Buffer) => {
+        const rec = this.sessions.get(record.id)
+        if (!rec || rec.status !== 'connected') return
+        rec.transport?.writeBytes(bytes)
+      },
+      emitState: (state: ZmodemStateEvent) => this.handlers?.onZmodemState?.(state),
+      emitConfirm: (event: ZmodemConfirmEvent) => this.handlers?.onZmodemConfirm?.(event),
+      emitBytes: (bytes: Buffer) => {
+        const shown = bytes.toString('utf8')
+        if (!shown) return
+        this.handlers?.onData(record.id, shown)
+        recorder.appendOutput(record.id, shown)
+      },
+      pickSaveDirectory: pickZmodemSaveDirectory,
+      pickSendFiles: pickZmodemSendFiles,
+      identity: () => ({
+        connectionId: record.connectionId,
+        connectionName: record.connectionName,
+        target: record.target
+      })
     }
   }
 

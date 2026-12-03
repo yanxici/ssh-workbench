@@ -13,12 +13,12 @@
  * serialport 走 serialLoader 懒加载：原生模块加载失败时不能连累 SSH。
  */
 import { loadIconv } from '../util/iconvLoader'
-import type { SerialPort } from 'serialport'
 import type { SerialCharset, SerialConfig, SerialNewline } from '@shared/types'
 import { normalizeBaudRate } from '@shared/serialBaud'
 import { normalizeCharDelayMs, normalizeLineDelayMs } from '@shared/serialTiming'
 import type { Transport, TransportEvents, TransportOpenOptions } from './types'
 import { loadSerialport } from './serialLoader'
+import { NativeSerialPortAdapter, type SerialPortLike } from './nativeSerialPort'
 
 /** 换行符映射表：终端里按回车发出的是 CR，落到底层要换成设备认的那一个 */
 const NEWLINE_SEQ: Record<SerialNewline, string> = {
@@ -159,11 +159,18 @@ export interface SerialTransportOptions {
    * 才能验证 DTR 脉冲时序、打开失败的错误收敛这些「只在真实端口上才发生」
    * 的行为 —— 否则这类逻辑只能靠人工插拔设备验，等于没有回归保护。
    */
-  portFactory?: (config: SerialConfig) => SerialPort
+  portFactory?: (config: SerialConfig) => SerialPortLike
 }
 
 /** 造真实的串口实例（参数映射集中在这里，改一处即可） */
-function createRealPort(cfg: SerialConfig): SerialPort {
+function createRealPort(cfg: SerialConfig): SerialPortLike {
+  try {
+    if (cfg.stopBits !== 1.5 && cfg.parity !== 'mark' && cfg.parity !== 'space') {
+      return new NativeSerialPortAdapter(cfg)
+    }
+  } catch {
+    // 原生核心不可用时继续走 npm serialport
+  }
   const { SerialPort: Ctor } = loadSerialport()
   return new Ctor({
     path: cfg.path,
@@ -177,7 +184,7 @@ function createRealPort(cfg: SerialConfig): SerialPort {
     xoff: cfg.flowControl === 'software',
     // 打开动作由下面的 port.open 显式触发，便于把错误收成一次 reject
     autoOpen: false
-  })
+  }) as unknown as SerialPortLike
 }
 
 export class SerialTransport implements Transport {
@@ -185,8 +192,8 @@ export class SerialTransport implements Transport {
 
   private readonly config: SerialConfig
   private readonly events: TransportEvents
-  private readonly portFactory?: (config: SerialConfig) => SerialPort
-  private port?: SerialPort
+  private readonly portFactory?: (config: SerialConfig) => SerialPortLike
+  private port?: SerialPortLike
   private decode: (buf: Buffer) => string
   private encodeText: (text: string) => Buffer | string
   private opened = false
@@ -329,9 +336,10 @@ export class SerialTransport implements Transport {
     const port = this.port
     if (!port || this.closing || !port.isOpen) throw new Error('串口未打开，无法切换波特率')
     if (typeof port.update !== 'function') throw new Error('当前串口驱动不支持在线改波特率')
+    const update = port.update
     const next = normalizeBaudRate(baudRate, this.config.baudRate)
     await new Promise<void>((resolve, reject) => {
-      port.update({ baudRate: next }, (err) => (err ? reject(err) : resolve()))
+      update.call(port, { baudRate: next }, (err) => (err ? reject(err) : resolve()))
     })
     // 记到 config 上：传输层后续若被重建（拔插恢复），用的是最后生效的速率
     this.config.baudRate = next
@@ -476,7 +484,7 @@ export class SerialTransport implements Transport {
   }
 
   /** 关掉一个端口句柄，吞掉「已经关了」之类的错误 */
-  private releasePort(port: SerialPort): void {
+  private releasePort(port: SerialPortLike): void {
     try {
       if (port.isOpen) port.close(() => {})
     } catch {

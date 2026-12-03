@@ -8,6 +8,7 @@
  * 整个主进程起不来。
  */
 import type { SerialPortInfo } from '@shared/types'
+import { listSerialPortsNative } from '../native'
 import { loadSerialport } from './serialLoader'
 
 /**
@@ -33,6 +34,12 @@ interface RawPortInfo {
 
 /** 枚举当前可用串口。失败时返回空数组 —— 枚举不到不等于出错，界面按空列表处理 */
 export async function listSerialPorts(): Promise<SerialPortInfo[]> {
+  try {
+    const native = await listSerialPortsNative()
+    if (native) return native
+  } catch {
+    // 原生枚举失败时继续尝试 npm serialport，避免一次驱动抖动让列表变空
+  }
   try {
     const { SerialPort } = loadSerialport()
     const ports = (await SerialPort.list()) as RawPortInfo[]

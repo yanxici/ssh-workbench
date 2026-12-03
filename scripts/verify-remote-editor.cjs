@@ -1,10 +1,12 @@
 /**
- * 内置远程编辑器逻辑与行为回归（WP5）：
- *   1. 行号 / 光标行列计算
- *   2. 查找（区分大小写 / 忽略大小写 / 循环上下匹配）
- *   3. 单项替换 / 全部替换（避免正则特殊字符误伤）
- *   4. Tab / Shift+Tab 单行与多行缩进/反缩进
- *   5. RemoteEditorDialog 与 sftpStore 接线契约（Ctrl+S 原地保存、编码展示、脏状态关闭确认）
+ * 内置远程编辑器回归（CodeMirror 6 版）。
+ *
+ * 旧版是 textarea + 每次输入整串扫描；这套断言专门守住性能改造不能退回：
+ *   1. 文档必须交给 CodeMirror Text rope，React 不持有逐字符状态；
+ *   2. 高亮只扫描 viewport，不能打开时遍历整篇 20MB；
+ *   3. 保存时才 doc.toString()，并保留原始换行符；
+ *   4. 编辑器作为主工作区文件标签存在，切回终端不卸载；
+ *   5. 查找结果的循环定位仍然正确。
  *
  * 用法：node scripts/verify-remote-editor.cjs
  */
@@ -26,50 +28,135 @@ function check(name, ok, extra) {
 }
 
 async function main() {
-  const dialogSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/components/files/RemoteEditorDialog.tsx'),
+  const editorSrc = fs.readFileSync(
+    path.join(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx'),
     'utf8'
   )
   const storeSrc = fs.readFileSync(
     path.join(ROOT, 'src/renderer/src/stores/sftpStore.ts'),
     'utf8'
   )
-
-  check('WP5: sftpStore.saveEditor 支持 close 可选参数以原地保存', /close\?:\s*boolean/.test(storeSrc))
-  check('WP5: RemoteEditorDialog 接收并展示 encoding', /encoding/.test(dialogSrc))
-  check('WP5: RemoteEditorDialog 支持 Ctrl+S 保存', /key\.toLowerCase\(\)\s*===\s*'s'/.test(dialogSrc))
-  check('WP5: RemoteEditorDialog 包含未保存关闭确认状态', /confirmClose/.test(dialogSrc))
-  check(
-    'WP5: RemoteEditorDialog 查找/替换跳转不强抢输入框焦点',
-    /const focusMatch[\s\S]{0,400}stealFocus/.test(dialogSrc)
+  const tabSrc = fs.readFileSync(
+    path.join(ROOT, 'src/renderer/src/components/layout/TabBar.tsx'),
+    'utf8'
   )
-  check(
-    'WP5: RemoteEditorDialog 在 window 上绑定 keydown 以防按钮禁用后失焦',
-    /window\.addEventListener\(\s*'keydown'/.test(dialogSrc)
+  const mainSrc = fs.readFileSync(
+    path.join(ROOT, 'src/renderer/src/components/layout/MainWorkspace.tsx'),
+    'utf8'
   )
-  check(
-    '编辑区容器不混用 modal-body（flex:1 会覆盖 h-[56vh] 导致高度塌陷）',
-    !/className="[^"]*\bmodal-body\b[^"]*\bh-\[56vh\]/.test(dialogSrc) &&
-      /className="[^"]*\bflex\b[^"]*\bh-\[56vh\][^"]*\bmin-h-0\b[^"]*\boverflow-hidden\b/.test(dialogSrc)
+  const workerSrc = fs.readFileSync(
+    path.join(ROOT, 'src/renderer/src/workers/editorSearch.worker.ts'),
+    'utf8'
   )
-  check(
-    '编辑器 textarea 不使用 h-full 阻断 flex stretch',
-    !/<textarea[\s\S]{0,300}\bh-full\b/.test(dialogSrc)
+  const managerSrc = fs.readFileSync(
+    path.join(ROOT, 'src/main/ssh/sftpManager.ts'),
+    'utf8'
   )
 
-  const bundle = path.join(OUT, 'remote-editor.cjs')
+  check(
+    '编辑器使用 CodeMirror EditorState / EditorView',
+    /EditorState\.create\s*\(/.test(editorSrc) && /new EditorView\s*\(/.test(editorSrc)
+  )
+  check(
+    '编辑器启用行号与 updateListener',
+    /lineNumbers\s*\(/.test(editorSrc) && /EditorView\.updateListener/.test(editorSrc)
+  )
+  check('编辑器不再使用 textarea', !/<textarea/.test(editorSrc))
+  check(
+    'React 不持有逐字符文本状态',
+    !/setText\s*\(/.test(editorSrc) && !/value=\{text\}/.test(editorSrc)
+  )
+  check(
+    '保存路径才把文档转成字符串',
+    /onSaveRef\.current\(view\.state\.doc\.toString\(\)/.test(editorSrc)
+  )
+  check(
+    '保留原始换行符（CRLF 文件保存后不变 LF）',
+    /EditorState\.lineSeparator\.of/.test(editorSrc)
+  )
+  check(
+    '输出高亮只扫描 viewport',
+    /view\.visibleRanges/.test(editorSrc) &&
+      /matchRule\(rules, stripAnsi\(probe\)\)/.test(editorSrc)
+  )
+  check(
+    '大文件查找走 Web Worker（快照 + indexOf）',
+    /new Worker\(/.test(editorSrc) && /findLiteralMatches/.test(editorSrc) && /postMessage/.test(workerSrc)
+  )
+  check(
+    '大文件走「首屏优先」的流式读取',
+    /beginReadText/.test(storeSrc) &&
+      /readTextChunk/.test(editorSrc) &&
+      /EDIT_STREAM_FIRST/.test(managerSrc) &&
+      /readNextText/.test(managerSrc)
+  )
+  check(
+    '流式读取按 32KB 分片并行补读（不把 20MB 串行成几百次 RTT）',
+    /EDIT_READ_CONCURRENCY/.test(managerSrc) &&
+      /readRemoteRangePipelined/.test(managerSrc) &&
+      /readRemoteRangePipelined\(sftp, handle, firstLength, 0\)/.test(managerSrc)
+  )
+  check(
+    '后台追加不触发脏标记/撤销历史',
+    /Annotation\.define/.test(editorSrc) &&
+      /remoteAppend\.of\(true\)/.test(editorSrc) &&
+      /tr\.annotation\(remoteAppend\)/.test(editorSrc)
+  )
+  check(
+    '载入中禁止保存，避免把半截内容写回远端',
+    /loadingRef\.current/.test(editorSrc) &&
+      /editor\.partialReadonly/.test(editorSrc) &&
+      /editing\.loading/.test(storeSrc)
+  )
+  check(
+    '编辑器标记为文件标签页而不是弹窗',
+    /data-editor-pane/.test(editorSrc) && !/modal-overlay/.test(editorSrc)
+  )
+  check(
+    'sftpStore 暴露编辑器标签状态',
+    /editorTabActive/.test(storeSrc) && /editorDirty/.test(storeSrc)
+  )
+  check(
+    '打开文件后文件管理面板让位',
+    (() => {
+      // editing 现在是带 size/received/loading/streamId 的对象，旧的 400 字符窗口
+      // 已经装不下；只认 openEditor 函数体里确实同时写了 editing 和 open:false。
+      const from = storeSrc.indexOf('openEditor: async')
+      // closeEditor 在接口声明里也出现过，必须从 openEditor 之后再找，否则得到空串
+      const body = storeSrc.slice(from, storeSrc.indexOf('closeEditor:', from))
+      return /editing:\s*\{/.test(body) && /open:\s*false/.test(body)
+    })()
+  )
+  check(
+    '未保存时打开其他文件先挂起，不静默覆盖当前文档',
+    /pendingEditorOpen:\s*\{\s*sessionId,\s*path\s*\}/.test(storeSrc) &&
+      /get\(\)\.editorDirty/.test(storeSrc) &&
+      /confirmPendingEditorOpen/.test(storeSrc)
+  )
+  check(
+    '从文件标签关闭时先激活编辑器，确认条不会显示在隐藏区域',
+    /requestCloseEditor:\s*\(\)\s*=>[\s\S]{0,180}editorTabActive:\s*true/.test(storeSrc)
+  )
+  check(
+    '标题栏渲染编辑器文件标签',
+    /data-tab-id="__editor__"/.test(tabSrc) && /editorDirty/.test(tabSrc)
+  )
+  check(
+    '主工作区挂载常驻编辑器并隐藏终端而不卸载',
+    /<RemoteEditor/.test(mainSrc) && /editorVisible/.test(mainSrc)
+  )
+  check('sftpStore.saveEditor 支持 close 可选参数以原地保存', /close\?:\s*boolean/.test(storeSrc))
+  check(
+    '超长单行高亮先截断，避免滚动时反复扫描整行',
+    /HIGHLIGHT_LINE_MAX/.test(editorSrc) && /line\.text\.slice\(0, HIGHLIGHT_LINE_MAX\)/.test(editorSrc)
+  )
+
+  const bundle = path.join(OUT, 'remote-editor-search.cjs')
   await esbuild.build({
     stdin: {
       contents: `
-        export {
-          getLineCol,
-          countLines,
-          findMatches,
-          stepMatchIndex,
-          replaceMatch,
-          replaceAllMatches,
-          applyTabIndent
-        } from './src/renderer/src/lib/editorText'
+        export { stepMatchIndex } from './src/renderer/src/lib/editorText'
+        export { findLiteralMatches, findLiteralMatchesRaw } from './src/renderer/src/lib/editorSearch'
       `,
       resolveDir: ROOT,
       loader: 'ts'
@@ -81,68 +168,29 @@ async function main() {
     logLevel: 'error'
   })
 
-  const {
-    getLineCol,
-    countLines,
-    findMatches,
-    stepMatchIndex,
-    replaceMatch,
-    replaceAllMatches,
-    applyTabIndent
-  } = require(bundle)
+  const { stepMatchIndex, findLiteralMatches, findLiteralMatchesRaw } = require(bundle)
+  const matches = [
+    { start: 0, end: 3 },
+    { start: 8, end: 11 },
+    { start: 12, end: 15 }
+  ]
 
-  // 行列与总行数
-  check('空文本总行数为 1', countLines('') === 1)
-  check('三行文本总行数为 3', countLines('a\nb\nc') === 3)
-  const lc0 = getLineCol('abc\ndef\nghi', 0)
-  check('偏移 0 -> 行 1 列 1', lc0.line === 1 && lc0.col === 1, lc0)
-  const lc1 = getLineCol('abc\ndef\nghi', 6)
-  check('偏移 6 -> 行 2 列 3', lc1.line === 2 && lc1.col === 3, lc1)
-
-  // 查找（大小写敏感 vs 忽略大小写）
-  const sample = 'Foo bar foo FOO'
-  check('空查询返回空数组', findMatches(sample, '', false).length === 0)
-  const mInsensitive = findMatches(sample, 'foo', false)
-  check('忽略大小写命中 3 处', mInsensitive.length === 3 && mInsensitive[0].start === 0 && mInsensitive[2].start === 12, mInsensitive)
-  const mSensitive = findMatches(sample, 'foo', true)
-  check('区分大小写只命中 1 处', mSensitive.length === 1 && mSensitive[0].start === 8, mSensitive)
-
-  // 上下循环定位
-  check('从偏移 1 找下一个 -> 第 2 处（index 1）', stepMatchIndex(mInsensitive, 1, 'next') === 1)
-  check('从末尾找下一个 -> 绕回 index 0', stepMatchIndex(mInsensitive, 15, 'next') === 0)
-  check('从偏移 0 找上一个 -> 绕回最后一处（index 2）', stepMatchIndex(mInsensitive, 0, 'prev') === 2)
-  check('从偏移 10 找上一个 -> index 1', stepMatchIndex(mInsensitive, 10, 'prev') === 1)
-
-  // 单项替换 & 全部替换（含正则元字符）
-  const r1 = replaceMatch(sample, mInsensitive[1], 'baz')
-  check('单项替换精确替换目标区间', r1.text === 'Foo bar baz FOO' && r1.caret === 11, r1)
-  const rAll = replaceAllMatches('a.b a.b A.B', 'a.b', '$1', false)
-  check('全部替换按字面量不误解析正则与 $1', rAll.text === '$1 $1 $1' && rAll.count === 3, rAll)
-
-  // Tab / Shift+Tab 缩进
-  const t1 = applyTabIndent('hello', 2, 2, false)
-  check('单光标 Tab 插入 2 空格', t1.text === 'he  llo' && t1.start === 4 && t1.end === 4, t1)
-
-  const t2 = applyTabIndent('  hello', 5, 5, true)
-  check('单光标 Shift+Tab 去掉行首 2 空格', t2.text === 'hello' && t2.start === 3 && t2.end === 3, t2)
-
-  const t3 = applyTabIndent('\thello', 3, 3, true)
-  check('单光标 Shift+Tab 去掉行首 1 个制表符', t3.text === 'hello' && t3.start === 2 && t3.end === 2, t3)
-
-  const multi = 'line1\nline2\nline3'
-  const t4 = applyTabIndent(multi, 2, 10, false)
-  check('多行选区 Tab 给每行加 2 空格', t4.text === '  line1\n  line2\nline3' && t4.start === 4 && t4.end === 14, t4)
-
-  const t5 = applyTabIndent('  line1\n  line2\nline3', 4, 14, true)
-  check('多行选区 Shift+Tab 还原缩进', t5.text === 'line1\nline2\nline3' && t5.start === 2 && t5.end === 10, t5)
-
-  // 边界：首行为空行（text[0] === '\n'）且 start === 0
-  const tLeading1 = applyTabIndent('\n  abc', 0, 1, false)
-  check('首行空行选中 [0,1] 按 Tab 不复制文本', tLeading1.text === '  \n  abc', tLeading1)
-  const tLeading2 = applyTabIndent('\n  abc', 0, 0, true)
-  check('首行空行光标在 0 按 Shift+Tab 不误删第二行缩进', tLeading2.text === '\n  abc' && tLeading2.start === 0, tLeading2)
-  const tLeading3 = applyTabIndent('\nline2', 0, 6, false)
-  check('首行空行全选按 Tab 给两行都缩进', tLeading3.text === '  \n  line2', tLeading3)
+  check('从偏移 1 找下一个 -> 第 2 处（index 1）', stepMatchIndex(matches, 1, 'next') === 1)
+  check('从末尾找下一个 -> 绕回 index 0', stepMatchIndex(matches, 15, 'next') === 0)
+  check('从偏移 0 找上一个 -> 绕回最后一处（index 2）', stepMatchIndex(matches, 0, 'prev') === 2)
+  check('从偏移 10 找上一个 -> index 1', stepMatchIndex(matches, 10, 'prev') === 1)
+  check('空匹配返回 -1', stepMatchIndex([], 0, 'next') === -1)
+  const literal = findLiteralMatches('Foo bar foo FOO', 'foo', false, 10)
+  check(
+    '字面量查找忽略大小写命中 3 处',
+    literal.positions.length === 6 &&
+      literal.positions[0] === 0 &&
+      literal.positions[4] === 12
+  )
+  const literalSensitive = findLiteralMatches('Foo bar foo FOO', 'foo', true, 10)
+  check('字面量查找区分大小写只命中 1 处', literalSensitive.positions.length === 2 && literalSensitive.positions[0] === 8)
+  const capped = findLiteralMatchesRaw('aaaa', 'aa', 1)
+  check('查找上限会标记 truncated', capped.truncated && capped.positions.length === 2)
 
   console.log(`\n${failed === 0 ? '远程编辑器回归全部通过' : `${failed} 项失败`}`)
   process.exit(failed === 0 ? 0 : 1)

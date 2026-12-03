@@ -2,6 +2,7 @@ import { createWriteStream, existsSync, promises as fs, type WriteStream } from 
 import { join } from 'node:path'
 import { sessionLogDir } from '../store/sessionLogs'
 import { recordError } from '../store/errorLog'
+import { formatTextLogNative } from '../native'
 
 /**
  * 会话日志录制器 —— 把终端输入/输出带时间戳落盘。
@@ -68,8 +69,9 @@ function stripAnsi(text: string): string {
   let i = 0
   while (i < text.length) {
     if (text[i] !== ESC) {
-      out += text[i]
-      i += 1
+      const ch = String.fromCodePoint(text.codePointAt(i) as number)
+      out += ch
+      i += ch.length
       continue
     }
     const next = text[i + 1]
@@ -81,7 +83,7 @@ function stripAnsi(text: string): string {
         if (code >= 0x40 && code <= 0x7e) break
         j += 1
       }
-      i = j + 1
+      i = Math.min(j + 1, text.length)
       continue
     }
     if (next === ']') {
@@ -92,11 +94,15 @@ function stripAnsi(text: string): string {
         if (text[j] === ESC && text[j + 1] === '\\') break
         j += 1
       }
-      i = text[j] === BEL ? j + 1 : j + 2
+      i = Math.min(text[j] === BEL ? j + 1 : j + 2, text.length)
       continue
     }
     // 其余双字节转义（如 ESC M 反向索引）直接跳过
-    i += 2
+    i += 1
+    if (i < text.length) {
+      const ch = String.fromCodePoint(text.codePointAt(i) as number)
+      i += ch.length
+    }
   }
   return out.split(BEL).join('')
 }
@@ -387,6 +393,26 @@ class Recorder {
   private writeText(rec: Recording, type: 'o' | 'i', data: string): void {
     const stream = rec.textStream
     if (!stream || rec.textTruncated || !data) return
+    /*
+     * 大块输出（启动日志、批量命令回显）走 Rust 的 ANSI 剥离 + 行首时间戳，
+     * 小 chunk 仍用 JS：napi 调用本身有固定成本，几十字节的输入聚合走原生
+     * 反而更慢。两条路径输出逐字节一致，verify-session-log 同时守住。
+     */
+    if (data.length >= 4096) {
+      const native = formatTextLogNative(data, type === 'i', rec.withTimestamp, rec.atLineStart, clock())
+      if (native) {
+        if (native.text === '') return
+        rec.atLineStart = native.atLineStart
+        rec.textBytes += Buffer.byteLength(native.text, 'utf-8')
+        if (rec.textBytes > MAX_SESSION_LOG_BYTES) {
+          rec.textTruncated = true
+          stream.write('\n[Portix] 文本日志已超过 50 MB 上限，停止记录\n')
+          return
+        }
+        stream.write(native.text)
+        return
+      }
+    }
     // 统一换行：Windows 记事本看见孤立的 \r 会当成换行，其余编辑器当成怪字符
     const text = stripAnsi(data).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
     if (!text) return

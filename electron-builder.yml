@@ -37,6 +37,7 @@ asar: true
 compression: normal
 files:
   - out/**
+  - native/bin/**/*.node
   - package.json
   # 运行时资源（窗口图标）。主进程 createWindow() 会读 resources/icon.png，
   # 不列进来的话它只存在于仓库里，asar 内没有 → 打包后任务栏又是白方块。
@@ -51,6 +52,8 @@ files:
   - '!node_modules/@serialport/bindings-cpp/prebuilds/{darwin*,linux*,win32-arm64,win32-ia32}/**'
 asarUnpack:
   - resources/**
+  # 原生核心必须解包：Electron 不能从 asar 里 dlopen .node。
+  - native/bin/**/*.node
   # 注意：**这里不需要为 .node 写规则**，尽管直觉上应该写。
   #
   # 做过对照实验（V2.0.0 串口接入时）：一份配置写 '**/*.node'，一份完全不写，

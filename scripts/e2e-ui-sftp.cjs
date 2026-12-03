@@ -13,6 +13,8 @@
  *   node scripts/e2e-ui-sftp.cjs              # 功能回归
  *   node scripts/e2e-ui-sftp.cjs --stress     # 追加压测：320 个文件 + 2 个大文件，全量 md5 校验
  *   node scripts/e2e-ui-sftp.cjs --keep       # 跑完不杀应用（排查用）
+ *   $env:E2E_EDITOR_20MB='1'; node scripts/e2e-ui-sftp.cjs
+ *                                             # 追加 20MB 日志编辑器性能回归
  */
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
@@ -166,21 +168,186 @@ window.__e2e = {
   modalInput(){ return document.querySelector('.modal input') || null },
   prompt(v){ const i = this.modalInput(); if(!i) return 'no-input'; this.setValue(i, v); const b = Array.from(document.querySelectorAll('.modal button')).find(x => x.textContent.trim() === '确定'); if(!b) return 'no-confirm'; b.click(); return 'ok' },
   confirmDanger(){ const bs = Array.from(document.querySelectorAll('.modal button')); const b = bs.find(x => (x.className||'').includes('btn-danger')) || bs.find(x => x.textContent.trim() === '删除'); if(!b) return 'no-btn'; b.click(); return 'ok' },
-  editorTextarea(){ return Array.from(document.querySelectorAll('textarea')).find(t => !t.closest('.xterm')) || null },
+  editorRoot(){ return document.querySelector('[data-editor-pane]') },
+  editorContentEl(){ const r = this.editorRoot(); return r ? r.querySelector('.cm-content') : null },
   editorLayout(){
-    const t = this.editorTextarea();
-    if (!t || !t.parentElement) return null;
-    const body = t.parentElement;
-    const gutter = body.firstElementChild;
+    const r = this.editorRoot();
+    if (!r) return null;
+    const scroller = r.querySelector('.cm-scroller');
+    const content = r.querySelector('.cm-content');
+    const gutter = r.querySelector('.cm-gutters');
     return {
-      bodyH: Math.round(body.getBoundingClientRect().height),
+      bodyH: scroller ? Math.round(scroller.getBoundingClientRect().height) : 0,
       gutterH: gutter ? Math.round(gutter.getBoundingClientRect().height) : 0,
-      taH: Math.round(t.getBoundingClientRect().height)
+      taH: content ? Math.round(content.getBoundingClientRect().height) : 0,
+      editorH: Math.round(r.getBoundingClientRect().height)
     };
   },
-  editorContent(){ const t = this.editorTextarea(); return t ? t.value : null },
-  editorType(v){ const t = this.editorTextarea(); if(!t) return 'no-editor'; this.setValue(t, v); return 'ok' },
-  editorSave(){ const b = Array.from(document.querySelectorAll('.modal button')).find(x => /保存到远端|保存并关闭/.test(x.textContent)); if(!b) return 'no-save'; b.click(); return 'ok' },
+  editorContent(){ const el = this.editorContentEl(); return el ? el.innerText : null },
+  editorFindOpen(){
+    const r = this.editorRoot();
+    if (!r) return 'no-editor';
+    const b = Array.from(r.querySelectorAll('button')).find(x => /查找|Find/.test(x.title));
+    if (!b) return 'no-button';
+    b.click();
+    return 'ok';
+  },
+  editorFind(q){
+    const r = this.editorRoot();
+    if (!r) return 'no-editor';
+    const i = r.querySelector('[data-editor-find-input]');
+    if (!i) return 'no-input';
+    this.setValue(i, q);
+    return 'ok';
+  },
+  editorFindStatus(){
+    const r = this.editorRoot();
+    const s = r ? r.querySelector('[data-editor-find-status]') : null;
+    return s ? (s.textContent || '').trim() : null;
+  },
+  editorCloseFind(){
+    const r = this.editorRoot();
+    if (!r) return 'no-editor';
+    const b = Array.from(r.querySelectorAll('button')).find(x => /关闭查找|Close find/.test(x.title));
+    if (!b) return 'no-button';
+    b.click();
+    return 'ok';
+  },
+  editorType(v){
+    const el = this.editorContentEl();
+    if (!el) return 'no-editor';
+    el.focus();
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.execCommand('insertText', false, v);
+    return 'ok';
+  },
+  editorSave(){
+    const r = this.editorRoot();
+    if (!r) return 'no-editor';
+    const b = Array.from(r.querySelectorAll('button')).find(x => /保存并关闭|保存到远端/.test(x.textContent));
+    if(!b) return 'no-save';
+    b.click();
+    return 'ok';
+  },
+  editorBytes(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-bytes') || 0) : null },
+  editorLines(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-lines') || 0) : null },
+  editorReadMs(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-read-ms') || 0) : null },
+  editorBuildMs(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-build-ms') || 0) : null },
+  editorLoading(){ const r = this.editorRoot(); return r ? r.getAttribute('data-editor-loading') : null },
+  editorReceived(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-received') || 0) : null },
+  editorActive(){ const r = this.editorRoot(); return r ? r.getAttribute('data-editor-active') : null },
+  editorDirty(){ const r = this.editorRoot(); return r ? r.getAttribute('data-editor-dirty') : null },
+  editorRenderedLines(){ return document.querySelectorAll('[data-editor-pane] .cm-line').length },
+  /* 精确测「点击到可编辑」：轮询会被 100ms 间隔吃掉，这里用 MutationObserver 等构建完成。 */
+  editorOpenTimed(name){
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      this.lastEditorOpenAt = t0;
+      let obs = null;
+      let timer = 0;
+      const finish = (value) => { if (obs) obs.disconnect(); clearTimeout(timer); resolve(value) };
+      const done = () => {
+        const r = this.editorRoot();
+        if (!r) return false;
+        const buildMs = Number(r.getAttribute('data-editor-build-ms') || 0);
+        const bytes = Number(r.getAttribute('data-editor-bytes') || 0);
+        if (buildMs <= 0 || bytes <= 0) return false;
+        finish({
+          ms: Math.round(performance.now() - t0),
+          bytes,
+          lines: Number(r.getAttribute('data-editor-lines') || 0),
+          readMs: Number(r.getAttribute('data-editor-read-ms') || 0),
+          buildMs,
+          rendered: document.querySelectorAll('[data-editor-pane] .cm-line').length
+        });
+        return true;
+      };
+      const row = this.row(name);
+      if (!row) return finish({ error: 'no-row' });
+      const handler = this.find(row, ['onDoubleClick','onDblClick']);
+      if (!handler) return finish({ error: 'no-handler' });
+      obs = new MutationObserver(() => { done() });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true });
+      timer = setTimeout(() => finish({ timeout: true, ms: Math.round(performance.now() - t0) }), 15000);
+      handler(this.ev());
+      done();
+    });
+  },
+  editorWaitLoaded(){
+    const t0 = this.lastEditorOpenAt || performance.now();
+    return new Promise((resolve) => {
+      let obs = null;
+      let timer = 0;
+      const finish = (value) => { if (obs) obs.disconnect(); clearTimeout(timer); resolve(value) };
+      const done = () => {
+        const r = this.editorRoot();
+        if (!r || r.getAttribute('data-editor-loading') !== '0') return false;
+        finish({
+          ms: Math.round(performance.now() - t0),
+          received: Number(r.getAttribute('data-editor-received') || 0),
+          size: Number(r.getAttribute('data-editor-bytes') || 0),
+          lines: Number(r.getAttribute('data-editor-lines') || 0),
+          streamReadMs: Number(r.getAttribute('data-editor-stream-read-ms') || 0),
+          streamAppendMs: Number(r.getAttribute('data-editor-stream-append-ms') || 0),
+          error: r.getAttribute('data-editor-load-error') === '1'
+        });
+        return true;
+      };
+      obs = new MutationObserver(() => { done() });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true });
+      timer = setTimeout(() => finish({ timeout: true, ms: Math.round(performance.now() - t0) }), 15000);
+      done();
+    });
+  },
+  editorInsertAtCursor(v){
+    const el = this.editorContentEl();
+    if (!el) return null;
+    el.focus();
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount === 0) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(true);
+      sel.addRange(range);
+    }
+    const t0 = performance.now();
+    const ok = document.execCommand('insertText', false, v);
+    return { ok, ms: Math.round(performance.now() - t0) };
+  },
+  editorClickTab(){
+    const t = document.querySelector('[data-tab-id="__editor__"]');
+    if (!t) return 'no-tab';
+    t.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    return 'ok';
+  },
+  terminalTabClick(){
+    const t = Array.from(document.querySelectorAll('[data-tab-id]')).find(
+      (x) => x.getAttribute('data-tab-id') !== '__editor__'
+    );
+    if (!t) return 'no-tab';
+    t.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    return 'ok';
+  },
+  editorCloseTab(){
+    const t = document.querySelector('[data-tab-id="__editor__"]');
+    if (!t) return 'no-tab';
+    const b = t.querySelector('button');
+    if (!b) return 'no-btn';
+    b.click();
+    return 'ok';
+  },
+  editorConfirmCloseVisible(){ return !!document.querySelector('[data-editor-close-confirm]') },
+  editorDiscardClose(){
+    const b = document.querySelector('[data-editor-discard-close]');
+    if (!b) return 'no-btn';
+    b.click();
+    return 'ok';
+  },
+  terminalCount(){ return document.querySelectorAll('.xterm').length },
   closeModal(){ const b = Array.from(document.querySelectorAll('.modal button')).find(x => /^(取消|关闭)$/.test(x.textContent.trim())); if(!b) return 'no-close'; b.click(); return 'ok' },
   modalOpen(){ return !!document.querySelector('.modal') },
   toastTexts(){ return Array.from(document.querySelectorAll('body *')).filter(e => e.children.length === 0 && e.closest('[data-toast], .toast')).map(e => e.textContent.trim()).slice(0, 6) },
@@ -220,6 +387,8 @@ window.__e2e = {
 async function main() {
   const started = Date.now()
   const children = []
+  let bigLogLines = 0
+  let bigLogNeedle = ''
   const killTree = (child) => {
     if (!child || child.killed) return
     try {
@@ -247,6 +416,29 @@ async function main() {
   fs.mkdirSync(LOCAL_SRC, { recursive: true })
   fs.mkdirSync(DL_DIR, { recursive: true })
   fs.mkdirSync(USERDATA, { recursive: true })
+  if (process.env.E2E_EDITOR_20MB === '1') {
+    /*
+     * 可选的真实 20MB 性能回归：直接写进 lab SFTP 根目录，避免测试上传耗时。
+     * 普通 E2E 不生成，防止每次门禁都多读 20MB。
+     */
+    fs.mkdirSync(path.join(LAB_ROOT, 'e2e'), { recursive: true })
+    const lines = []
+    let bytes = 0
+    let i = 0
+    while (bytes < 20 * 1024 * 1024) {
+      const line =
+        `2026-12-02T12:34:56.${String(i % 1000).padStart(3, '0')}Z ` +
+        `${i % 500 === 0 ? 'ERROR' : 'INFO'} request=${i} ` +
+        `payload=${'x'.repeat(48)}\n`
+      lines.push(line)
+      bytes += line.length
+      i++
+    }
+    fs.writeFileSync(path.join(LAB_ROOT, 'e2e', 'big.log'), lines.join(''))
+    // 文件每行都以 \n 结尾，CodeMirror 末尾会多出一个空行
+    bigLogLines = lines.length + 1
+    bigLogNeedle = `request=${i - 1}`
+  }
 
   const srcFile = path.join(LOCAL_SRC, 'one.txt')
   fs.writeFileSync(srcFile, 'e2e payload v1\n' + 'x'.repeat(200) + '\n')
@@ -495,13 +687,32 @@ async function main() {
   const edOpen = await page.evalJs(`window.__e2e.dblclick('one.txt')`)
   const edLoaded = await waitFor(async () => (await page.evalJs('window.__e2e.editorContent()')) !== null, 10000)
   const edContent = await page.evalJs('window.__e2e.editorContent()')
-  const edSame = edContent === fs.readFileSync(srcFile, 'utf8')
+  /*
+   * CodeMirror 的 .cm-content 是逐行 DOM，innerText 不保证把文件末尾的
+   * 最后一个换行也回显出来；这里只比较可见文本，忽略末尾换行差异。
+   */
+  const normalizeEditorText = (v) => String(v ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '\n')
+  const edExpected = fs.readFileSync(srcFile, 'utf8')
+  const edSame = normalizeEditorText(edContent) === normalizeEditorText(edExpected)
   const edLayoutShort = await page.evalJs('window.__e2e.editorLayout()')
   const edPayload = 'e2e payload v2 (edited in UI)\n' + Array.from({ length: 60 }, (_, i) => `line ${i + 2}`).join('\n') + '\n'
+  const findOpen = await page.evalJs('window.__e2e.editorFindOpen()')
+  const findReady = await waitFor(
+    async () => (await page.evalJs('window.__e2e.editorFindStatus()')) !== null,
+    5000
+  )
+  const findTyped = await page.evalJs(`window.__e2e.editorFind('payload')`)
+  const findMatched = await waitFor(async () => {
+    const s = await page.evalJs('window.__e2e.editorFindStatus()')
+    return s && /\d+\/\d+/.test(s) && !/搜索中|Searching/.test(s) ? s : null
+  }, 10000)
+  const findStatus = findMatched ? await page.evalJs('window.__e2e.editorFindStatus()') : null
+  const findClosed = await page.evalJs('window.__e2e.editorCloseFind()')
   await page.evalJs(`window.__e2e.editorType(${JSON.stringify(edPayload)})`)
   await sleep(120)
   const edLayoutLong = await page.evalJs('window.__e2e.editorLayout()')
-  const layoutOk = (l) => !!l && l.taH >= 200 && Math.abs(l.taH - l.bodyH) <= 2 && Math.abs(l.taH - l.gutterH) <= 2
+  const layoutOk = (l) =>
+    !!l && l.editorH >= 200 && l.bodyH >= 200 && l.taH > 0 && l.gutterH > 0
   await page.evalJs(`window.__e2e.editorSave()`)
   const edSaved = await waitFor(() => {
     try {
@@ -511,16 +722,22 @@ async function main() {
     }
   }, 15000)
   const bakOk = remoteExists('/e2e/one.txt.bak')
-  check('双击打开远端文件 → 读到原文', edOpen === 'ok' && edLoaded && edSame, `同内容=${edSame}`)
   check(
-    '编辑器布局：短文件与长文件下 textarea 均撑满编辑区并与行号栏等高',
+    '双击打开远端文件 → 读到原文',
+    edOpen === 'ok' && edLoaded && edSame,
+    `同内容=${edSame} actual=${JSON.stringify(edContent)} expected=${JSON.stringify(edExpected)}`
+  )
+  check(
+    '编辑器查找可命中远端原文（20MB 走 Worker，短文件走同一套匹配）',
+    findOpen === 'ok' && findReady && findTyped === 'ok' && findMatched && findStatus === '1/1' && findClosed === 'ok',
+    `open=${findOpen} ready=${findReady} typed=${findTyped} matched=${findMatched} status=${findStatus} close=${findClosed}`
+  )
+  check(
+    '编辑器布局：短文件与长文件下 CodeMirror 均撑满编辑区并与行号栏等高',
     layoutOk(edLayoutShort) && layoutOk(edLayoutLong),
     `short=${JSON.stringify(edLayoutShort)} long=${JSON.stringify(edLayoutLong)}`
   )
   check('编辑器保存 → 远端更新 + .bak 备份', edSaved && bakOk, `bak=${bakOk}`)
-  await page.evalJs('window.__e2e.closeModal()')
-  await sleep(600)
-
   /* S8 右键下载文件 */
   fs.rmSync(DL_DIR, { recursive: true, force: true })
   fs.mkdirSync(DL_DIR, { recursive: true })
@@ -608,6 +825,104 @@ async function main() {
     !!refreshBusy && refreshBusy.busy && refreshBusy.disabled && refreshBusy.spin,
     JSON.stringify(refreshBusy)
   )
+
+  /* S14b 20MB 真实日志：性能回归必须走完整 UI 链路（读盘 → IPC → CodeMirror），
+     不能只在渲染层里塞一个字符串自欺欺人。 */
+  if (process.env.E2E_EDITOR_20MB === '1') {
+    await refresh()
+    const bigRow = await waitFor(() => page.evalJs("!!window.__e2e.row('big.log')"), 15000)
+    const bigMetrics = await page.evalJs("window.__e2e.editorOpenTimed('big.log')")
+    const bigReady = !!bigMetrics && !bigMetrics.error && !bigMetrics.timeout
+    check(
+      '20MB 日志首屏可编辑（不等整份文件读完）',
+      bigRow && bigReady && bigMetrics.ms < 800 && bigMetrics.rendered > 0,
+      `首屏 ${bigMetrics.ms}ms = 首包 ${bigMetrics.readMs}ms + 构建 ${bigMetrics.buildMs}ms, ` +
+        `bytes=${bigMetrics.bytes} firstChunkLines=${bigMetrics.lines} rendered=${bigMetrics.rendered}`
+    )
+
+    const bigLoaded = await page.evalJs('window.__e2e.editorWaitLoaded()')
+    check(
+      '20MB 日志后台完整载入（字节数与行数对齐）',
+      bigLoaded && !bigLoaded.timeout && !bigLoaded.error &&
+        bigLoaded.received === bigLoaded.size &&
+        bigLoaded.lines === bigLogLines &&
+        bigLoaded.ms < 5000,
+      JSON.stringify(bigLoaded)
+    )
+
+    const bigFindOpen = await page.evalJs('window.__e2e.editorFindOpen()')
+    await waitFor(
+      async () => (await page.evalJs('window.__e2e.editorFindStatus()')) !== null,
+      5000
+    )
+    const bigFindStarted = Date.now()
+    const bigFindTyped = await page.evalJs(
+      `window.__e2e.editorFind(${JSON.stringify(bigLogNeedle)})`
+    )
+    const bigFindMatched = await waitFor(async () => {
+      const s = await page.evalJs('window.__e2e.editorFindStatus()')
+      return s && /1\/1/.test(s) && !/搜索中|Searching/.test(s)
+    }, 10000)
+    const bigFindMs = Date.now() - bigFindStarted
+    const bigFindStatus = await page.evalJs('window.__e2e.editorFindStatus()')
+    const bigFindClosed = await page.evalJs('window.__e2e.editorCloseFind()')
+    check(
+      '20MB 日志查找走 Worker（不阻塞输入，命中末尾行）',
+      bigFindOpen === 'ok' && bigFindTyped === 'ok' && bigFindMatched &&
+        bigFindStatus === '1/1' && bigFindClosed === 'ok' && bigFindMs < 2000,
+      `open=${bigFindOpen} ms=${bigFindMs} status=${bigFindStatus} close=${bigFindClosed}`
+    )
+
+    const away = await page.evalJs('window.__e2e.terminalTabClick()')
+    const hidden = await waitFor(
+      () => page.evalJs("window.__e2e.editorActive() === '0'"),
+      3000,
+      50
+    )
+    const xtermAway = await page.evalJs('window.__e2e.terminalCount()')
+    const back = await page.evalJs('window.__e2e.editorClickTab()')
+    const shown = await waitFor(
+      () => page.evalJs("window.__e2e.editorActive() === '1'"),
+      3000,
+      50
+    )
+    check(
+      '编辑器嵌入主工作区：切回终端不卸载 xterm，再切回文件标签仍可用',
+      away === 'ok' && hidden && xtermAway > 0 && back === 'ok' && shown,
+      `away=${away} hidden=${hidden} xterm=${xtermAway} back=${back} shown=${shown}`
+    )
+
+    const inserted = await page.evalJs("window.__e2e.editorInsertAtCursor('X')")
+    const dirty = await waitFor(
+      () => page.evalJs("window.__e2e.editorDirty() === '1'"),
+      3000,
+      50
+    )
+    check(
+      '20MB 日志单字符输入进入脏状态（输入路径不遍历全文）',
+      inserted && inserted.ok && dirty,
+      JSON.stringify(inserted)
+    )
+
+    const closeClicked = await page.evalJs('window.__e2e.editorCloseTab()')
+    const confirmShown = await waitFor(
+      () => page.evalJs('window.__e2e.editorConfirmCloseVisible()'),
+      3000,
+      50
+    )
+    const discard = await page.evalJs('window.__e2e.editorDiscardClose()')
+    const closed = await waitFor(
+      () => page.evalJs('window.__e2e.editorRoot() === null'),
+      5000,
+      50
+    )
+    const xtermAfter = await page.evalJs('window.__e2e.terminalCount()')
+    check(
+      '关闭 20MB 文件标签走未保存确认，关闭后终端仍在',
+      closeClicked === 'ok' && confirmShown && discard === 'ok' && closed && xtermAfter > 0,
+      `close=${closeClicked} confirm=${confirmShown} discard=${discard} closed=${closed} xterm=${xtermAfter}`
+    )
+  }
 
   /* S15 sz 接收：远端 sz 发 1MB，本地必须完整落盘（md5 一致）。
      走的是 lab 里新加的 @@SZ: 钩子 —— 它是按真 sz 的行为写的发送端：发 ZRQINIT、

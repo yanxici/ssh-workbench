@@ -43,11 +43,10 @@ export function FileManagerPanel(): React.JSX.Element | null {
 
   /*
    * 面板按钮上写着「关闭 (Esc)」，这里必须真的响应 Esc。
-   * 编辑器开着时不参与：它压在栈顶自己处理 Esc，否则一次 Esc 会把面板
-   * 连同编辑器一起卸载（未保存的修改直接没了）。
+   * 编辑器现在已经是主工作区的文件标签，不再压在这个面板上面；
+   * 它有自己的 Esc 处理（查找栏 / 未保存确认），所以这里只看面板自己。
    */
-  const editing = useSftpStore((s) => s.editing)
-  useOverlayEscape(open && !editing, close)
+  useOverlayEscape(open, close)
   if (!open) return null
 
   const activeCount = transfers.filter(

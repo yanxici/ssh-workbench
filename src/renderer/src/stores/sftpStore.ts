@@ -139,8 +139,32 @@ interface SftpState {
   dismissTask: (id: string) => void
 
   /** 远程编辑器 */
-  /** 远程编辑器：sessionId 跟着一起存，保存时不必再让面板补上下文 */
-  editing: { sessionId: string; path: string; content: string; encoding: TextEncoding } | null
+  /**
+   * 远程编辑器：sessionId 跟着一起存，保存时不必再让面板补上下文。
+   *
+   * 大文件只有首个 256KB 存在 `content`，后续块由编辑器直接追加进 CodeMirror；
+   * store 不持有完整文本，避免 20MB 字符串在 React 和编辑器里各留一份。
+   */
+  editing: {
+    sessionId: string
+    path: string
+    content: string
+    encoding: TextEncoding
+    size: number
+    received: number
+    loading: boolean
+    streamId: string | null
+  } | null
+  /** 编辑器文件标签是否在前台；切回终端时编辑器保持挂载，未保存内容不丢 */
+  editorTabActive: boolean
+  /** 编辑器脏状态镜像，供标题栏文件标签显示圆点 */
+  editorDirty: boolean
+  /** 最近一次打开文件在渲染层看到的耗时（含主进程读取与 IPC） */
+  editorReadMs: number
+  /** 标题栏关闭按钮 -> 编辑器内部的关闭确认；0 为初始值 */
+  editorCloseRequest: number
+  /** 有未保存修改时又点了另一个文件：先挂起，等用户保存/放弃后再加载 */
+  pendingEditorOpen: { sessionId: string; path: string } | null
 
   /**
    * 每个会话的文件通道后端。
@@ -264,9 +288,16 @@ interface SftpState {
   cancelTask: (id: string) => Promise<void>
   clearFinished: () => void
 
-  openEditor: (sessionId: string | null, path: string) => Promise<void>
+  openEditor: (sessionId: string | null, path: string, force?: boolean) => Promise<void>
   closeEditor: () => void
   saveEditor: (content: string, opts?: { close?: boolean }) => Promise<boolean>
+  setEditorTabActive: (active: boolean) => void
+  setEditorDirty: (dirty: boolean) => void
+  requestCloseEditor: () => void
+  confirmPendingEditorOpen: () => Promise<void>
+  cancelPendingEditorOpen: () => void
+  /** 只收起文件管理面板，不触碰编辑器标签 */
+  hidePanel: () => void
 
   removeRemote: (path: string) => Promise<void>
   removeLocal: (path: string) => Promise<void>
@@ -296,6 +327,11 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   dockCollapsed: false,
   dockClosed: false,
   editing: null,
+  editorTabActive: false,
+  editorDirty: false,
+  editorReadMs: 0,
+  editorCloseRequest: 0,
+  pendingEditorOpen: null,
   treeVersion: 0,
 
   uploadRequest: null,
@@ -381,7 +417,8 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
     else set({ remoteLoading: false })
   },
 
-  close: () => set({ open: false, editing: null }),
+  close: () => set({ open: false }),
+  hidePanel: () => set({ open: false }),
 
   /* ---------------- 导航与刷新 ---------------- */
 
@@ -704,26 +741,119 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
 
   /* ---------------- 远程编辑器 ---------------- */
 
-  openEditor: async (sessionId, path) => {
+  openEditor: async (sessionId, path, force) => {
     if (!sessionId) return
+    const readStartedAt = performance.now()
+    const current = get().editing
+    /*
+     * 同一个文件再点一次只切回标签，不重新读盘。
+     * 否则用户双击同一个文件（或从两个入口各点一次）就会把未保存内容
+     * 替换成远端旧版本 —— 看起来像「编辑器自己回滚了」。
+     */
+    if (current && current.sessionId === sessionId && current.path === path) {
+      // 用户又点了当前文件，隐含「我还在这个文件上」——挂起的其他文件请求作废
+      set({ editorTabActive: true, open: false, pendingEditorOpen: null })
+      return
+    }
+    /*
+     * 未保存内容不能静默丢掉。先把编辑器切到前台并挂起这次打开请求，
+     * 由编辑器内的确认条让用户选「保存并打开 / 放弃并打开 / 取消」。
+     */
+    if (!force && get().editorDirty && current) {
+      set({
+        editorTabActive: true,
+        open: false,
+        pendingEditorOpen: { sessionId, path }
+      })
+      return
+    }
     const seq = get().openEditorSeq + 1
-    set({ openEditorSeq: seq })
-    const read = await call(window.api.sftp.readText(sessionId, path), {
+    set({ openEditorSeq: seq, pendingEditorOpen: null })
+    const read = await call(window.api.sftp.beginReadText(sessionId, path), {
       errorTitle: tNow('files.ui.err.openFile')
     })
     // 慢文件后到就把快文件盖掉了：只认最后一次点击
-    if (get().openEditorSeq !== seq) return
+    if (get().openEditorSeq !== seq) {
+      if (read?.streamId) {
+        void call(window.api.sftp.cancelReadText(read.streamId), { silent: true })
+      }
+      return
+    }
     if (read !== null) {
-      set({ editing: { sessionId, path, content: read.content, encoding: read.encoding } })
+      if (current?.streamId && current.streamId !== read.streamId) {
+        void call(window.api.sftp.cancelReadText(current.streamId), { silent: true })
+      }
+      set({
+        editing: {
+          sessionId,
+          path,
+          content: read.content,
+          encoding: read.encoding,
+          size: read.size,
+          received: read.received,
+          loading: !read.done,
+          streamId: read.streamId
+        },
+        editorTabActive: true,
+        editorDirty: false,
+        editorReadMs: Math.round(performance.now() - readStartedAt),
+        // 编辑器是主工作区的文件标签页，文件管理面板让位，不再压在终端上面
+        open: false
+      })
     }
   },
 
-  closeEditor: () => set({ editing: null }),
+  closeEditor: () => {
+    const streamId = get().editing?.streamId
+    if (streamId) void call(window.api.sftp.cancelReadText(streamId), { silent: true })
+    set({
+      editing: null,
+      editorTabActive: false,
+      editorDirty: false,
+      pendingEditorOpen: null
+    })
+  },
+
+  setEditorTabActive: (active) => set({ editorTabActive: active }),
+
+  setEditorDirty: (dirty) => set({ editorDirty: dirty }),
+
+  /*
+   * 关闭确认条长在编辑器内部。编辑器不在前台时（用户从文件标签的 × 关闭），
+   * 只递增计数会让确认条显示在一块被隐藏的区域里，看起来「点了没反应」。
+   * 先把标签切回前台，再发关闭请求。
+   */
+  requestCloseEditor: () =>
+    set((s) => ({
+      editorTabActive: true,
+      editorCloseRequest: s.editorCloseRequest + 1
+    })),
+
+  confirmPendingEditorOpen: async () => {
+    const pending = get().pendingEditorOpen
+    if (!pending) return
+    /*
+     * 只清挂起请求，不预清 editorDirty：新文件读失败时旧文档还留在编辑器里，
+     * 提前清掉会让用户以为修改已经没了。force=true 会绕过脏检查，读成功后
+     * openEditor 自己会把脏标记归零。
+     */
+    set({ pendingEditorOpen: null })
+    await get().openEditor(pending.sessionId, pending.path, true)
+  },
+
+  cancelPendingEditorOpen: () => set({ pendingEditorOpen: null }),
 
   saveEditor: async (content, opts) => {
     const { editing } = get()
     const sessionId = editing?.sessionId
     if (!sessionId || !editing) return false
+    if (editing.loading) {
+      useToastStore.getState().push({
+        kind: 'warning',
+        title: tNow('editor.waitLoad')
+      })
+      return false
+    }
     const done = await call(
       window.api.sftp.writeText(sessionId, editing.path, content, editing.encoding),
       { errorTitle: tNow('files.ui.err.save') }
@@ -735,10 +865,22 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       detail: tNow('files.ui.toast.savedBackup', { path: editing.path })
     })
     if (opts?.close) {
-      set({ editing: null })
+      if (editing.streamId) {
+        void call(window.api.sftp.cancelReadText(editing.streamId), { silent: true })
+      }
+      set({
+        editing: null,
+        editorTabActive: false,
+        editorDirty: false,
+        pendingEditorOpen: null
+      })
     } else {
-      // In-place save: advance baseline content so dirty indicator clears
-      set((s) => (s.editing ? { editing: { ...s.editing, content } } : s))
+      /*
+       * 不再把整篇保存后的文本回写到 store：编辑器已经持有 CodeMirror 文档，
+       * 这里只需要清脏标记。否则 20MB 文本会在 store 和编辑器里各留一份，
+       * 保存一次就多一次无谓的大字符串复制。
+       */
+      set({ editorDirty: false })
     }
     /*
      * 作废的是**父目录**的缓存，不是文件本身。

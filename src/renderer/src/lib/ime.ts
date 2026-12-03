@@ -29,7 +29,17 @@
  * 子树里有 input 的容器 handler 与直接挂在 input 上的 handler 风险相同。
  */
 
-/** 判断该键盘事件是否发生在输入法组合态中（此时不应消费按键） */
-export function isImeComposing(e: { nativeEvent?: { isComposing?: boolean } }): boolean {
-  return e.nativeEvent?.isComposing === true
+/**
+ * 判断该键盘事件是否发生在输入法组合态中（此时不应消费按键）。
+ *
+ * 同时接受 React 合成事件与原生 DOM 事件：编辑器里挂在 window 上的
+ * 捕获阶段 handler 拿到的是原生 KeyboardEvent，它自己就带 isComposing；
+ * React 合成事件则必须读 nativeEvent。统一入口后，调用点只有一种写法，
+ * 避免有人图省事直接读 e.isComposing 而写出一条静默失效的守卫。
+ */
+export function isImeComposing(e: {
+  nativeEvent?: { isComposing?: boolean }
+  isComposing?: boolean
+}): boolean {
+  return e.nativeEvent?.isComposing === true || (e.nativeEvent === undefined && e.isComposing === true)
 }

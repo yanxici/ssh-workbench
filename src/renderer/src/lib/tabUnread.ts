@@ -75,7 +75,7 @@ export function shouldMarkUnread(input: UnreadInput): boolean {
 /*
  * 剥掉 CSI / OSC / 两字节 ESC 序列与字符集切换，再看还剩不剩可见字符。
  * 这里的正则**必须**写进控制字符本身 —— 要匹配的就是 ESC / BEL，
- * 写成字符类简写就认不出它们了（与 @/lib/zmodem 同一处理由）。
+ * 写成字符类简写就认不出它们了。
  */
 /* eslint-disable no-control-regex -- 见上：要匹配的就是 ESC(0x1B) 与 BEL(0x07) */
 function hasVisibleText(data: string): boolean {

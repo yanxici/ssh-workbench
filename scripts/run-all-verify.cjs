@@ -54,8 +54,6 @@ const NEEDS_INTERACTIVE_DESKTOP = new Set(['verify-tabbar-os.cjs', 'verify-tabme
  */
 const NEEDS_ELECTRON = new Set([
   'verify-ipc-registration.cjs',
-  'verify-zmodem-e2e.cjs',
-  'verify-zmodem-renderer.cjs',
   // clipboard 模块只在 Electron 里存在，脚本内部会自己重开一次
   'verify-clipboard.cjs',
   // 快捷键冲突的作用域感知（阶段 4）
@@ -121,7 +119,6 @@ const EXCLUSIVE_SERIAL = new Set([
 /** Electron 池内按典型耗时降序排在最前的重型脚本（LPT 调度，避免最慢任务落到尾部拉长总耗时） */
 const ELECTRON_HEAVY_ORDER = [
   'verify-webgl.cjs',
-  'verify-zmodem-renderer.cjs',
   'verify-panel-switch.cjs',
   'verify-tabmenu-e2e.cjs',
   'verify-highlight-e2e.cjs',
@@ -145,6 +142,7 @@ const ELECTRON_HEAVY_ORDER = [
  * 名单要从「真的 require 了 .tsc-verify」的脚本里来，不能靠记忆维护。
  */
 const NEEDS_TSC = new Set([
+  'verify-native-core.cjs',
   'verify-zip.cjs',
   'verify-diff.cjs',
   'verify-mdns.cjs',
@@ -242,6 +240,24 @@ function runTscOnce() {
   return r.status === 0
 }
 
+/**
+ * native/bin 是 gitignored 的本机构建产物，干净 checkout 直接跑全量门禁会缺 .node。
+ * 这里按需补一次编译；失败不提前退出，让 verify-native-core 用明确用例报红。
+ */
+function ensureNativeBuiltOnce() {
+  if (!target.includes('verify-native-core.cjs')) return
+  const bin = path.join(ROOT, 'native', 'bin', `portix-native.${process.platform}-${process.arch}.node`)
+  if (fs.existsSync(bin)) return
+  console.log('\n[准备] 缺少 native/bin 产物，执行 scripts/build-native.cjs')
+  const r = spawnSync(process.execPath, [path.join(SCRIPTS, 'build-native.cjs')], {
+    cwd: ROOT,
+    stdio: 'inherit'
+  })
+  if (r.status !== 0) {
+    console.error('[准备] 原生核心编译失败（需要 Rust 工具链）；verify-native-core 将失败')
+  }
+}
+
 /** 异步运行单个校验脚本，保持与旧串行模式完全一致的输出格式 */
 function runScript(f, el) {
   const needsEl = NEEDS_ELECTRON.has(f)
@@ -317,6 +333,8 @@ async function main() {
     console.log(`跳过 ${skippedDesktop.length} 个无头 CI 不可用的桌面鼠标脚本：${skippedDesktop.join(', ')}`)
     console.log('（用 --include-os-click 可强制纳入；等价 CDP 用例 verify-tabmenu-e2e.cjs 仍执行）\n')
   }
+
+  ensureNativeBuiltOnce()
 
   if (!runTscOnce()) {
     console.error('tsc 编译失败，verify-zip 无法运行')

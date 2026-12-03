@@ -111,7 +111,7 @@ export const zhTerminal = {
   'term.serial.tftpHelp':
     '板子那边的 tftp 客户端不一定让你改 serverip —— 7628 这套引导菜单通常把地址写死了。它要的地址如果和上面这个不一致，就把电脑这块网口的 IP 直接改成它要的那个（部署文档里设 IP 那一步的截图就是这个原因），再回来点启动。首次启动 Windows 会弹防火墙授权，要允许「专用网络」，否则板子连不上。',
 
-  /* ZmodemOverlay & lib/zmodem */
+  /* ZmodemOverlay & lib/zmodemState */
   'term.zmodem.waitConfirm': '等待确认',
   'term.zmodem.done': '传输完成',
   'term.zmodem.failed': '传输失败',
@@ -276,7 +276,7 @@ export const enTerminal: Record<keyof typeof zhTerminal, string> = {
   'term.serial.tftpHelp':
     'Some U-Boot menus hardcode serverip. If the board expects another IP, configure your NIC to match it and restart TFTP. Allow Private Networks if Windows Firewall prompts.',
 
-  /* ZmodemOverlay & lib/zmodem */
+  /* ZmodemOverlay & lib/zmodemState */
   'term.zmodem.waitConfirm': 'Waiting for confirmation',
   'term.zmodem.done': 'Transfer complete',
   'term.zmodem.failed': 'Transfer failed',

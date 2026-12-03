@@ -6,6 +6,7 @@ import type { DiscoverHost, DiscoverProgressEvent, NetInterfaceInfo } from '@sha
 import { parseArpTable } from '../util/arp'
 import { cidrFromAddress, expandCidrHosts } from '../util/cidr'
 import { probePort } from '../util/tcpProbe'
+import { createNetScanTask } from '../native'
 
 const execFileAsync = promisify(execFile)
 
@@ -60,6 +61,19 @@ class NetScanner {
     ports: number[],
     timeoutMs = 350
   ): Promise<DiscoverHost[]> {
+    /*
+     * 原生 Tokio 扫描：并发 TCP 探测在 Rust 里跑，JS 只按 20ms 轮询进度。
+     * 取消仍然经过同一个 runs token —— `cancel(runId)` 不用关心底层是
+     * JS worker 池还是原生线程。
+     */
+    const nativeTask = createNetScanTask()
+    if (nativeTask) {
+      try {
+        return await this.scanNative(runId, cidr, ports, timeoutMs, nativeTask)
+      } catch {
+        /* 原生启动失败：继续走下面的纯 JS 实现 */
+      }
+    }
     const token = { cancelled: false }
     this.runs.set(runId, token)
 
@@ -130,6 +144,67 @@ class NetScanner {
     const run = this.runs.get(runId)
     if (run) run.cancelled = true
   }
+
+  private async scanNative(
+    runId: string,
+    cidr: string,
+    ports: number[],
+    timeoutMs: number,
+    task: NonNullable<ReturnType<typeof createNetScanTask>>
+  ): Promise<DiscoverHost[]> {
+    const hosts = expandCidrHosts(cidr)
+    if (hosts.length === 0) return []
+    const token = { cancelled: false }
+    this.runs.set(runId, token)
+    try {
+      task.start(hosts, ports, timeoutMs, CONCURRENCY)
+      let lastEmit = 0
+      let result: DiscoverHost[] = []
+      for (;;) {
+        if (token.cancelled) task.cancel()
+        const progress = task.progress()
+        result = progress.found.map((host) => ({
+          ip: host.ip,
+          openPorts: host.openPorts,
+          latencyMs: host.latencyMs
+        }))
+        const now = Date.now()
+        if (!progress.done && now - lastEmit >= PROGRESS_THROTTLE_MS) {
+          lastEmit = now
+          this.onProgress?.({
+            runId,
+            scanned: progress.scanned,
+            total: progress.total,
+            found: [...result],
+            done: false
+          })
+        }
+        if (progress.done) break
+        await delay(20)
+      }
+
+      if (!token.cancelled) {
+        const arp = await readArpTable()
+        for (const host of result) {
+          const mac = arp[host.ip]
+          if (mac) host.mac = mac
+        }
+        await Promise.all(
+          result.map(async (host) => {
+            host.hostname = await reverseDns(host.ip)
+          })
+        )
+      }
+      this.onProgress?.({ runId, scanned: hosts.length, total: hosts.length, found: result, done: true })
+      return result
+    } finally {
+      this.runs.delete(runId)
+    }
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** 读取系统 ARP/邻居表（跨平台，失败静默） */

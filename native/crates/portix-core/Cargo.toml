@@ -1,0 +1,27 @@
+[package]
+name = "portix-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Portix pure-Rust core: no Node, Electron or napi dependency"
+
+[dependencies]
+encoding_rs = "0.8"
+memchr = "2"
+regex = "1"
+flate2 = "1"
+crc32fast = "1"
+walkdir = "2"
+similar = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serialport = "4"
+zmodem2 = "0.7.3"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_System_Ioctl",
+] }
+

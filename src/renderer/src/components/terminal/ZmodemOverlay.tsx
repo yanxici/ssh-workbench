@@ -1,12 +1,12 @@
 import type * as React from 'react'
 /**
  * ZMODEM 传输交互：
- * - 检测到远端 sz/rz 时弹出确认，用户同意才接管字节流（避免普通输出被误判）
+ * - 主进程检测到远端 sz/rz 后推来确认请求，用户同意才接管字节流
  * - 传输中显示进度，并提供「中断」出口（进度面板按钮 / Esc），
  *   卡住时用户不必再等它自己超时
  * - 完成后短暂停留再自动消失
  *
- * 该组件同时把「确认处理器」注册到 lib/zmodem，使协议层能反过来询问 UI。
+ * 协议与落盘都在主进程，组件只消费状态事件并回传确认/中止。
  */
 
 import { useEffect, useState } from 'react'
@@ -18,99 +18,43 @@ import {
   Loader2,
   XCircle
 } from 'lucide-react'
-import {
-  watchZmodem,
-  setZmodemConfirmHandler,
-  abortZmodem,
-  getZmodemProgress,
-  chooseZmodemSaveDir,
-  type ZmodemConfirmResult,
-  type ZmodemProgress,
-  type ZmodemDirection
-} from '@/lib/zmodem'
-import { useI18n } from '@/i18n'
-import { setZmodemIdentityResolver } from '@/lib/zmodemRecord'
+import type { ZmodemConfirmEvent, ZmodemStateEvent } from '@shared/types'
+import { useI18n, type I18nKey } from '@/i18n'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
 import { hasOpenOverlay, overlayDepth, useOverlayEscape } from '@/lib/overlayKeys'
-
-interface PendingConfirm {
-  direction: ZmodemDirection
-  resolve: (res: ZmodemConfirmResult) => void
-  sessionName: string
-  /** 弹窗属于哪个会话：该会话关掉后弹窗必须自动作废，不能挡住别的会话 */
-  sessionId: string
-}
+import {
+  clearZmodemConfirm,
+  getZmodemState,
+  watchZmodem,
+  watchZmodemConfirm
+} from '@/lib/zmodemState'
 
 export function ZmodemOverlay(): React.JSX.Element | null {
   const { t } = useI18n()
   const sessions = useSessionStore((s) => s.sessions)
   const activeId = useSessionStore((s) => s.activeId)
 
-  const [progress, setProgress] = useState<ZmodemProgress | null>(null)
-  const [pending, setPending] = useState<PendingConfirm | null>(null)
+  const [progress, setProgress] = useState<ZmodemStateEvent | null>(null)
+  const [pending, setPending] = useState<ZmodemConfirmEvent | null>(null)
   const [skipExisting, setSkipExisting] = useState(true)
 
-  // 注册确认处理器：协议层检测到 ZMODEM 时调用
-  useEffect(() => {
-    setZmodemConfirmHandler(
-      (sessionId, direction) =>
-        new Promise<ZmodemConfirmResult>((resolve) => {
-          const src = useSessionStore.getState().sessions.find((s) => s.id === sessionId)
-          const sessionName = src ? src.title || src.host : ''
-          setPending((prev) => {
-            // 已有一个待确认时，后到的直接拒绝，避免弹窗互相覆盖
-            if (prev) {
-              resolve(false)
-              return prev
-            }
-            return { direction, resolve, sessionName, sessionId }
-          })
-        })
-    )
-    return () => {
-      setZmodemConfirmHandler(null)
-      // 组件被卸载时若还挂着一个待确认：必须给出答复，否则协议层的
-      // await confirm() 永远不返回，整个会话就卡在「等待确认」里出不来。
-      setPending((prev) => {
-        prev?.resolve(false)
-        return null
-      })
-    }
-  }, [])
+  // 确认请求由 App 统一入队；这里只负责把队首变成模态弹窗。
+  useEffect(
+    () =>
+      watchZmodemConfirm((event) => {
+        setPending((prev) => prev ?? event)
+      }),
+    []
+  )
 
-  /*
-   * 传输记录的身份解析器：ZMODEM 的 sessionId 只在本进程有效，
-   * 记录里必须换算成 connectionId 才能在重启后还对得上。
-   * 放在 UI 层是因为协议层（lib/zmodem）不能依赖会话表 ——
-   * 它要被无头测试单独打包，拖着整棵 store 依赖树就跑不起来。
-   */
-  useEffect(() => {
-    setZmodemIdentityResolver((sessionId) => {
-      const s = useSessionStore.getState().sessions.find((x) => x.id === sessionId)
-      return s
-        ? {
-            connectionId: s.connectionId,
-            connectionName: s.connectionName,
-            target: s.target
-          }
-        : {}
-    })
-    return () => setZmodemIdentityResolver(null)
-  }, [])
-
-  // 只监听当前活动会话的进度。
-  // 挂载/切回时先取一次快照：传输可能停在「等待确认」「等待远端起始帧」
-  // 这种不会再推送新事件的阶段，不恢复快照的话面板就是空的，
-  // 用户既看不到「收取中」的进度，也没有「中断」按钮可按 —— 界面等于卡死。
+  // 只监听当前活动会话的进度；挂载/切回时先取一次快照。
   useEffect(() => {
     if (!activeId) {
       setProgress(null)
       return
     }
-    setProgress(getZmodemProgress(activeId))
-    return watchZmodem(activeId, (p) => {
-      setProgress(p)
-    })
+    setProgress(getZmodemState(activeId))
+    return watchZmodem(activeId, (state) => setProgress(state))
   }, [activeId])
 
   // 完成/失败/取消后自动收起（保留错误信息久一点，取消的最快收起）
@@ -118,35 +62,30 @@ export function ZmodemOverlay(): React.JSX.Element | null {
     if (!progress) return
     const { phase } = progress
     if (phase !== 'done' && phase !== 'error' && phase !== 'canceled') return
-    const t = setTimeout(
+    const timer = setTimeout(
       () => setProgress(null),
       phase === 'error' ? 6000 : phase === 'canceled' ? 1800 : 2500
     )
-    return () => clearTimeout(t)
+    return () => clearTimeout(timer)
   }, [progress])
 
-  // 传输中按 Esc 中断：卡死时给用户一条明确的出路
   const canAbort =
     !!progress && (progress.phase === 'active' || progress.phase === 'detected')
 
-  /*
-   * 确认弹窗是**模态**的：接进弹层栈，Esc 由栈统一分发（只关最上层）。
-   * 自己挂 capture 监听会抢在设置面板/其他弹窗之前，按一次 Esc 把两个都关掉。
-   */
   const cancelPending = (): void => {
-    setPending((prev) => {
-      prev?.resolve(false)
-      return null
-    })
-    // 只有当前确认弹窗自己是唯一弹层时才把焦点还给终端，避免压在下面的设置面板/弹窗被抢焦点
+    const request = pending
+    setPending(null)
+    if (request) {
+      clearZmodemConfirm(request.requestId)
+      void window.api.zmodem.confirm(request.requestId, false)
+    }
     if (activeId && overlayDepth() <= 1) terminalRegistry.get(activeId)?.term.focus()
   }
   useOverlayEscape(Boolean(pending), cancelPending)
 
   /*
    * 角落里的进度条不是模态：没有弹窗时要能按 Esc 中断卡死的传输，
-   * 但**别人开着弹窗时绝不能响应** —— 用户在设置页里按 Esc 撤销输入，
-   * 却把正在跑的 ZMODEM 传输杀掉，是最难解释的那类数据损坏。
+   * 但别人开着弹窗时绝不能响应。
    */
   useEffect(() => {
     if (pending || !canAbort || !activeId) return
@@ -156,40 +95,34 @@ export function ZmodemOverlay(): React.JSX.Element | null {
       if (hasOpenOverlay()) return
       e.preventDefault()
       e.stopPropagation()
-      abortZmodem(activeId)
+      void window.api.zmodem.abort(activeId)
       setProgress(null)
       terminalRegistry.get(activeId)?.term.focus()
     }
-    // 捕获阶段抢在 xterm 之前，避免 Esc 被当成终端输入发往远端
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [canAbort, activeId, pending])
 
   /*
-   * 来源会话关掉后确认弹窗必须自己作废：旧代码只看 pending，会话没了弹窗还在，
-   * 于是 sources 表里待确认的 resolve 永远不兑现，后续所有会话的 ZMODEM 都被
-   * 「已有一个待确认」挡回去 —— 表现为整个程序再也弹不出传输确认。
-   *
-   * 只看「还在不在列表里」不够：会话对象还在、状态已经掉线/出错时弹窗照样挂着，
-   * 用户点「接收」把数据发往一个断了的管理通道，界面只会一直转圈。
-   * 另外 pending 期间协议层自己也可能判失败（超时 watchdog、对端发中止帧），
-   * 那些走 watchZmodem 的 error/canceled 相位，同样要收起弹窗。
+   * 来源会话关掉/掉线后确认弹窗必须自己作废，否则队首永远不兑现，
+   * 后续所有会话的 ZMODEM 都会被「已有一个待确认」挡住。
    */
   useEffect(() => {
     if (!pending) return
     const source = sessions.find((s) => s.id === pending.sessionId)
     const alive = Boolean(source) && source!.status !== 'disconnected' && source!.status !== 'error'
     if (alive) return
-    pending.resolve(false)
     setPending(null)
+    clearZmodemConfirm(pending.requestId)
+    void window.api.zmodem.confirm(pending.requestId, false)
   }, [pending, sessions])
 
   useEffect(() => {
     if (!pending) return
-    return watchZmodem(pending.sessionId, (p) => {
-      if (p.phase !== 'error' && p.phase !== 'canceled') return
-      pending.resolve(false)
+    return watchZmodem(pending.sessionId, (state) => {
+      if (!state || (state.phase !== 'error' && state.phase !== 'canceled')) return
       setPending(null)
+      clearZmodemConfirm(pending.requestId)
     })
   }, [pending])
 
@@ -198,11 +131,18 @@ export function ZmodemOverlay(): React.JSX.Element | null {
   /* ---------------- 确认弹窗 ---------------- */
   if (pending) {
     const receiving = pending.direction === 'receive'
+    const source = sessions.find((s) => s.id === pending.sessionId)
     const confirmSessionName =
-      pending.sessionName || (activeSession ? activeSession.title || activeSession.host : '')
+      (source ? source.title || source.host : '') ||
+      (activeSession ? activeSession.title || activeSession.host : '')
     const answer = (ok: boolean): void => {
-      pending.resolve(ok ? (receiving ? { accepted: true, skipExisting } : true) : false)
       setPending(null)
+      clearZmodemConfirm(pending.requestId)
+      void window.api.zmodem.confirm(
+        pending.requestId,
+        ok,
+        receiving ? skipExisting : undefined
+      )
       if (!ok && activeId && overlayDepth() <= 1) terminalRegistry.get(activeId)?.term.focus()
     }
     return (
@@ -286,21 +226,24 @@ export function ZmodemOverlay(): React.JSX.Element | null {
       <Loader2 size={14} className="animate-spin" />
     )
 
+  const message = progress.messageKey
+    ? t(progress.messageKey as I18nKey)
+    : progress.message
   const label =
     progress.phase === 'detected'
       ? t('term.zmodem.waitConfirm')
       : progress.phase === 'done'
-        ? progress.message || t('term.zmodem.done')
+        ? message || t('term.zmodem.done')
         : progress.phase === 'error'
-          ? progress.message || t('term.zmodem.failed')
+          ? message || t('term.zmodem.failed')
           : progress.phase === 'canceled'
-            ? progress.message || t('term.zmodem.canceled')
+            ? message || t('term.zmodem.canceled')
             : receiving
               ? t('term.zmodem.receiving')
               : t('term.zmodem.sending')
 
   const abort = (): void => {
-    if (activeId) abortZmodem(activeId)
+    if (activeId) void window.api.zmodem.abort(activeId)
     setProgress(null)
     if (activeId) terminalRegistry.get(activeId)?.term.focus()
   }
@@ -341,9 +284,9 @@ export function ZmodemOverlay(): React.JSX.Element | null {
           <span>{total > 0 ? formatBytes(total) : t('term.zmodem.unknownSize')}</span>
         </div>
 
-        {progress.message && progress.phase !== 'error' && progress.phase !== 'canceled' && (
-          <div className="mt-1 truncate text-3xs text-ink-3" title={progress.message}>
-            {progress.message}
+        {message && progress.phase !== 'error' && progress.phase !== 'canceled' && (
+          <div className="mt-1 truncate text-3xs text-ink-3" title={message}>
+            {message}
           </div>
         )}
 
@@ -353,7 +296,7 @@ export function ZmodemOverlay(): React.JSX.Element | null {
               <button
                 className="btn"
                 onClick={() => {
-                  if (activeId) void chooseZmodemSaveDir(activeId)
+                  if (activeId) void window.api.zmodem.chooseDir(activeId)
                 }}
                 title={t('term.zmodem.pickDirTitle')}
               >

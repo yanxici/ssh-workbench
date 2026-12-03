@@ -5,9 +5,8 @@ import { handle } from './handle'
 /**
  * trzsz（trz / tsz）文件传输的 IPC 入口。
  *
- * 与 zmodem.ts 的差别值得记一笔：ZMODEM 那套要做「选文件 → base64 → 渲染层拼帧 →
- * 每帧 base64 传回主进程」，因为 zmodem.js 只能跑在渲染层。trzsz 的过滤器在主进程
- * （见 ssh/trzszBridge.ts），所以这里只有两个动作：
+ * 与 zmodem.ts 一样，协议状态机都在主进程；ZMODEM 走 Rust 核心，trzsz 走
+ * ssh/trzszBridge.ts 的过滤器。因此这里只有两个动作：
  * - 让主进程按路径把文件推过去（路径由主进程自己弹框选，不经过渲染层）；
  * - 中断当前传输。
  *

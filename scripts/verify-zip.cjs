@@ -2,7 +2,8 @@
  * ZIP 打包自检：用 Python 标准库 zipfile 独立校验（跨实现验证）。
  * 用法：node node_modules/typescript/bin/tsc -p tsconfig.verify.json && node scripts/verify-zip.cjs
  */
-const { createZip, crc32, zipEntryName } = require('../.tsc-verify/main/util/zip.js')
+const { createZip, zipEntryName } = require('../.tsc-verify/main/native/index.js')
+const { crc32 } = require('../.tsc-verify/main/util/zip.js')
 
 let pass = 0
 let fail = 0

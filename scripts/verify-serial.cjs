@@ -213,7 +213,7 @@ async function main() {
     '上层收到串口输出',
     await waitFor(() => /boot: ok/.test(output.get(A) ?? ''), 2000, () => JSON.stringify(output.get(A))),
   )
-  check('原始字节也到达上层（ZMODEM 用）', /626f6f743a206f6b/.test(rawBytes.get(A) ?? ''), rawBytes.get(A) || '<空>')
+  check('上层不再接收每帧原始字节（ZMODEM 已在主进程嗅探）', rawBytes.get(A) === undefined, rawBytes.get(A) || '<空>')
 
   /* 3. 写入 */
   sm.write(A, 'help\n')

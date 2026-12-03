@@ -56,6 +56,15 @@ export function registerSftpIpc(): void {
   handle(IPC.SFTP_READ, (sessionId: string, path: string) =>
     sftpManager.readText(sessionId, assertRemotePath(path, '读取文件'))
   )
+  /*
+   * 大文件编辑器：begin 返回首屏并留下远端句柄，next 按需拉后续块。
+   * 句柄生命周期由主进程 readStreams 管理，渲染层切文件时必须 cancel。
+   */
+  handle(IPC.SFTP_READ_BEGIN, (sessionId: string, path: string) =>
+    sftpManager.beginReadText(sessionId, assertRemotePath(path, '读取文件'))
+  )
+  handle(IPC.SFTP_READ_NEXT, (streamId: string) => sftpManager.readNextText(streamId))
+  handle(IPC.SFTP_READ_CANCEL, (streamId: string) => sftpManager.cancelReadText(streamId))
   handle(
     IPC.SFTP_WRITE,
     (sessionId: string, path: string, content: string, encoding?: TextEncoding) =>

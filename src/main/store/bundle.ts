@@ -1,7 +1,7 @@
 import { shell } from 'electron'
 import { promises as fs } from 'node:fs'
 import { generateHtml, generateMarkdown } from '../util/reportFormat'
-import { createZip, zipEntryName, type ZipEntry } from '../util/zip'
+import { createZip, zipEntryName, type ZipEntry } from '../native'
 import { listConnections, listHistory, listProfiles } from './repository'
 import { backupStore } from './backups'
 import { readReport } from './reports'

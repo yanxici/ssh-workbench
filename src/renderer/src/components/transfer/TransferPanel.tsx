@@ -16,7 +16,7 @@ import {
   Search,
   X
 } from 'lucide-react'
-import type { TransferRecord, TransferTask } from '@shared/types'
+import type { TransferRecord, TransferTask, ZmodemStateEvent } from '@shared/types'
 import { cn, formatBytes, formatTime } from '@/lib/utils'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import { useSessionStore } from '@/stores/sessionStore'
@@ -24,7 +24,7 @@ import { useSftpStore } from '@/stores/sftpStore'
 import { useTransferStore, isFailedRecord, type RecordFilter } from '@/stores/transferStore'
 import { useTrzszStore } from '@/stores/trzszStore'
 import { amountText, basename, locateKind, parentOf } from '@/lib/transferFormat'
-import { getZmodemRecordProgress, watchZmodem, type ZmodemProgress } from '@/lib/zmodem'
+import { getZmodemRecordProgress, watchZmodem } from '@/lib/zmodemState'
 import { closePanelsExcept } from '@/lib/panels'
 import { type I18nKey, tNow, useI18n } from '@/i18n'
 
@@ -325,7 +325,7 @@ function LiveAmount({ record }: { record: TransferRecord }): React.JSX.Element {
    */
   const trzsz = useTrzszStore((s) => (record.sessionId ? s.bySession[record.sessionId] : undefined))
   const zmSessionId = record.via === 'zmodem' ? record.sessionId : undefined
-  const [zm, setZm] = useState<ZmodemProgress | null>(() =>
+  const [zm, setZm] = useState<ZmodemStateEvent | null>(() =>
     zmSessionId ? getZmodemRecordProgress(zmSessionId, record.id) : null
   )
   useEffect(() => {
@@ -335,7 +335,7 @@ function LiveAmount({ record }: { record: TransferRecord }): React.JSX.Element {
     }
     setZm(getZmodemRecordProgress(zmSessionId, record.id))
     return watchZmodem(zmSessionId, (p) => {
-      if (p.transferId !== record.id) return
+      if (!p || p.transferId !== record.id) return
       setZm(p.phase === 'active' ? p : null)
     })
   }, [zmSessionId, record.id])

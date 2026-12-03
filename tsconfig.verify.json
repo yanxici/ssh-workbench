@@ -23,6 +23,12 @@
     "src/main/util/lineDiff.ts",
     "src/main/util/mdns.ts",
     "src/main/util/zip.ts",
+    "src/main/native/index.ts",
+    "src/main/native/editorCache.ts",
+    "src/main/native/loader.ts",
+    "src/main/native/types.ts",
+    "src/main/transport/serialPorts.ts",
+    "src/main/ssh/textEncoding.ts",
     "src/main/util/proxySockets.ts",
     "src/shared/arpVendor.ts",
     "src/main/data/diagTemplates.ts"

@@ -45,7 +45,7 @@ fs.writeFileSync(
 const electronStub = path.join(OUT_DIR, 'electron-stub-folder.cjs')
 fs.writeFileSync(
   electronStub,
-  'module.exports = { app: { getPath: () => require("node:os").tmpdir() } }' + String.fromCharCode(10)
+  `module.exports = { app: { getPath: () => ${JSON.stringify(TMP)} } }` + String.fromCharCode(10)
 )
 
 const bundle = path.join(OUT_DIR, 'sftp-folder-bundle.cjs')

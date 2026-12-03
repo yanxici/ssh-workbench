@@ -6,9 +6,13 @@ import type { Command, ConnectionInput } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useCommandStore } from '@/stores/commandStore'
-import { feedZmodem, isZmodemAttached } from '@/lib/zmodemDispatch'
 import { hasOpenOverlay, overlayDepth } from '@/lib/overlayKeys'
 import { clearSession as clearHighlight, writeSessionData } from '@/lib/highlightRuntime'
+import {
+  applyZmodemState,
+  forgetZmodemState,
+  pushZmodemConfirm
+} from '@/lib/zmodemState'
 import {
   flashSession,
   noteSessionOutput,
@@ -82,9 +86,6 @@ const CommandCenter = lazy(() =>
 const CommandEditor = lazy(() =>
   import('@/components/commands/CommandEditor').then((m) => ({ default: m.CommandEditor }))
 )
-const RemoteEditorDialog = lazy(() =>
-  import('@/components/files/RemoteEditorDialog').then((m) => ({ default: m.RemoteEditorDialog }))
-)
 const SettingsPanel = lazy(() =>
   import('@/components/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel }))
 )
@@ -131,10 +132,6 @@ export function App(): React.JSX.Element {
   // 全局错误上报只需装一次；放在最外层组件的挂载期
   useEffect(() => {
     installErrorReporter()
-    // 仅无头 ZMODEM 验证构建（ZM_TEST=1）下提前挂载 window.__zm_test，生产构建由常量折叠剔除
-    if (typeof __ZM_TEST__ !== 'undefined' && __ZM_TEST__) {
-      void import('@/lib/zmodem')
-    }
     return prefetchTerminalChunkIdle()
   }, [])
 
@@ -181,10 +178,6 @@ export function App(): React.JSX.Element {
   const [dragOverTerminal, setDragOverTerminal] = useState(false)
   /** 拖拽期间记录命令 id：dragOver 阶段会清空 dataTransfer，drop 时只能靠它兜底 */
   const dragCommandIdRef = useRef<string | null>(null)
-
-  const editing = useSftpStore((s) => s.editing)
-  const closeEditor = useSftpStore((s) => s.closeEditor)
-  const saveEditor = useSftpStore((s) => s.saveEditor)
 
   const openCommandEditor = (initial: Command | null, presetGroup?: string): void => {
     setEditingCmd(initial)
@@ -408,17 +401,11 @@ export function App(): React.JSX.Element {
     /*
      * 终端派发器只注册一次。它由 sessionDataBus 在终端就绪后调用，
      * 既服务实时输出，也服务「挂载前积压、就绪后排空」的帧。
-     * ZMODEM 的判定必须放在派发这一刻：缓冲期间 Sentry 可能还没挂上，
-     * 入队时判定会把协议帧误当普通文本写进终端。
      */
     setSessionDataSink((sessionId, frame) => {
-      if (isZmodemAttached(sessionId)) {
-        feedZmodem(sessionId, frame.raw, frame.data)
-        return
-      }
       writeSessionData(sessionId, terminalRegistry.get(sessionId)?.term, frame.data)
     })
-    const offData = window.api.on.sessionData(({ sessionId, data, raw }) => {
+    const offData = window.api.on.sessionData(({ sessionId, data }) => {
       /*
        * 先记账再写终端：启发式"终端静默即疑似结束"靠这个时间戳判定。
        * 放在最前面是因为 ZMODEM 分支会 return —— 传输期间的字节同样说明
@@ -451,10 +438,10 @@ export function App(): React.JSX.Element {
       /*
        * 交给会话总线：终端已就绪就直通上面的派发器；未就绪（首屏、
        * TerminalView 懒加载中、StrictMode 重挂）先入每个会话自己的
-       * 有界 FIFO，等 registry.set + ensureZmodem 完成后再按序排空。
+       * 有界 FIFO，等 registry.set 完成后再按序排空。
        * 这样「字节先到、终端后到」不再静默丢失。
        */
-      pushSessionData(sessionId, { data, raw })
+      pushSessionData(sessionId, { data })
     })
     const offStatus = window.api.on.sessionStatus(({ sessionId, status, error, phase }) => {
       useSessionStore.getState().updateStatus(sessionId, status, error, phase)
@@ -467,6 +454,7 @@ export function App(): React.JSX.Element {
        */
       if (status === 'disconnected' || status === 'error') {
         clearHighlight(sessionId)
+        forgetZmodemState(sessionId)
         // 断线后重连拿到的是全新 shell（回到 home），清掉旧目录但保留单调 seq
         resetSessionCwd(sessionId)
         // 会话没了，它上面探测到的远端端口也就没有意义了；留着只会在下次连同一台设备时
@@ -559,6 +547,12 @@ export function App(): React.JSX.Element {
         })
       }
     })
+    /*
+     * ZMODEM 已在主进程跑完协议，这里只收状态快照与确认请求。
+     * 确认队列放在 App 层注册，避免终端组分片尚未加载时丢掉第一次 sz/rz。
+     */
+    const offZmodemState = window.api.on.zmodemState((state) => applyZmodemState(state))
+    const offZmodemConfirm = window.api.on.zmodemConfirm((event) => pushZmodemConfirm(event))
     return () => {
       setSessionDataSink(null)
       offData()
@@ -577,6 +571,8 @@ export function App(): React.JSX.Element {
       offUpdate()
       offNotifyClick()
       offTrzszState()
+      offZmodemState()
+      offZmodemConfirm()
       offRecordChanged()
     }
   }, [])
@@ -622,6 +618,26 @@ export function App(): React.JSX.Element {
        */
       const commandCenterOnly = overlayDepth() === 1 && useUiStore.getState().commandCenterOpen
       if (hasOpenOverlay() && !commandCenterOnly) return
+
+      /*
+       * 编辑器文件标签在前台时，Ctrl+Tab / Ctrl+Shift+W 先服务于这个标签：
+       * 前者退回终端，后者交给编辑器走未保存确认。否则会误关掉后台终端会话。
+       */
+      const sftp = useSftpStore.getState()
+      const editorVisible = sftp.editing !== null && sftp.editorTabActive
+      if (editorVisible && matchShortcut(e, map.closeTab)) {
+        consume()
+        sftp.requestCloseEditor()
+        return
+      }
+      if (
+        editorVisible &&
+        (matchShortcut(e, map.nextTab) || matchShortcutIgnoringShift(e, map.nextTab))
+      ) {
+        consume()
+        sftp.setEditorTabActive(false)
+        return
+      }
 
       if (matchShortcut(e, map.commandCenter)) {
         consume()
@@ -861,18 +877,6 @@ export function App(): React.JSX.Element {
         })}
       </Suspense>
       </div>
-      {editing && (
-        <Suspense fallback={null}>
-          <RemoteEditorDialog
-            key={`${editing.sessionId}:${editing.path}`}
-            path={editing.path}
-            content={editing.content}
-            encoding={editing.encoding}
-            onClose={closeEditor}
-            onSave={(content, close) => saveEditor(content, { close })}
-          />
-        </Suspense>
-      )}
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
