@@ -5,6 +5,20 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.1] - 2026-12-04
+
+<!-- release-notes:start -->
+### 这一版更新了什么
+
+- **修复终端自动换行后打字覆盖行首提示符的问题**：当连接高延迟设备、复用已有连接新建终端标签、分屏或断线自动重连时，窗口尺寸同步不再被初始化过程漏掉，终端本地列宽与远端命令行宽度保持严格一致。遇到深路径提示符跨行后继续输入命令，字符会顺着提示符正常向后延续并自动换到下一行，不再跳回本行行首把提示符盖花。
+- **修复右键文件夹上传同名目录时多包一层目录的问题**：在文件树或侧栏中对着远端目录（如 `/tmp`）右键选择“上传文件夹到此处”，或者把本地文件夹拖进终端上传时，如果选中的本地文件夹与远端目标目录同名，文件会直接落入该目标目录中，不再额外多套一层同名子目录（例如不再出现 `/tmp/tmp/文件`）；上传不同名文件夹时仍照常保留原文件夹名，避免内容混在一起。
+<!-- release-notes:end -->
+
+### Fixed
+
+- **Terminal Line-Wrap & Remote PTY Resize Sync** (`src/main/transport/sshTransport.ts`, `src/main/ssh/sessionManager.ts`, `src/renderer/src/components/terminal/TerminalView.tsx`, `scripts/verify-pty-resize-sync.cjs`): Buffer `resize()` calls arriving while `sessionManager.open()` is awaiting connection/secret/settings or while `SshTransport.open()` is awaiting `client.shell()` (and reconcile via `setWindow` immediately once the shell channel opens); update `reconnectState` / `serialWaiting` snapshots during disconnect/reconnect resizes; trigger `fitAndSyncSize` on `connected`, WebGL mount, and `document.fonts.ready`, and guard zero-height containers in `doFit`.
+- **Same-Name Folder Upload Deduplication** (`src/main/ssh/sftpManager.ts`, `scripts/verify-upload-folder.cjs`): Add `shouldKeepUploadRoot()` so uploading a local directory with the same tail name as the remote target directory (e.g. local `tmp` → remote `/tmp`) writes directly into `/tmp` instead of double-nesting `/tmp/tmp`, across both SFTP and ShellFS backends (including empty same-name directories and trailing slashes) while preserving `keepRoot` for distinct folder names and `/` target.
+
 ## [2.7.0] - 2026-12-04
 
 <!-- release-notes:start -->
