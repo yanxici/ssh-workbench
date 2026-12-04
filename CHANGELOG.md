@@ -5,6 +5,24 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-04
+
+<!-- release-notes:start -->
+### 这一版更新了什么
+
+- **工作区与标签体验全面升级**：欢迎页新增快速直连输入框，粘贴 `user@host`、`host:port`、IPv6 地址或完整 `ssh` 命令即可一键直连并自动复用已有连接；新增标签切换器、中键关闭、连接色条联动、单格分屏临时放大（还原保留全部输出）与同步输入单格静音；支持把常用的多台设备与分屏布局保存为工作区快照，随时一键恢复。
+- **状态栏、活动栏与提示通知更顺手**：状态栏新增地址单击复制、断线状态点击直接重连、串口波特率不断连菜单，以及端口转发 / 资源监控 / 刷机服务的后台运行胶囊；活动栏工具菜单支持点击固定与键盘关闭并亮起运行状态点；错误与警告提示悬停自动暂停倒计时并支持一键复制报错详情；设置页新增紧凑 / 标准列表密度切换。
+- **文件管理、远程编辑与超大日志查看全面增强**：侧栏文件树、会话树与双栏文件面板均新增纯本地文件名过滤（按 `/` 快速聚焦，不触发额外远端请求）；终端里选中远端路径后右键可直接打开编辑、在文件面板定位或下载；编辑器支持最多 5 个文件页签、一键重新加载、2 MB 以内配置文件轻量着色、保存前远端变更三态确认（覆盖 / 重载 / 取消）及“用本机程序打开”；超过 32 MB 的超大日志自动进入只读窗口，默认展示末尾 1 MB，支持向上加载、跳到头尾、实时追踪与下载到本地。
+- **串口监控与耗时操作即时反馈**：串口引导栏新增仅影响界面显示的本地毫秒时间戳与常见内核告警关键字计数；打开大文件、删除/改名/改权限、备份还原、日志导出与上传目录确认均补齐即时加载态与防重复点击保护，同时修复大文件远端压缩读取误熔断，并在断线重连成功后自动插入时间分割线。
+<!-- release-notes:end -->
+
+### Added, Changed & Fixed
+
+- **Workspace & Shell UX (Batch A)** (`src/renderer/src/components/layout/{StatusBar,ActivityBar,TabBar,MainWorkspace,WelcomeQuickLaunch}.tsx`, `src/renderer/src/stores/{splitStore,toastStore,tftpStore}.ts`, `src/renderer/src/components/ui/index.tsx`, `src/renderer/src/components/settings/AppearanceSection.tsx`, `src/shared/quickConnect.ts`, `src/main/util/parseSshCommand.ts`): Add status-bar address copy via preload, click-to-reconnect, serial baud popover, and active tunnel/metrics/TFTP pills; click/Escape-accessible Tools menu with background indicators; middle-click tab close, connection color bars, and searchable tab switcher; keep-mounted split-pane zoom (`zoomedPaneByTab`) and per-pane sync mute (`syncMutedIds`); hover-pause and copyable error/warning toasts; Quick Connect with IPv6 bracket stripping and `-i` key-aware reuse; and `uiDensity` (`compact` / `standard`).
+- **File Filtering, Terminal Path Actions & Editor Upgrades (Batch B)** (`src/renderer/src/components/files/{FileFilterBar,FileExplorer,RemotePane,SessionFileTree,RemoteEditor,TransferProgressDock}.tsx`, `src/renderer/src/components/terminal/TerminalView.tsx`, `src/renderer/src/stores/sftpStore.ts`, `src/main/ipc/{sftp,handle,validators}.ts`, `src/main/ssh/sftpManager.ts`, `src/shared/{ipc,ipcContract,remotePathSelection}.ts`, `src/preload/index.ts`): Add zero-SFTP local filename filter bars with active-bar `/` routing; terminal selected-path right-click actions (edit/reveal/download) for connected SSH sessions; manual and auto-reconnect time divider; up to 5 editor tabs with background dirty-close protection, versioned reload (`rev`), viewport-only `<2 MB` config syntax highlighting, inline three-way remote conflict bar with post-save `size`/`mtime` refresh and symlink/stream `mtime` parity; `sftp:open-local` (with dangerous-extension/directory/64 MB guards, temp cleanup, and shellFs support) and `sftp:stat`; plus directory scanning status in `TransferProgressDock`.
+- **>32 MB Read-Only Large Log Viewer, Serial Monitor & Workspace Snapshots (Batch C)** (`src/renderer/src/components/files/LargeLogView.tsx`, `src/renderer/src/components/terminal/SerialBootBar.tsx`, `src/renderer/src/stores/{serialMonitorStore,workspaceSnapshotStore}.ts`, `src/shared/{serialTimestamp,serialKeywordScan}.ts`, `src/renderer/src/App.tsx`): Add `sftp:read-range` (SFTP + shellFs `tail -c`/`head -c` fallback, 8 MB cap) and `LargeLogView` (1 MB tail window, 8 MB load-up buffer cap, concurrent-safe Tail Follow with rotation handling); local millisecond serial timestamps and cross-chunk alert keyword scanning with session-close cleanup; named multi-host workspace snapshots with one-shot `connected` split restoration and inline rename; plus React 18 / Zustand 5 stable empty-array selector fix (`EMPTY_SNAPSHOTS`).
+- **Streaming Gzip Hardening & Async Feedback Polish** (`src/main/ssh/sftpManager.ts`, `src/main/ssh/sessionManager.ts`, `src/renderer/src/stores/backupStore.ts`, `src/renderer/src/components/backup/BackupPanel.tsx`, `src/renderer/src/components/panels/SessionLogsPanel.tsx`, `src/renderer/src/components/files/{UploadTargetDialog,useUploadTarget}.ts`, `scripts/verify-{batch-a-ui,batch-b-ui,batch-c-ui,batch-runtime,sftp-async-feedback}.cjs`): Fix transient gzip circuit-breaking, cancel window-adjust, and probe contention; add immediate loading/busy feedback across file open, file ops, backup restore (with cross-backup diff guard and delete disable), log export, and upload dialog (with `confirm` session/seq race guards and full-width slow-open overlay over `FileManagerPanel`).
+
 ## [2.6.1] - 2026-12-03
 
 <!-- release-notes:start -->

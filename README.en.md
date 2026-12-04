@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.6.1 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.7.0 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.6.1** · [Changelog](./CHANGELOG.md)
+Current: **v2.7.0** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -81,9 +81,9 @@ Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.6.1.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.6.1-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.6.1-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.7.0.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.7.0-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.7.0-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
 
@@ -91,6 +91,12 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.7.0 · 2026-12-04
+
+- **Faster multi-host workspace and terminal controls:** added Quick Connect on the launch page (supporting `user@host`, `host:port`, IPv6, and full `ssh` commands), tab switcher and middle-click close, connection color bars, split-pane temporary maximize and per-pane sync mute, named multi-host workspace snapshots (save, restore, rename, delete), plus status-bar address copy, click-to-reconnect, live serial baud menu, and active background task pills.
+- **Smoother file navigation, remote editing, and >32 MB log viewing:** added instant local filename filtering (`/`) across all three file views without extra SFTP traffic; right-clicking selected remote paths in the terminal can open in editor, reveal in files, or download; upgraded the remote editor with up to 5 file tabs, reload, lightweight syntax coloring for <2 MB config files, inline three-way save conflict resolution, and open-with-local-app; files over 32 MB now open in a read-only 1 MB tail window with load-up, head/tail jump, and live Tail Follow.
+- **Serial monitoring and immediate async feedback:** added local millisecond arrival timestamps and alert keyword counters (`Kernel panic`, `Out of memory`, `Call Trace`) to the serial guide bar; added immediate loading/busy states and race guards across large-file opening, file actions, backup restore, log export, and upload target selection, plus fixed remote gzip circuit-breaking and reconnect time dividers.
 
 ### v2.6.1 · 2026-12-03
 
