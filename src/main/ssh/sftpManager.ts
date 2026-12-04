@@ -575,6 +575,27 @@ function remoteBasename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
+/**
+ * 目录上传是否需要在目标目录下再建一层同名目录。
+ *
+ * 右键远端 `/tmp` 上传本地同名目录 `...\tmp` 时，keepRoot=true 若机械拼接
+ * 会变成 `/tmp/tmp/...`（把目标文件夹多包一层）。只有「目标目录尾段 ≠ 本地目录名」
+ * 时才保留本地目录名；同名时直接落入该目标目录，既保留不同名目录不摊平的语义，
+ * 也避免 `/tmp/tmp` 重复嵌套。
+ */
+export function shouldKeepUploadRoot(
+  localPath: string,
+  remoteDir: string,
+  keepRoot: boolean
+): boolean {
+  if (!keepRoot) return false
+  const localName = basename(localPath.replace(/[\\/]+$/, ''))
+  if (!localName) return false
+  const trimmedRemote = remoteDir.replace(/\/+$/, '')
+  if (!trimmedRemote || trimmedRemote === '/') return true
+  return localName !== remoteBasename(trimmedRemote)
+}
+
 function formatMode(mode: number): string {
   const perm = (m: number): string =>
     `${m & 4 ? 'r' : '-'}${m & 2 ? 'w' : '-'}${m & 1 ? 'x' : '-'}`
@@ -3045,6 +3066,7 @@ export class SftpManager {
     for (const localPath of localPaths) {
       const taskId = randomUUID()
       taskIds.push(taskId)
+      const effectiveKeepRoot = shouldKeepUploadRoot(localPath, remoteDir, keepRoot)
       const remotePath = joinRemote(remoteDir, basename(localPath))
       this.enqueue(
         async (ctl, hooks) => {
@@ -3077,7 +3099,7 @@ export class SftpManager {
         'upload',
         localPath,
         remotePath,
-        keepRoot,
+        effectiveKeepRoot,
         force
       )
     }
@@ -4187,7 +4209,9 @@ async function transferUploadDir(
   await checkpoint(ctl)
 
   // 目录里一个文件都没有时也要把目录本身建出来，否则「上传文件夹」看起来毫无反应
-  if (ctl.keepRoot) await ensureRemoteDir(chan, remoteDir)
+  if (ctl.keepRoot || (files.length === 0 && dirs.length === 0)) {
+    await ensureRemoteDir(chan, remoteDir)
+  }
 
   // 先把目录全部建好（父在前），空目录才不会丢
   for (const d of dirs) {
@@ -4503,7 +4527,9 @@ async function transferUploadShellDir(
     : ctl.remotePath.slice(0, ctl.remotePath.lastIndexOf('/')) || '/'
   const { files, dirs, links, truncated } = await walkLocalTree(localDir, UPLOAD_FILE_LIMIT)
 
-  if (ctl.keepRoot) await shellMkdir(client, remoteDir, true)
+  if (ctl.keepRoot || (files.length === 0 && dirs.length === 0)) {
+    await shellMkdir(client, remoteDir, true)
+  }
   for (const d of dirs) {
     // 兼容模式每个目录一次往返，更要能在中途取消
     await checkpoint(ctl)

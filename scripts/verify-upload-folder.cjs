@@ -290,6 +290,61 @@ async function caseScanFolders() {
   check('未触发截断标记', dirItem && dirItem.truncated !== true, dirItem)
 }
 
+async function caseSameNameNoDoubleWrap() {
+  console.log('\nkeepRoot=true 且目标目录与本地目录同名：不再多套一层 /tmp/tmp')
+  const { wrapper, files, dirs } = makeSftp()
+  dirs.add('/tmp')
+  globalThis.__FAKE_SFTP__ = wrapper
+  const { top } = makeLocalTree('tmp', [
+    ['npc_tmp.tar.gz', 'TAR'],
+    ['sub/board.json', '{}']
+  ])
+  const mgr = new SftpManager()
+  const done = []
+  mgr.setProgressHandler((e) => {
+    if (e.status === 'done') done.push(e)
+  })
+  mgr.upload('s1', [top], '/tmp', { keepRoot: true })
+  await sleep(600)
+
+  check('任务完成', done.length === 1, done.map((e) => e.status))
+  check('文件直接落到 /tmp/npc_tmp.tar.gz', files.has('/tmp/npc_tmp.tar.gz'), [...files.keys()])
+  check('子目录直接落到 /tmp/sub/board.json', files.has('/tmp/sub/board.json'), [...files.keys()])
+  check('未多包一层 /tmp/tmp/npc_tmp.tar.gz', !files.has('/tmp/tmp/npc_tmp.tar.gz'))
+  check('未多建 /tmp/tmp 目录', !dirs.has('/tmp/tmp'), [...dirs])
+
+  // 带尾部斜杠与嵌套深路径同理：/a/b/tmp/ + tmp → /a/b/tmp/...
+  const s2 = makeSftp()
+  globalThis.__FAKE_SFTP__ = s2.wrapper
+  mgr.upload('s2', [top + path.sep], '/a/b/tmp/', { keepRoot: true })
+  await sleep(500)
+  check('带尾斜杠也不套娃：/a/b/tmp/npc_tmp.tar.gz', s2.files.has('/a/b/tmp/npc_tmp.tar.gz'), [
+    ...s2.files.keys()
+  ])
+  check('带尾斜杠未建 /a/b/tmp/tmp', !s2.dirs.has('/a/b/tmp/tmp'), [...s2.dirs])
+
+  // 目标是根目录 / 时仍必须保留 /tmp（不能把内容铺进 /）
+  const s3 = makeSftp()
+  globalThis.__FAKE_SFTP__ = s3.wrapper
+  mgr.upload('s3', [top], '/', { keepRoot: true })
+  await sleep(500)
+  check('传到根目录 / 仍保留 /tmp/npc_tmp.tar.gz', s3.files.has('/tmp/npc_tmp.tar.gz'), [
+    ...s3.files.keys()
+  ])
+  check('传到根目录 / 未铺平到 /npc_tmp.tar.gz', !s3.files.has('/npc_tmp.tar.gz'))
+
+  // 空同名目录传到新目标 /remote/empty_box：建出 /remote/empty_box 而不是 /remote/empty_box/empty_box
+  const s4 = makeSftp()
+  globalThis.__FAKE_SFTP__ = s4.wrapper
+  const emptyBase = path.join(TMP, `empty-same-${Date.now()}`)
+  const emptyTop = path.join(emptyBase, 'empty_box')
+  fs.mkdirSync(emptyTop, { recursive: true })
+  mgr.upload('s4', [emptyTop], '/remote/empty_box', { keepRoot: true })
+  await sleep(400)
+  check('空同名目录建出目标目录 /remote/empty_box', s4.dirs.has('/remote/empty_box'), [...s4.dirs])
+  check('空同名目录未套娃 /remote/empty_box/empty_box', !s4.dirs.has('/remote/empty_box/empty_box'))
+}
+
 async function caseFileUploadUnchanged() {
   console.log('\n单文件上传不受 keepRoot 影响')
   const { wrapper, files } = makeSftp()
@@ -311,6 +366,7 @@ async function main() {
   await caseKeepRoot()
   await caseFlattenLegacy()
   await caseEmptyFolder()
+  await caseSameNameNoDoubleWrap()
   await caseScanFolders()
   await caseFileUploadUnchanged()
   fs.rmSync(TMP, { recursive: true, force: true })
