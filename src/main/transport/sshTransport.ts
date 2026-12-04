@@ -35,11 +35,27 @@ export class SshTransport implements Transport {
   private opened = false
   /** 本实现主动调用了 close()：之后 shell/client 的迟到事件不再上报 */
   private closing = false
+  /**
+   * shell 通道尚未建好时收到的最新尺寸。
+   *
+   * open() / openShell() 在 await client.shell() 等待远端回复期间（高 RTT 下可达
+   * 100ms+），渲染层首帧 fit 往往已经算出真实 cols/rows 并发来 resize —— 此时
+   * this.shell 仍是 undefined，直接跳过会导致远端 PTY 永久停留在旧列宽，
+   * 表现为自动换行后继续打字回到本行行首覆盖提示符。
+   */
+  private pendingSize?: { cols: number; rows: number }
 
   constructor(options: SshTransportOptions, events: TransportEvents) {
     this.getClient = options.getClient
     this.term = options.term ?? 'xterm-256color'
     this.events = events
+  }
+
+  /** 取出并清空暂存尺寸（用方法读写避免 TS 跨 await 误把字段收窄为 undefined） */
+  private takePendingSize(): { cols: number; rows: number } | undefined {
+    const size = this.pendingSize
+    this.pendingSize = undefined
+    return size
   }
 
   /** 暴露底层连接：SFTP 挂载、延迟探测等 SSH 专有功能仍要用它 */
@@ -63,8 +79,9 @@ export class SshTransport implements Transport {
       throw new Error('会话已关闭')
     }
 
+    const initial = this.takePendingSize() ?? opts
     const shell = await new Promise<ClientChannel>((resolve, reject) => {
-      client.shell({ term: this.term, cols: opts.cols, rows: opts.rows }, (err, channel) =>
+      client.shell({ term: this.term, cols: initial.cols, rows: initial.rows }, (err, channel) =>
         err ? reject(err) : resolve(channel)
       )
     })
@@ -80,6 +97,19 @@ export class SshTransport implements Transport {
 
     this.shell = shell
     this.opened = true
+
+    /*
+     * 协商在途期间又收到过新尺寸：pty-req 已经按 initial 发往远端，
+     * 必须在通道就绪瞬间补发一次 window-change 把远端 PTY 拉齐。
+     */
+    const latest = this.takePendingSize()
+    if (latest && (latest.cols !== initial.cols || latest.rows !== initial.rows)) {
+      try {
+        shell.setWindow(latest.rows, latest.cols, 0, 0)
+      } catch {
+        /* 连接已断开时忽略 */
+      }
+    }
 
     shell.on('data', (chunk: Buffer) => this.emit(chunk))
     // stderr 与 stdout 混在同一条终端里：运维场景下用户要看到报错，
@@ -99,8 +129,13 @@ export class SshTransport implements Transport {
   }
 
   resize(cols: number, rows: number): void {
+    if (this.closing) return
+    if (!this.shell) {
+      this.pendingSize = { cols, rows }
+      return
+    }
     try {
-      this.shell?.setWindow(rows, cols, 0, 0)
+      this.shell.setWindow(rows, cols, 0, 0)
     } catch {
       // 连接已断开时忽略：窗口变化不是关键路径
     }
@@ -109,6 +144,7 @@ export class SshTransport implements Transport {
   close(): void {
     if (this.closing) return
     this.closing = true
+    this.pendingSize = undefined
     try {
       this.shell?.end()
     } catch {
@@ -121,6 +157,7 @@ export class SshTransport implements Transport {
   private handleClosed(): void {
     if (this.closing) return
     this.closing = true
+    this.pendingSize = undefined
     this.shell = undefined
     this.events.onClose()
   }

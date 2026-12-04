@@ -425,7 +425,13 @@ export function TerminalView({
     termRef.current = term
 
     const doFit = (): void => {
-      if (!containerRef.current || containerRef.current.clientWidth === 0) return
+      if (
+        !containerRef.current ||
+        containerRef.current.clientWidth === 0 ||
+        containerRef.current.clientHeight === 0
+      ) {
+        return
+      }
       try {
         fit.fit()
       } catch {
@@ -441,8 +447,9 @@ export function TerminalView({
     // 而不取消上一个，回调会无上限积压（每个都做一次 fit + IPC 往返）。
     // 这里保留唯一的待执行句柄，重复触发只覆盖，确保每帧最多 fit 一次。
     let fitRaf = 0
+    let disposed = false
     const scheduleFit = (): void => {
-      if (fitRaf) return
+      if (disposed || fitRaf) return
       fitRaf = requestAnimationFrame(() => {
         fitRaf = 0
         /*
@@ -460,6 +467,10 @@ export function TerminalView({
     }
 
     scheduleFit()
+    // 字体异步加载完成后等宽字形进位宽可能微调，补排一次 fit 防止列数漂移
+    void document.fonts?.ready.then(() => {
+      if (!disposed) scheduleFit()
+    })
     const resizeObserver = new ResizeObserver(scheduleFit)
     resizeObserver.observe(el)
 
@@ -613,6 +624,7 @@ export function TerminalView({
     markSessionReady(sessionId)
 
     return () => {
+      disposed = true
       forgetSessionData(sessionId)
       terminalRegistry.delete(sessionId)
       if (webglRef.current) {
@@ -686,6 +698,9 @@ export function TerminalView({
           })
           term.loadAddon(webgl)
           webglRef.current = webgl
+          requestAnimationFrame(() => {
+            if (!cancelled && termRef.current === term) fitAndSyncSize(sessionId)
+          })
         } catch {
           /* 无 WebGL2 / 驱动限制：静默回落 DOM */
         }
@@ -723,6 +738,14 @@ export function TerminalView({
     const raf = requestAnimationFrame(() => fitAndSyncSize(sessionId))
     return () => cancelAnimationFrame(raf)
   }, [refitTick, sessionId])
+
+  /* ---------- 连接/重连就绪后补一次 fit + 同步尺寸 ---------- */
+  const sessionStatus = session.status
+  useEffect(() => {
+    if (sessionStatus !== 'connected') return
+    const raf = requestAnimationFrame(() => fitAndSyncSize(sessionId))
+    return () => cancelAnimationFrame(raf)
+  }, [sessionStatus, sessionId])
 
   /* ---------- 标签切换后重新 fit ---------- */
   useEffect(() => {

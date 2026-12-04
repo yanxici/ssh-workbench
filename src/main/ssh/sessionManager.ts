@@ -321,6 +321,14 @@ class SessionManager {
   /** 登记前就被关闭的 id：open() 读完配置后直接放弃 */
   private cancelled = new Set<string>()
   /**
+   * 尚未登记进 sessions 的会话最新尺寸（opening 读配置期 / pendingReconnect 过渡期）。
+   *
+   * 渲染层 open() 传的是占位 80×24，首帧 fit 往往在 16ms 内算出真实尺寸并发来
+   * SESSION_RESIZE，而主进程此时还在 await getConnection/getSecret/getSettings ——
+   * sessions 里还查不到这条记录。不暂存就会直接丢掉，导致远端 PTY 永远停在 80×24。
+   */
+  private pendingSizes = new Map<string, { cols: number; rows: number }>()
+  /**
    * 串口传输层工厂（测试注入点）。
    *
    * 生产环境为 null，走真实的 SerialTransport。测试里换成内存假实现，
@@ -513,11 +521,12 @@ class SessionManager {
   ): Promise<void> {
     if (this.sessions.has(sessionId) || this.opening.has(sessionId)) return
 
-    // 读连接/凭据期间会话还没登记，这时到达的 close 记到 cancelled 里，登记前检查
+    // 读连接/凭据期间会话还没登记，这时到达的 close 记到 cancelled 里，resize 记到 pendingSizes 里
     this.opening.add(sessionId)
     let conn: Connection | undefined
     let secret: Awaited<ReturnType<typeof getSecret>>
     let settings: AppSettings
+    let pendingSize: { cols: number; rows: number } | undefined
     try {
       conn = await getConnection(connectionId)
       if (!conn) throw new Error('连接不存在，可能已被删除')
@@ -527,13 +536,18 @@ class SessionManager {
       this.autoReconnectEnabled = settings.autoReconnect !== false
     } finally {
       this.opening.delete(sessionId)
+      pendingSize = this.pendingSizes.get(sessionId)
+      this.pendingSizes.delete(sessionId)
     }
     if (this.cancelled.delete(sessionId)) return
+
+    const initCols = pendingSize?.cols ?? cols
+    const initRows = pendingSize?.rows ?? rows
 
     // 串口与 SSH 的连接建立过程毫无共同点（一边是 TCP+握手+认证+跳板，
     // 一边是打开本地设备文件），只共享外层的「登记 → 广播 → 失败处理」。
     if (conn.kind === 'serial') {
-      await this.openSerial(sessionId, connectionId, conn, settings, cols, rows, serialOverride)
+      await this.openSerial(sessionId, connectionId, conn, settings, initCols, initRows, serialOverride)
       return
     }
 
@@ -545,8 +559,8 @@ class SessionManager {
       host: conn.host,
       username: conn.username,
       target: `${conn.username}@${conn.host}`,
-      cols,
-      rows
+      cols: initCols,
+      rows: initRows
     })
     // 占位传输层：真正的 SshTransport 要等连接建立后才构造（它需要 client）。
     // 先放一个不可用的实现，保证 open 返回前到达的 write/resize 有地方落。
@@ -1178,19 +1192,38 @@ class SessionManager {
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
+    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols <= 0 || rows <= 0) return
+    const nextCols = Math.floor(cols)
+    const nextRows = Math.floor(rows)
     const rec = this.sessions.get(sessionId)
-    if (!rec) return
-    rec.cols = cols
-    rec.rows = rows
+    if (!rec) {
+      // 断线自动重连 / 串口等设备期间窗口改了尺寸，要把快照一并刷新，否则恢复后会用旧尺寸开 shell
+      const reconn = this.reconnectState.get(sessionId)
+      if (reconn) {
+        reconn.cols = nextCols
+        reconn.rows = nextRows
+      }
+      const serialWait = this.serialWaiting.get(sessionId)
+      if (serialWait) {
+        serialWait.cols = nextCols
+        serialWait.rows = nextRows
+      }
+      // open() 还在读配置/凭据或 teardown 正过渡到 reconnectState：先暂存，避免静默丢弃
+      if (this.opening.has(sessionId) || this.pendingReconnect.has(sessionId)) {
+        this.pendingSizes.set(sessionId, { cols: nextCols, rows: nextRows })
+      }
+      return
+    }
+    rec.cols = nextCols
+    rec.rows = nextRows
     // 进度条按列宽排版（trzsz 内部按中文双宽算），窗口变了要同步过去
-    trzszManager.get(sessionId)?.setColumns(cols)
+    trzszManager.get(sessionId)?.setColumns(nextCols)
     /*
-     * 传输层可能还没建好：TerminalView 一挂载就发 SESSION_RESIZE，
-     * 此时 SSH 还在握手、串口还在解析端口号。旧实现在这里直接调用，
-     * 每次连接受阻都会在主进程抛一个 TypeError 写进错误日志。
-     * 尺寸已经记在 record.cols/rows 上，open 时会用最新值打开 shell，不丢。
+     * 传输层可能还没建好（SSH 握手期），也可能正处于 client.shell() 异步往返期；
+     * 前者由 open() 用 record.cols/rows 开 shell，后者由 SshTransport.pendingSize
+     * 在 shell 就绪瞬间补发 setWindow，两段窗口都不丢尺寸。
      */
-    rec.transport?.resize(cols, rows)
+    rec.transport?.resize(nextCols, nextRows)
   }
 
   /** 广播输入：多个会话同时写入 */
@@ -1207,6 +1240,7 @@ class SessionManager {
     // 但它还挂在 serialWaiting 上等热插拔事件 —— 用户关标签必须把这条挂起也撤掉，
     // 否则设备插回时会把已经关掉的会话又拉起来。
     this.serialWaiting.delete(sessionId)
+    this.pendingSizes.delete(sessionId)
     /*
      * 已关闭的标签不该再被任何在途的重连拉起。
      *
@@ -1437,6 +1471,7 @@ class SessionManager {
       if ((this.reconnectEpoch.get(record.id) ?? 0) === epoch) {
         this.reconnectState.delete(record.id)
         this.pendingReconnect.delete(record.id)
+        this.pendingSizes.delete(record.id)
         this.onReconnectGaveUp?.(record.id)
       }
       return
@@ -1449,6 +1484,7 @@ class SessionManager {
      */
     if ((this.reconnectEpoch.get(record.id) ?? 0) !== epoch) {
       this.pendingReconnect.delete(record.id)
+      this.pendingSizes.delete(record.id)
       this.reconnectState.delete(record.id)
       return
     }
@@ -1459,6 +1495,7 @@ class SessionManager {
        * 界面上会一直转圈，临时转发的端口也已经释放却还被当成活的。
        */
       this.pendingReconnect.delete(record.id)
+      this.pendingSizes.delete(record.id)
       this.onReconnectGaveUp?.(record.id)
       return
     }
@@ -1467,6 +1504,7 @@ class SessionManager {
     if (attempt > max) {
       this.reconnectState.delete(record.id)
       this.pendingReconnect.delete(record.id)
+      this.pendingSizes.delete(record.id)
       this.onReconnectGaveUp?.(record.id)
       this.onReconnect?.({
         sessionId: record.id,
@@ -1484,7 +1522,10 @@ class SessionManager {
      */
     const connectionId = record.connectionId
     const title = record.connectionName
-    const { cols, rows } = record
+    const pendingSize = this.pendingSizes.get(record.id)
+    this.pendingSizes.delete(record.id)
+    const cols = pendingSize?.cols ?? record.cols
+    const rows = pendingSize?.rows ?? record.rows
 
     const delaySec = Math.min(2 ** (attempt - 1), 30)
     this.reconnectState.set(record.id, {
@@ -1631,6 +1672,7 @@ class SessionManager {
     // 只打了 pendingReconnect 标记（还卡在 getSettings 里）的那次重连也必须给结局，
     // 否则挂起的隧道永远等不到下文 —— 见下面 st 存在时的同一段说明
     const hadPending = this.pendingReconnect.delete(sessionId)
+    this.pendingSizes.delete(sessionId)
     const st = this.reconnectState.get(sessionId)
     if (!st) {
       if (hadPending) this.onReconnectGaveUp?.(sessionId)
