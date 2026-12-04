@@ -68,6 +68,7 @@ import type {
   RemoteFile,
   RemoteListeningPort,
   RemoteText,
+  RemoteTextRange,
   RemoteTextStreamChunk,
   RemoteTextStreamStart,
   NativeEditorSearchResult,
@@ -318,6 +319,12 @@ export interface IpcInvokeContract {
   'sftp:transfer-pause': { args: [string]; result: boolean }
   'sftp:transfer-resume': { args: [string]; result: boolean }
   'sftp:transfer-cancel': { args: [string]; result: boolean }
+  'sftp:open-local': { args: [string, string]; result: void }
+  'sftp:stat': {
+    args: [string, string]
+    result: { size: number; mtime: number; isDirectory: boolean }
+  }
+  'sftp:read-range': { args: [string, string, number, number]; result: RemoteTextRange }
   'sftp:mode': { args: [string]; result: SftpBackendMode }
 
   'editor:search-native': {

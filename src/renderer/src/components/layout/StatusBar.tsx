@@ -1,19 +1,29 @@
 import type * as React from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Cable,
+  Check,
   CircleDot,
+  Copy,
   FolderInput,
+  Gauge,
   GitBranch,
+  Radio,
   Unplug
 } from 'lucide-react'
+import { SERIAL_BAUD_PRESETS } from '@shared/serialBaud'
 import type { ConnStatus, TransferTask } from '@shared/types'
 import { useSessionById, useSessionStore } from '@/stores/sessionStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useSftpStore } from '@/stores/sftpStore'
 import { useTrzszStore } from '@/stores/trzszStore'
+import { useLayoutStore } from '@/stores/layoutStore'
+import { useMetricsStore } from '@/stores/metricsStore'
+import { useTftpStore } from '@/stores/tftpStore'
+import { useTunnelStore } from '@/stores/tunnelStore'
 import { call } from '@/lib/ipc'
 import { cn, latencyLevel } from '@/lib/utils'
 import { useI18n, type I18nKey } from '@/i18n'
@@ -146,10 +156,20 @@ export function StatusBar(): React.JSX.Element {
     })
   )
   const showDock = useSftpStore((s) => s.showDock)
-
+  const reconnect = useSessionStore((s) => s.reconnect)
+  const applySerialBaud = useSessionStore((s) => s.applySerialBaud)
+  const tunnelCount = useTunnelStore(
+    (s) => Object.values(s.runtimes).filter((r) => r.status === 'active').length
+  )
+  const metricsCount = useMetricsStore((s) => s.order.length)
+  const tftpRunning = useTftpStore((s) => s.server?.running === true)
+  const tftpPort = useTftpStore((s) => s.server?.port)
+  const tftpSessionId = useTftpStore((s) => s.lastSessionId)
 
   const sessionId = session?.id ?? null
   const connected = session?.status === 'connected'
+  const canReconnect =
+    session?.status === 'disconnected' || session?.status === 'error'
   /*
    * trzsz 传输条：只订阅「当前活动会话」那一条状态。
    *
@@ -160,6 +180,10 @@ export function StatusBar(): React.JSX.Element {
    */
   const trzsz = useTrzszStore((s) => (sessionId ? s.bySession[sessionId] : undefined))
   const [branch, setBranch] = useState<string | null>(null)
+  const [copiedTarget, setCopiedTarget] = useState(false)
+  const [baudOpen, setBaudOpen] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+  const baudRef = useRef<HTMLDivElement | null>(null)
 
   /* ---------- Git 分支：活动会话变更或有连接时查一次 ---------- */
   useEffect(() => {
@@ -184,11 +208,72 @@ export function StatusBar(): React.JSX.Element {
     // session?.kind 也要进依赖：串口/SSH 之间切换时不能复用上一份分支名
   }, [sessionId, connected, session?.kind])
 
-  const { activeCount, activePct, firstDirection } = transfer
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!baudOpen) return
+    const onDown = (e: MouseEvent): void => {
+      if (!baudRef.current?.contains(e.target as Node)) setBaudOpen(false)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setBaudOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [baudOpen])
+
   const serialCfg = session?.kind === 'serial' ? session.serialConfig : undefined
   const serialFrame = serialCfg
     ? `${serialCfg.baudRate ?? 115200} ${serialCfg.dataBits ?? 8}${(serialCfg.parity ?? 'none')[0].toUpperCase()}${serialCfg.stopBits ?? 1}`
     : null
+
+  const copyTarget = (): void => {
+    if (!session) return
+    void window.api.clip.write(session.target).then((res) => {
+      // IPC 失败不会 reject，只看 resolve 会误亮绿勾
+      if (!res.ok) return
+      setCopiedTarget(true)
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopiedTarget(false), 1200)
+    })
+  }
+
+  const switchBaud = async (baud: number): Promise<void> => {
+    if (!session || !connected || baud === serialCfg?.baudRate) {
+      setBaudOpen(false)
+      return
+    }
+    const applied = await call(window.api.session.setBaud(session.id, baud), {
+      errorTitle: t('term.serial.setBaudFailed')
+    })
+    if (applied === null) return
+    applySerialBaud(session.id, applied)
+    setBaudOpen(false)
+  }
+
+  const openTftpOwner = (): void => {
+    if (!tftpSessionId) return
+    const exists = useSessionStore.getState().sessions.some((s) => s.id === tftpSessionId)
+    if (!exists) return
+    /*
+     * 编辑器文件标签和大日志是覆盖在终端之上的全局视图，不属于某个会话。
+     * 只切后台活动会话不会让它们消失，画面仍被遮住，看起来像点了没反应。
+     */
+    const sftp = useSftpStore.getState()
+    sftp.closeLargeLog()
+    sftp.setEditorTabActive(false)
+    useSessionStore.getState().setActive(tftpSessionId)
+  }
+
+  const { activeCount, activePct, firstDirection } = transfer
 
   return (
     <footer className="statusbar">
@@ -197,28 +282,48 @@ export function StatusBar(): React.JSX.Element {
         */}
       {session ? (
         <>
-          <span
-            className={cn(
-              'flex items-center gap-1.5',
-              connected && 'rounded-full bg-accent/10 px-1.5 py-px text-accent'
-            )}
-          >
-            <span className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[session.status])} />
-            <span className={cn(connected ? 'font-medium text-accent' : 'text-ink-2')}>
-              {session.phase && PHASE_LABEL_KEY[session.phase]
-                ? t(PHASE_LABEL_KEY[session.phase])
-                : t(STATUS_TEXT_KEY[session.status])}
+          {canReconnect ? (
+            <button
+              type="button"
+              className="flex items-center gap-1.5 rounded-full px-1.5 py-px text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+              title={t('common.status.clickReconnect')}
+              onClick={() => reconnect(session.id)}
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[session.status])} />
+              <span>{t(STATUS_TEXT_KEY[session.status])}</span>
+            </button>
+          ) : (
+            <span
+              className={cn(
+                'flex items-center gap-1.5',
+                connected && 'rounded-full bg-accent/10 px-1.5 py-px text-accent'
+              )}
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[session.status])} />
+              <span className={cn(connected ? 'font-medium text-accent' : 'text-ink-2')}>
+                {session.phase && PHASE_LABEL_KEY[session.phase]
+                  ? t(PHASE_LABEL_KEY[session.phase])
+                  : t(STATUS_TEXT_KEY[session.status])}
+              </span>
             </span>
-          </span>
+          )}
 
           <Sep />
 
-          <span className="flex items-center gap-1 text-ink-2">
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-1 rounded-sm px-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            title={t('common.status.copyTarget')}
+            onClick={copyTarget}
+          >
             <CircleDot size={10} className="text-ink-3" />
-            <span className="max-w-[180px] truncate">
-              {session.target}
-            </span>
-          </span>
+            <span className="max-w-[180px] truncate">{session.target}</span>
+            {copiedTarget ? (
+              <Check size={10} className="shrink-0 text-success" />
+            ) : (
+              <Copy size={10} className="shrink-0 text-ink-3" />
+            )}
+          </button>
 
           {latencyMs !== undefined && connected && (
             <>
@@ -252,6 +357,54 @@ export function StatusBar(): React.JSX.Element {
       )}
 
       <span className="flex-1" />
+
+      {tunnelCount > 0 && (
+        <>
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            title={t('common.status.activeTunnels', { count: tunnelCount })}
+            onClick={() => useLayoutStore.getState().setActivityView('tunnels')}
+          >
+            <Cable size={10} />
+            <span className="tabular-nums">{tunnelCount}</span>
+          </button>
+          <Sep />
+        </>
+      )}
+
+      {metricsCount > 0 && (
+        <>
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            title={t('common.status.monitoring', { count: metricsCount })}
+            onClick={() => {
+              const metrics = useMetricsStore.getState()
+              if (!metrics.panelOpen) metrics.togglePanel()
+            }}
+          >
+            <Gauge size={10} />
+            <span className="tabular-nums">{metricsCount}</span>
+          </button>
+          <Sep />
+        </>
+      )}
+
+      {tftpRunning && (
+        <>
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            title={t('common.status.tftpRunning', { port: tftpPort ?? 69 })}
+            onClick={openTftpOwner}
+          >
+            <Radio size={10} />
+            <span>TFTP</span>
+          </button>
+          <Sep />
+        </>
+      )}
 
       {/*
         * ---------- 右：传输 · 编码 · 换行 · Shell · 尺寸 ----------
@@ -311,7 +464,49 @@ export function StatusBar(): React.JSX.Element {
           {serialFrame && (
             <>
               <Sep />
-              <span className="font-mono tabular-nums">{serialFrame}</span>
+              <div ref={baudRef} className="relative">
+                <button
+                  type="button"
+                  className="rounded-sm px-1 font-mono tabular-nums text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+                  title={t('common.status.switchBaud')}
+                  aria-haspopup="menu"
+                  aria-expanded={baudOpen}
+                  onClick={() => setBaudOpen((v) => !v)}
+                >
+                  {serialCfg?.baudRate ?? 115200}
+                </button>
+                {baudOpen && (
+                  <div
+                    role="menu"
+                    className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-32 overflow-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
+                  >
+                    {SERIAL_BAUD_PRESETS.map((baud) => (
+                      <button
+                        key={baud}
+                        type="button"
+                        role="menuitem"
+                        disabled={!connected}
+                        className={cn(
+                          'flex h-6 w-full min-w-0 items-center justify-between rounded-sm px-2 text-left font-mono text-2xs tabular-nums transition-colors duration-150',
+                          baud === (serialCfg?.baudRate ?? 115200)
+                            ? 'bg-accent/15 text-accent'
+                            : 'text-ink-2 hover:bg-hover',
+                          !connected && 'cursor-not-allowed opacity-50'
+                        )}
+                        onClick={() => void switchBaud(baud)}
+                      >
+                        <span className="truncate">{baud}</span>
+                        {baud === (serialCfg?.baudRate ?? 115200) && <Check size={10} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <span className="font-mono">
+                {(serialCfg?.dataBits ?? 8)}
+                {(serialCfg?.parity ?? 'none')[0].toUpperCase()}
+                {(serialCfg?.stopBits ?? 1)}
+              </span>
             </>
           )}
           <Sep />

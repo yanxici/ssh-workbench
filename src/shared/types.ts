@@ -464,12 +464,17 @@ export interface OutputHighlightPrefs {
  */
 export type UiLanguage = 'zh-CN' | 'en'
 
+/** 列表密度。compact 保持现有行高，standard 只放大侧栏连接行与文件行。 */
+export type UiDensity = 'compact' | 'standard'
+
 export interface AppSettings {
   /** 界面语言，缺省 zh-CN */
   language?: UiLanguage
   theme: ThemeMode
   /** 配色主题（缺省为 vscode，即浅色 VS Code 规范配色） */
   colorTheme?: ColorThemeId
+  /** 界面列表密度（缺省 compact，保持现有口径） */
+  uiDensity?: UiDensity
   terminal: TerminalPrefs
   /** 常用命令面板位置 */
   commandPanelPosition: 'right' | 'bottom' | 'floating'
@@ -562,6 +567,8 @@ export interface AppSettings {
    * 存了反而让 lastOpenSessions 与它两处都要维护同一份信息。
    */
   splitLayout?: SplitLayoutMap
+  /** 用户命名保存的多机分屏工作区 */
+  workspaceSnapshots?: WorkspaceSnapshot[]
   /**
    * 外观外壳版本号。
    *
@@ -714,6 +721,15 @@ export type PersistedPane =
 
 /** connectionId -> 该连接的标签分屏树 */
 export type SplitLayoutMap = Record<string, PersistedPane>
+
+/** 工作区快照：只存连接 id 与分屏树，不存任何凭据。 */
+export interface WorkspaceSnapshot {
+  id: string
+  name: string
+  connectionIds: string[]
+  splitLayout: SplitLayoutMap
+  createdAt: number
+}
 
 /* ------------------------------------------------------------------ *
  *  设备档案（P2 使用，类型先行）
@@ -1047,6 +1063,8 @@ export type RemoteTextReadMode = 'small' | 'shell' | 'gzip' | 'sftp'
 export interface RemoteTextStreamStart {
   streamId: string | null
   size: number
+  /** 远端文件修改时间（毫秒）；保存冲突检测用 */
+  mtime?: number
   encoding: TextEncoding
   content: string
   /** 已读取的原始字节数（不是字符数） */
@@ -1063,6 +1081,15 @@ export interface RemoteTextStreamChunk {
   content: string
   received: number
   done: boolean
+}
+
+/** 只读大文件查看：按字节窗口读取的一段文本。 */
+export interface RemoteTextRange {
+  content: string
+  encoding: TextEncoding
+  offset: number
+  size: number
+  mtime: number
 }
 
 /** 传输进度推送（主进程 -> 渲染进程，节流发送） */

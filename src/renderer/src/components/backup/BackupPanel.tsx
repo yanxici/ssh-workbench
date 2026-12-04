@@ -113,6 +113,9 @@ export function BackupPanel(): React.JSX.Element | null {
 function BackupRow({ backup, selected }: { backup: BackupMeta; selected: boolean }): React.JSX.Element {
   const { t } = useI18n()
   const [confirming, setConfirming] = useState(false)
+  const rowRestoring = useBackupStore(
+    (s) => s.restoring && s.restoringBackupId === backup.id
+  )
   return (
     <div
       className={cn(
@@ -135,10 +138,12 @@ function BackupRow({ backup, selected }: { backup: BackupMeta; selected: boolean
         </div>
       </div>
       <button
-        className="btn-icon h-5 w-5 shrink-0 opacity-0 hover:text-danger group-hover:opacity-100"
+        className="btn-icon h-5 w-5 shrink-0 opacity-0 hover:text-danger group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"
         title={t('panel.backup.deleteTitle')}
+        disabled={rowRestoring}
         onClick={(e) => {
           e.stopPropagation()
+          if (rowRestoring) return
           setConfirming(true)
         }}
       >

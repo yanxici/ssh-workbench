@@ -115,6 +115,19 @@ export function AppearanceSection(): React.JSX.Element {
           onChange={(v) => void update({ theme: v })}
         />
       </Row>
+      <Row
+        label={t('settings.ext.appearance.density')}
+        hint={t('settings.ext.appearance.densityHint')}
+      >
+        <Segmented
+          value={settings.uiDensity ?? 'compact'}
+          options={[
+            { value: 'compact', label: t('settings.ext.appearance.densityCompact') },
+            { value: 'standard', label: t('settings.ext.appearance.densityStandard') }
+          ]}
+          onChange={(v) => void update({ uiDensity: v })}
+        />
+      </Row>
       <div className="mt-3 border-t border-edge-soft pt-3">
         <div className="mb-2 flex items-center gap-1.5">
           <Palette size={13} className="text-ink-3" />

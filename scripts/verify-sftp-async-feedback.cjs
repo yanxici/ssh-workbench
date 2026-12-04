@@ -575,11 +575,12 @@ function runStaticChecks() {
 
   const main = read('src/renderer/src/components/layout/MainWorkspace.tsx')
   check(
-    'MainWorkspace 仅在 slow 时显示打开中占位，并可取消',
+    'MainWorkspace 仅在 slow 时显示打开中占位，并可取消（双栏面板打开时铺满全宽）',
     /openingEditor\?\.slow && \(/.test(main) &&
       /cancelOpeningEditor/.test(main) &&
       /files\.ui\.openingFile/.test(main) &&
-      /absolute inset-0 z-40 flex items-center justify-center bg-app/.test(main)
+      /z-40 flex items-center justify-center bg-app/.test(main) &&
+      /sftpPanelOpen \? 'panel-shell fixed inset-x-0' : 'absolute inset-0'/.test(main)
   )
   check(
     'RemoteEditor 懒加载占位改为 Loader2 + editor.loading',

@@ -55,12 +55,15 @@ export function useUploadTarget(
   sessionRef.current = sessionId
   /** 请求序号：同一会话内连续触发时，只让最后一次解析结果落地 */
   const requestSeqRef = useRef(0)
+  /** 正在执行 confirm 的序号：防同一渲染帧内双击重复弹两个系统选择框 */
+  const confirmingSeqRef = useRef<number | null>(null)
 
   // 换会话：对话框和 busy 都作废，否则新会话一进来就顶着一个旧落点的弹窗
   useEffect(() => {
     setOpen(false)
     setBusy(false)
     setResolvingDir(false)
+    confirmingSeqRef.current = null
     requestSeqRef.current += 1
   }, [sessionId])
 
@@ -99,6 +102,7 @@ export function useUploadTarget(
 
   const cancel = useCallback(() => {
     requestSeqRef.current += 1
+    confirmingSeqRef.current = null
     setResolvingDir(false)
     setOpen(false)
   }, [])
@@ -108,6 +112,9 @@ export function useUploadTarget(
       if (!sessionId) return
       const target = normalizeRemoteDir(dir)
       if (!target) return
+      const seq = requestSeqRef.current
+      if (confirmingSeqRef.current === seq) return
+      confirmingSeqRef.current = seq
       setBusy(true)
       const run =
         kind === 'folder'
@@ -118,8 +125,12 @@ export function useUploadTarget(
           if (res) onUploaded?.()
         })
         .finally(() => {
-          setBusy(false)
-          setOpen(false)
+          if (confirmingSeqRef.current === seq) confirmingSeqRef.current = null
+          // 系统文件框打开期间若已切换会话或重新打开了新弹窗，旧请求收尾绝不能把新弹窗关掉
+          if (sessionRef.current === sessionId && requestSeqRef.current === seq) {
+            setBusy(false)
+            setOpen(false)
+          }
         })
     },
     [sessionId, kind, uploadFileDialog, uploadFolder, onUploaded]

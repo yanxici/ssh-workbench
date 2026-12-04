@@ -9,7 +9,10 @@ import {
   ChevronDown,
   ChevronUp,
   Columns2,
+  Download,
+  FileText,
   Fingerprint,
+  FolderTree,
   Loader2,
   PlugZap,
   RefreshCw,
@@ -30,6 +33,8 @@ import { call } from '@/lib/ipc'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useToastStore } from '@/stores/toastStore'
 import { useSplitStore } from '@/stores/splitStore'
+import { useSftpStore } from '@/stores/sftpStore'
+import { useLayoutStore } from '@/stores/layoutStore'
 import { MAX_PANES, countLeaves, leafIds } from '@/lib/paneTree'
 import { isCanvasFontApplied } from '@/lib/canvasFont'
 import { forgetSessionData, markSessionReady } from '@/lib/sessionDataBus'
@@ -51,6 +56,7 @@ import { paneOwnerOf } from '@/lib/paneRegistry'
 import { resolveSyncTargets } from '@/lib/tabUnread'
 import { PasteConfirmDialog } from './PasteConfirmDialog'
 import { SerialBootBar } from './SerialBootBar'
+import { selectionAsRemotePath } from '@shared/remotePathSelection'
 
 /**
  * 重新 fit 一屏，并把新尺寸告诉远端 PTY。
@@ -280,7 +286,7 @@ function sendTerminalInput(sessionId: string, data: string): void {
     split.syncByTab[owner] === true,
     useSessionStore.getState().sessions,
     sessionId
-  )
+  ).filter((id) => id === sessionId || split.syncMutedIds[id] !== true)
   if (targets.length > 1) {
     const hasEnter = /[\r\n]/.test(data)
     for (const targetId of targets) {
@@ -319,6 +325,14 @@ export function TerminalView({
   const { t } = useI18n()
 
   const [searchOpen, setSearchOpen] = useState(false)
+  useEffect(() => {
+    const onKeywordSearch = (e: Event): void => {
+      const detail = (e as CustomEvent<{ sessionId?: string }>).detail
+      if (detail?.sessionId === sessionId) setSearchOpen(true)
+    }
+    window.addEventListener('portix:serial-keyword-search', onKeywordSearch)
+    return () => window.removeEventListener('portix:serial-keyword-search', onKeywordSearch)
+  }, [sessionId])
   const [searchText, setSearchText] = useState('')
   const [searchCount, setSearchCount] = useState<{ index: number; count: number }>({
     index: -1,
@@ -872,6 +886,10 @@ export function TerminalView({
     session.status === 'connected' && session.kind !== 'serial' && paneTotal < MAX_PANES
 
   /* ---------- 右键菜单 ---------- */
+  const selectionPath =
+    session.kind !== 'serial' && session.status === 'connected'
+      ? selectionAsRemotePath(terminalRegistry.get(sessionId)?.term.getSelection() ?? '')
+      : null
   const menuItems: MenuEntry[] = [
     {
       label: t('term.view.menu.copy'),
@@ -881,6 +899,30 @@ export function TerminalView({
         if (selection) void call(window.api.clip.write(selection), { silent: true })
       }
     },
+    ...(selectionPath
+      ? [
+          {
+            label: t('term.view.menu.openPathEditor'),
+            icon: <FileText size={12} />,
+            separatorBefore: true,
+            onClick: () => void useSftpStore.getState().openEditor(sessionId, selectionPath)
+          } as MenuEntry,
+          {
+            label: t('term.view.menu.revealPath'),
+            icon: <FolderTree size={12} />,
+            onClick: () => {
+              useSessionStore.getState().setActive(sessionId)
+              useSftpStore.getState().revealInFiles(sessionId, selectionPath)
+              useLayoutStore.getState().setActivityView('files')
+            }
+          } as MenuEntry,
+          {
+            label: t('term.view.menu.downloadPath'),
+            icon: <Download size={12} />,
+            onClick: () => void useSftpStore.getState().downloadTo(sessionId, [selectionPath])
+          } as MenuEntry
+        ]
+      : []),
     {
       label: t('term.view.menu.paste'),
       onClick: () => {

@@ -40,11 +40,13 @@ interface TftpState {
   server: TftpServerState | null
   logs: TftpLogEvent[]
   busy: boolean
+  /** 最近一次启动 TFTP 的串口会话；状态栏点击时回到这条终端 */
+  lastSessionId: string | null
 
   /** 拉一次状态（面板打开、或收到日志后） */
   refresh: () => Promise<void>
   /** 用某个本地固件起服务；port 省略则 69 */
-  start: (filePath: string, port?: number) => Promise<boolean>
+  start: (filePath: string, port?: number, sessionId?: string) => Promise<boolean>
   stop: () => Promise<void>
   /** 主进程推来的日志 */
   applyLog: (event: TftpLogEvent) => void
@@ -55,20 +57,21 @@ export const useTftpStore = create<TftpState>((set, get) => ({
   server: null,
   logs: [],
   busy: false,
+  lastSessionId: null,
 
   refresh: async () => {
     const next = await call(window.api.tftp.state(), { silent: true })
     if (next) set({ server: next })
   },
 
-  start: async (filePath, port) => {
+  start: async (filePath, port, sessionId) => {
     set({ busy: true })
     const next = await call(window.api.tftp.start(filePath, port), {
       errorTitle: tNow('term.tftp.startFailed')
     })
     set({ busy: false })
     if (!next) return false
-    set({ server: next })
+    set({ server: next, lastSessionId: sessionId ?? get().lastSessionId })
     return true
   },
 

@@ -1,6 +1,7 @@
-import { app } from 'electron'
-import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { app, shell } from 'electron'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { basename, isAbsolute, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { IPC } from '@shared/ipc'
 import type { TextEncoding } from '@shared/types'
 import { assertRemotePath } from '@shared/remotePath'
@@ -10,6 +11,26 @@ import { dialogDefaultPath, rememberDialogDir, rememberDialogPick } from '../uti
 import { getSettings, updateSettings } from '../app/settingsService'
 import { handle } from './handle'
 import { sftpManager } from '../ssh/sftpManager'
+import { safeRelativeSegments } from '../ssh/shellFs'
+
+const OPEN_LOCAL_MAX_BYTES = 64 * 1024 * 1024
+const DANGEROUS_OPEN_EXT =
+  /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|lnk|reg|hta|jar|url|cpl|pif|msc|chm)$/i
+
+function cleanupOpenTempDirs(): void {
+  try {
+    for (const name of readdirSync(tmpdir())) {
+      if (!name.startsWith('portix-open-')) continue
+      try {
+        rmSync(join(tmpdir(), name), { recursive: true, force: true })
+      } catch {
+        /* 被本机程序占用时下个启动再清 */
+      }
+    }
+  } catch {
+    /* 临时目录不可读不阻断 IPC 注册 */
+  }
+}
 
 /**
  * SFTP 文件管理：目录浏览、增删改、远程编辑、上传下载与传输控制。
@@ -18,6 +39,7 @@ import { sftpManager } from '../ssh/sftpManager'
  * 绝不静默落到根目录 `/`（历史上这么干过，用户文件会跑到根下）。
  */
 export function registerSftpIpc(): void {
+  cleanupOpenTempDirs()
   handle(IPC.SFTP_LIST, (sessionId: string, path: string) => sftpManager.list(sessionId, path))
   handle(IPC.SFTP_LIST_MANY, (sessionId: string, dirs: string[]) =>
     sftpManager.listMany(sessionId, dirs)
@@ -111,6 +133,45 @@ export function registerSftpIpc(): void {
       // 破坏性守卫，禁掉 homedir 与盘符根会让默认下载目录（homedir）100% 报错。
       assertSafeWriteDir(localDir, '下载目录')
     )
+  )
+
+  handle(IPC.SFTP_OPEN_LOCAL, async (sessionId: string, path: string) => {
+    const remote = assertRemotePath(path, '用本机程序打开')
+    const st = await sftpManager.stat(sessionId, remote)
+    if (st.isDirectory) throw new Error('不能直接用本机程序打开目录')
+    if (st.size > OPEN_LOCAL_MAX_BYTES) {
+      throw new Error(`文件过大（${(st.size / 1048576).toFixed(1)} MB），请先下载后再打开`)
+    }
+    const checkName = (remote.split('/').pop() ?? remote).replace(/[. ]+$/, '')
+    if (DANGEROUS_OPEN_EXT.test(checkName)) {
+      throw new Error('出于安全考虑，不直接执行可执行文件或脚本；请下载后手动确认')
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'portix-open-'))
+    const safeName = safeRelativeSegments(basename(remote)).pop() || 'remote-file'
+    const local = assertSafeWriteDir(join(dir, safeName), '打开文件临时落点')
+    try {
+      await sftpManager.downloadOneForOpen(sessionId, remote, local)
+      const err = await shell.openPath(local)
+      if (err) throw new Error(err)
+    } catch (err) {
+      rmSync(dir, { recursive: true, force: true })
+      throw err
+    }
+  })
+
+  handle(IPC.SFTP_STAT, (sessionId: string, path: string) =>
+    sftpManager.stat(sessionId, assertRemotePath(path, '读取文件状态'))
+  )
+
+  handle(
+    IPC.SFTP_READ_RANGE,
+    (sessionId: string, path: string, offset: number, length: number) =>
+      sftpManager.readRange(
+        sessionId,
+        assertRemotePath(path, '读取大日志'),
+        offset,
+        length
+      )
   )
 
   handle(IPC.SFTP_TRANSFER_PAUSE, (taskId: string) => sftpManager.pauseTransfer(taskId))

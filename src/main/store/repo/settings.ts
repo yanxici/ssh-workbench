@@ -132,6 +132,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // 纯文本日志 + 时间戳默认都开：现场排查要的是能 grep、能与设备日志对表的那一份
   logPlainText: true,
   logTimestamp: true,
+  // 默认保持既有紧凑行高，切到 standard 只影响连接行与文件行
+  uiDensity: 'compact',
   dangerPatterns: [
     'rm -rf',
     'mkfs',

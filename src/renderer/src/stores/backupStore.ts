@@ -198,9 +198,9 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
                   .join('\n')
               }
         )
-        // 还原后刷新差异视图
-        const { diffPath } = get()
-        if (diffPath) void get().runDiff(diffPath)
+        // 还原后刷新差异视图：若还原途中已切到另一份备份，不误刷无关备份
+        const { diffPath, selectedId: currentSelectedId } = get()
+        if (diffPath && currentSelectedId === selectedId) void get().runDiff(diffPath)
       }
     } finally {
       set({ restoring: false, restoringPaths: [], restoringBackupId: null })

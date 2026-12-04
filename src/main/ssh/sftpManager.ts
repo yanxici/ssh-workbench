@@ -565,6 +565,16 @@ function joinRemote(dir: string, name: string): string {
   return `${dir.replace(/\/+$/, '')}/${name}`
 }
 
+function remoteDirname(path: string): string {
+  const i = path.lastIndexOf('/')
+  if (i <= 0) return '/'
+  return path.slice(0, i)
+}
+
+function remoteBasename(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
 function formatMode(mode: number): string {
   const perm = (m: number): string =>
     `${m & 4 ? 'r' : '-'}${m & 2 ? 'w' : '-'}${m & 1 ? 'x' : '-'}`
@@ -2372,10 +2382,12 @@ export class SftpManager {
           EDIT_WRITE_TIMEOUT_MS
         )
         const size = Buffer.byteLength(read.content, 'utf8')
+        const shellStat = await this.stat(sessionId, path)
         logBegin('shell', size, 0, 0)
         return {
           streamId: null,
           size,
+          mtime: shellStat.mtime,
           encoding: read.encoding,
           content: read.content,
           received: size,
@@ -2388,11 +2400,14 @@ export class SftpManager {
       const tStatStart = performance.now()
       const st = await pLstat(sftp, path)
       let size = st.size
+      let stForMeta = st
       if (st.isSymbolicLink()) {
         const target = await pStat(sftp, path)
         size = target.size
+        stForMeta = target
       }
       const lstatMs = performance.now() - tStatStart
+      const mtime = Math.round((stForMeta.mtime ?? 0) * 1000)
       if (size > EDIT_SIZE_LIMIT) {
         throw new Error(
           `文件过大（${(size / 1048576).toFixed(1)} MB），请下载到本地后再编辑（上限 32 MB）`
@@ -2415,6 +2430,7 @@ export class SftpManager {
         return {
           streamId: null,
           size,
+          mtime,
           encoding: decoded.encoding,
           content: decoded.content,
           received: buf.length,
@@ -2438,6 +2454,7 @@ export class SftpManager {
           return {
             streamId: null,
             size,
+            mtime,
             encoding: gzip.encoding,
             content: gzip.content + gzip.textDecoder.end(),
             received: Math.min(size, gzip.first.length),
@@ -2465,6 +2482,7 @@ export class SftpManager {
         return {
           streamId,
           size,
+          mtime,
           encoding: gzip.encoding,
           content: gzip.content,
           received: gzip.first.length,
@@ -2486,6 +2504,7 @@ export class SftpManager {
           return {
             streamId: null,
             size,
+            mtime,
             encoding: 'utf-8',
             content: '',
             received: 0,
@@ -2501,6 +2520,7 @@ export class SftpManager {
           return {
             streamId: null,
             size,
+            mtime,
             encoding: decoded.encoding,
             content: decoded.content + decoded.decoder.end(),
             received: first.length,
@@ -2531,6 +2551,7 @@ export class SftpManager {
         return {
           streamId,
           size,
+          mtime,
           encoding: decoded.encoding,
           content: decoded.content,
           received: first.length,
@@ -3165,6 +3186,135 @@ export class SftpManager {
       )
     }
     return taskIds
+  }
+
+  /**
+   * 下载单个远端文件到指定本地路径（供「用本机程序打开」使用）。
+   *
+   * 复用分块续传引擎，但不进入传输队列：调用方要等文件真正落盘后才能
+   * shell.openPath，排队会让打开动作变成「以后再说」。
+   */
+  async downloadOneForOpen(
+    sessionId: string,
+    remotePath: string,
+    localPath: string
+  ): Promise<void> {
+    if ((await this.resolveBackend(sessionId)) === 'shell') {
+      const client = await this.shellClient(sessionId)
+      await shellDownloadFile(client, remotePath, localPath, {
+        isPaused: () => false,
+        isCancelled: () => false,
+        waitIfPaused: () => Promise.resolve(),
+        onProgress: () => undefined
+      })
+      return
+    }
+    const sftp = await this.getSftp(sessionId)
+    const ctl: TransferControl = {
+      sessionId,
+      direction: 'download',
+      localPath,
+      remotePath,
+      transferred: 0,
+      total: 0,
+      unit: 'bytes',
+      paused: false,
+      cancelled: false,
+      halt: false,
+      keepRoot: false,
+      holding: false,
+      force: true,
+      waiters: []
+    }
+    await downloadFileChunked(sftp, ctl, remotePath, localPath, () => undefined)
+  }
+
+  /** 保存前冲突检测用的轻量 stat；统一返回毫秒 mtime。 */
+  async stat(
+    sessionId: string,
+    path: string
+  ): Promise<{ size: number; mtime: number; isDirectory: boolean }> {
+    if ((await this.resolveBackend(sessionId)) === 'shell') {
+      if (path === '/') return { size: 0, mtime: 0, isDirectory: true }
+      const list = await shellList(await this.shellClient(sessionId), remoteDirname(path))
+      const found = list.find((f) => f.name === remoteBasename(path))
+      if (!found) throw new Error('远端文件不存在')
+      return {
+        size: found.size,
+        mtime: found.mtime,
+        isDirectory: found.type === 'directory'
+      }
+    }
+    const sftp = await this.getSftp(sessionId)
+    const st = await pStat(sftp, path)
+    return {
+      size: st.size,
+      mtime: Math.round((st.mtime ?? 0) * 1000),
+      isDirectory: st.isDirectory()
+    }
+  }
+
+  /** 只读大文件查看：按字节窗口读取，避免把整份 100MB 文件送进渲染层。 */
+  async readRange(
+    sessionId: string,
+    path: string,
+    offset: number,
+    length: number
+  ): Promise<{
+    content: string
+    encoding: TextEncoding
+    offset: number
+    size: number
+    mtime: number
+  }> {
+    const MAX_RANGE = 8 * 1024 * 1024
+    if ((await this.resolveBackend(sessionId)) === 'shell') {
+      const st = await this.stat(sessionId, path)
+      const start = Math.max(0, Math.min(st.size, Math.floor(offset)))
+      const want = Math.max(0, Math.min(Math.floor(length), MAX_RANGE, st.size - start))
+      if (want === 0) {
+        return { content: '', encoding: 'utf-8', offset: start, size: st.size, mtime: st.mtime }
+      }
+      const cmd = `tail -c +${start + 1} ${shQuote(path)} | head -c ${want}`
+      const out = await execCollect(
+        await this.shellClient(sessionId),
+        cmd,
+        EDIT_WRITE_TIMEOUT_MS,
+        undefined,
+        want + 4096
+      )
+      if (out.status !== 'done') throw new Error(out.error ?? out.stderr ?? '读取大日志失败')
+      const decoded = detectTextEncoding(Buffer.from(out.stdout, 'utf8'))
+      return {
+        content: decoded.content,
+        encoding: decoded.encoding,
+        offset: start,
+        size: st.size,
+        mtime: st.mtime
+      }
+    }
+    const sftp = await this.getSftp(sessionId)
+    const st = await pStat(sftp, path)
+    const size = st.size
+    const start = Math.max(0, Math.min(size, Math.floor(offset)))
+    const want = Math.max(0, Math.min(Math.floor(length), MAX_RANGE, size - start))
+    const handle = await pOpen(sftp, path, 'r')
+    try {
+      const buf =
+        want > 0
+          ? await readRemoteRangePipelined(sftp, handle, want, start)
+          : Buffer.alloc(0)
+      const decoded = detectTextEncoding(buf)
+      return {
+        content: decoded.content,
+        encoding: decoded.encoding,
+        offset: start,
+        size,
+        mtime: Math.round((st.mtime ?? 0) * 1000)
+      }
+    } finally {
+      void pClose(sftp, handle)
+    }
   }
 
   /** 注册任务并按并发度调度（暂停/继续/取消都靠 controls 里的控制块） */

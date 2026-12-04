@@ -148,6 +148,12 @@ export const IPC = {
   SFTP_TRANSFER_PAUSE: 'sftp:transfer-pause',
   SFTP_TRANSFER_RESUME: 'sftp:transfer-resume',
   SFTP_TRANSFER_CANCEL: 'sftp:transfer-cancel',
+  /** 用本机默认程序打开远端文件（下载到隔离临时目录后 shell.openPath） */
+  SFTP_OPEN_LOCAL: 'sftp:open-local',
+  /** 保存前冲突检测：读取远端文件 size/mtime（毫秒） */
+  SFTP_STAT: 'sftp:stat',
+  /** 只读大日志：按字节偏移读取一段文本 */
+  SFTP_READ_RANGE: 'sftp:read-range',
   /** 该会话当前的文件通道后端（'sftp' | 'shell'），打开面板时对齐首帧 */
   SFTP_MODE: 'sftp:mode',
 

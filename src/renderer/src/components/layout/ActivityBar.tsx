@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Archive,
   ArrowUpDown,
@@ -25,6 +26,8 @@ import { useFirmwareStore } from '@/stores/firmwareStore'
 import { useDiscoveryStore } from '@/stores/discoveryStore'
 import { useBackupStore } from '@/stores/backupStore'
 import { useTransferStore } from '@/stores/transferStore'
+import { useTftpStore } from '@/stores/tftpStore'
+import { useTunnelStore } from '@/stores/tunnelStore'
 import { cn } from '@/lib/utils'
 import { prefetchPanelsIdle } from '@/lib/panelPrefetch'
 import { useI18n, type I18nKey } from '@/i18n'
@@ -77,6 +80,9 @@ export function ActivityBar(): React.JSX.Element {
   const discoveryOpen = useDiscoveryStore((s) => s.panelOpen)
   const backupOpen = useBackupStore((s) => s.panelOpen)
   const transferOpen = useTransferStore((s) => s.panelOpen)
+  const activeTunnelCount = useTunnelStore(
+    (s) => Object.values(s.runtimes).filter((r) => r.status === 'active').length
+  )
 
   /** 任一工具面板打开时，「工具」入口也要点亮 */
   const toolsActive =
@@ -117,13 +123,16 @@ export function ActivityBar(): React.JSX.Element {
             )}
             <span
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150',
+                'relative flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150',
                 active
                   ? 'border-edge/80 bg-app text-accent dark:bg-raised'
                   : 'border-transparent bg-transparent'
               )}
             >
               <Icon size={17} strokeWidth={active ? 2.1 : 1.7} />
+              {view === 'tunnels' && activeTunnelCount > 0 && (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-success" />
+              )}
             </span>
           </button>
         )
@@ -191,15 +200,55 @@ export function ActivityBar(): React.JSX.Element {
 /** 工具入口：悬浮出列表，避免在 48px 宽的竖条里塞二级菜单 */
 function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
   const { t } = useI18n()
-  const items: Array<{ label: string; icon: React.JSX.Element; onClick: () => void }> = [
+  const diagRunning = useDiagStore((s) => s.running)
+  const batchRunning = useBatchStore((s) => s.running)
+  const metricsCount = useMetricsStore((s) => s.order.length)
+  const tftpRunning = useTftpStore((s) => s.server?.running === true)
+  const [hoverOpen, setHoverOpen] = useState(false)
+  const [clickOpen, setClickOpen] = useState(false)
+  const [hoverLocked, setHoverLocked] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const open = (hoverOpen || clickOpen) && !hoverLocked
+  const anyBackground = diagRunning || batchRunning || metricsCount > 0 || tftpRunning
+
+  const close = (): void => {
+    setClickOpen(false)
+    setHoverOpen(false)
+    setHoverLocked(true)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      if (!rootRef.current?.contains(e.target as Node)) close()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') close()
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const items: Array<{
+    label: string
+    icon: React.JSX.Element
+    running?: boolean
+    onClick: () => void
+  }> = [
     {
       label: t('common.panel.diag'),
       icon: <Wrench size={14} />,
+      running: diagRunning,
       onClick: () => useDiagStore.getState().togglePanel()
     },
     {
       label: t('common.panel.batch'),
       icon: <Boxes size={14} />,
+      running: batchRunning,
       onClick: () => useBatchStore.getState().togglePanel()
     },
     {
@@ -210,6 +259,7 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
     {
       label: t('common.panel.metrics'),
       icon: <Gauge size={14} />,
+      running: metricsCount > 0,
       onClick: () => useMetricsStore.getState().togglePanel()
     },
     {
@@ -236,11 +286,24 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
 
   return (
     <div
-      className="group/tools relative"
+      ref={rootRef}
+      className="relative"
       onMouseEnter={() => {
+        setHoverOpen(true)
+        setHoverLocked(false)
         if (!toolsPrefetched) {
           toolsPrefetched = true
           prefetchPanelsIdle()
+        }
+      }}
+      onMouseLeave={() => {
+        setHoverOpen(false)
+        setHoverLocked(false)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          close()
         }
       }}
     >
@@ -250,19 +313,33 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
         title={t('common.activity.tools')}
         aria-label={t('common.activity.tools')}
         aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => {
+          if (clickOpen) close()
+          else {
+            setClickOpen(true)
+            setHoverLocked(false)
+          }
+        }}
       >
         {active && (
           <span className="pointer-events-none absolute inset-y-0 left-0 my-auto h-4 w-0.5 rounded-r bg-brand" />
         )}
         <span
           className={cn(
-            'flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150',
+            'relative flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150',
             active
               ? 'border-edge/80 bg-app text-accent dark:bg-raised'
               : 'border-transparent bg-transparent'
           )}
         >
           <Wrench size={17} strokeWidth={active ? 2.1 : 1.7} />
+          {anyBackground && (
+            <span
+              className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-success"
+              title={t('common.activity.backgroundRunning')}
+            />
+          )}
         </span>
       </button>
 
@@ -273,12 +350,24 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
         */}
       <div
         role="menu"
-        className="invisible absolute left-full top-0 z-50 w-44 rounded-md border border-edge bg-panel p-1 opacity-0 shadow-pop transition-opacity duration-150 group-hover/tools:visible group-hover/tools:opacity-100"
+        className={cn(
+          'absolute left-full top-0 z-50 w-44 rounded-md border border-edge bg-panel p-1 shadow-pop transition-opacity duration-150',
+          open ? 'visible opacity-100' : 'invisible opacity-0'
+        )}
       >
         {items.map((it) => (
-          <button key={it.label} role="menuitem" className="menu-item" onClick={it.onClick}>
+          <button
+            key={it.label}
+            role="menuitem"
+            className="menu-item"
+            onClick={() => {
+              it.onClick()
+              close()
+            }}
+          >
             {it.icon}
             {it.label}
+            {it.running && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-success" />}
           </button>
         ))}
       </div>

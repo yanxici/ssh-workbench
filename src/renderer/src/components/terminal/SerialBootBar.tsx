@@ -1,7 +1,9 @@
 import type * as React from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   ChevronRight,
+  Clock,
   Gauge,
   HardDriveDownload,
   Play,
@@ -16,6 +18,7 @@ import type { SessionUi } from '@/stores/sessionStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useTftpStore } from '@/stores/tftpStore'
 import { useToastStore } from '@/stores/toastStore'
+import { SERIAL_ALERT_KEYWORDS, useSerialMonitorStore } from '@/stores/serialMonitorStore'
 import { isImeComposing } from '@/lib/ime'
 import { call } from '@/lib/ipc'
 import { cn, formatBytes } from '@/lib/utils'
@@ -77,6 +80,10 @@ export function SerialBootBar({ session }: Props): React.JSX.Element {
   const startServer = useTftpStore((s) => s.start)
   const stopServer = useTftpStore((s) => s.stop)
   const push = useToastStore((s) => s.push)
+  const timestampOn = useSerialMonitorStore((s) => s.timestampById[session.id] === true)
+  const hits = useSerialMonitorStore((s) => s.hitsById[session.id])
+  const toggleTimestamp = useSerialMonitorStore((s) => s.toggleTimestamp)
+  const hitTotal = hits ? SERIAL_ALERT_KEYWORDS.reduce((sum, k) => sum + (hits[k] ?? 0), 0) : 0
 
   const connected = session.status === 'connected'
   // 连发期间可能断线；用 ref 让定时器回调看到最新状态，断线就收手，而不是刷一屏 toast
@@ -257,8 +264,8 @@ export function SerialBootBar({ session }: Props): React.JSX.Element {
       })
       return
     }
-    await startServer(firmware.path)
-  }, [firmware, push, server?.running, startServer, stopServer, t])
+    await startServer(firmware.path, undefined, session.id)
+  }, [firmware, push, server?.running, session.id, startServer, stopServer, t])
 
   const ipHint = server?.addresses?.[0] ?? t('term.serial.noNic')
 
@@ -299,6 +306,42 @@ export function SerialBootBar({ session }: Props): React.JSX.Element {
 
       {open && (
         <div className="motion-reveal flex flex-col gap-2 px-3 pb-2.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              className={cn(
+                'flex h-6 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-150',
+                timestampOn
+                  ? 'border-accent/60 bg-accent/10 text-accent'
+                  : 'border-edge bg-raised text-ink-3 hover:text-ink-2'
+              )}
+              title={t('term.serial.timestampHint')}
+              onClick={() => toggleTimestamp(session.id)}
+            >
+              <Clock size={11} />
+              {t('term.serial.timestamp')}
+            </button>
+            <button
+              type="button"
+              className={cn(
+                'flex h-6 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-150',
+                hitTotal > 0
+                  ? 'border-warning/60 bg-warning/10 text-warning'
+                  : 'border-edge bg-raised text-ink-3 hover:text-ink-2'
+              )}
+              title={t('term.serial.keywordHits', { count: hitTotal })}
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent('portix:serial-keyword-search', {
+                    detail: { sessionId: session.id }
+                  })
+                )
+              }}
+            >
+              <AlertTriangle size={11} />
+              {hitTotal}
+            </button>
+          </div>
           {/*
            * 串口参数：与刷机三步分开，因为「设备不吐字」和「刷机」是两件事。
            * 波特率错了的表现就是一片空白或满屏乱码 —— 这里能就地试另一个速率，

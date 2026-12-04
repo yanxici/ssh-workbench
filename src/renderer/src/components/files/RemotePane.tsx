@@ -26,9 +26,11 @@ import {
 } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
 import { useToastStore } from '@/stores/toastStore'
+import { call } from '@/lib/ipc'
 import { useTokenFlag } from '@/lib/useTokenFlag'
 import { useI18n } from '@/i18n'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { FileFilterBar } from './FileFilterBar'
 
 /** 文件管理器右栏：远程设备文件系统（下载来源 / 上传目标） */
 export function RemotePane(): React.JSX.Element {
@@ -55,13 +57,18 @@ export function RemotePane(): React.JSX.Element {
   const busyPaths = useSftpStore((s) => s.busyPaths)
 
   const [pathInput, setPathInput] = useState(dir)
+  const [filter, setFilter] = useState('')
   const [dialog, setDialog] = useState<{ kind: 'mkdir' | 'rename' | 'chmod'; target?: string } | null>(
     null
   )
   const [pendingDelete, setPendingDelete] = useState<RemoteFile | null>(null)
   const { menu, openMenu, closeMenu } = useContextMenu<string>()
 
-  useEffect(() => setPathInput(dir), [dir])
+  useEffect(() => {
+    setPathInput(dir)
+    // 导航到新目录时清空过滤词，否则旧关键字会把新目录过滤成空白，看起来像没有文件
+    setFilter('')
+  }, [dir])
 
   /*
    * 选中集合转 Set。
@@ -72,6 +79,11 @@ export function RemotePane(): React.JSX.Element {
   const selSet = useMemo(() => new Set(sel), [sel])
   /* 行级忙碌态：删除/改名/改权限在途，或文件正在被打开 */
   const busySet = useMemo(() => new Set(busyPaths), [busyPaths])
+  const visibleFiles = useMemo(() => {
+    const needle = filter.trim().toLowerCase()
+    if (!needle) return files
+    return files.filter((f) => f.name.toLowerCase().includes(needle))
+  }, [files, filter])
 
   /*
    * 渲染截断：5000 项的目录一次性铺开 DOM，光节点创建就够卡。
@@ -96,7 +108,7 @@ export function RemotePane(): React.JSX.Element {
   const ROW_H = tokensOn ? 24 : 22
   const scrollRef = useRef<HTMLDivElement>(null)
   const vrow = useVirtualizer({
-    count: files.length,
+    count: visibleFiles.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_H,
     overscan: 8
@@ -121,6 +133,17 @@ export function RemotePane(): React.JSX.Element {
         icon: <Pencil size={12} />,
         disabled: !f || f.type === 'directory' || locked,
         onClick: () => void openEditor(sessionId, path)
+      },
+      {
+        label: t('files.ui.openWithLocal'),
+        icon: <FileText size={12} />,
+        disabled: !f || f.type === 'directory' || locked || !sessionId,
+        onClick: () => {
+          if (!sessionId) return
+          void call(window.api.sftp.openWithLocal(sessionId, path), {
+            errorTitle: t('files.ui.openWithLocal')
+          })
+        }
       },
       {
         label: t('files.ui.remote.downloadMenu'),
@@ -199,6 +222,12 @@ export function RemotePane(): React.JSX.Element {
           <RefreshCw size={13} className={cn(loading && 'animate-spin')} />
         </button>
       </div>
+      <FileFilterBar
+        value={filter}
+        onChange={setFilter}
+        shown={visibleFiles.length}
+        total={files.length}
+      />
 
       {/*
        * 列表（同时是上传落点）
@@ -229,12 +258,17 @@ export function RemotePane(): React.JSX.Element {
             <Loader2 size={13} className="animate-spin" /> {t('files.ui.reading')}
           </div>
         )}
+        {!loading && filter.trim() && visibleFiles.length === 0 && (
+          <div className="px-3 py-6 text-center text-2xs text-ink-3">
+            {t('files.ui.filterNoMatch')}
+          </div>
+        )}
         {/*
          * 虚拟滚动：只渲染视口内的行，滚动覆盖全部 files
          */}
         <div style={{ height: vrow.getTotalSize(), position: 'relative', width: '100%' }}>
           {vrow.getVirtualItems().map((vi) => {
-            const f = files[vi.index]
+            const f = visibleFiles[vi.index]
             if (!f) return null
             const isOpening =
               openingEditor?.sessionId === sessionId && openingEditor?.path === f.path

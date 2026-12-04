@@ -58,6 +58,7 @@ import type {
   RemoteFile,
   RemoteListeningPort,
   RemoteText,
+  RemoteTextRange,
   RemoteTextStreamChunk,
   RemoteTextStreamStart,
   NativeEditorSearchResult,
@@ -456,7 +457,21 @@ export const api = {
     resumeTransfer: (taskId: string): Promise<IpcResult<boolean>> =>
       invoke(IPC.SFTP_TRANSFER_RESUME, taskId),
     cancelTransfer: (taskId: string): Promise<IpcResult<boolean>> =>
-      invoke(IPC.SFTP_TRANSFER_CANCEL, taskId)
+      invoke(IPC.SFTP_TRANSFER_CANCEL, taskId),
+    openWithLocal: (sessionId: string, path: string): Promise<IpcResult<void>> =>
+      invoke(IPC.SFTP_OPEN_LOCAL, sessionId, path),
+    stat: (
+      sessionId: string,
+      path: string
+    ): Promise<IpcResult<{ size: number; mtime: number; isDirectory: boolean }>> =>
+      invoke(IPC.SFTP_STAT, sessionId, path),
+    readRange: (
+      sessionId: string,
+      path: string,
+      offset: number,
+      length: number
+    ): Promise<IpcResult<RemoteTextRange>> =>
+      invoke(IPC.SFTP_READ_RANGE, sessionId, path, offset, length)
   },
 
   local: {

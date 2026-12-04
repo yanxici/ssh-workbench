@@ -115,6 +115,7 @@ export function parseSshCommand(raw: string): ParsedSshCommand {
   }
 
   if (!host) return { ok: false }
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
   if (port !== undefined && (!Number.isInteger(port) || port <= 0 || port > 65535)) port = undefined
 
   return {

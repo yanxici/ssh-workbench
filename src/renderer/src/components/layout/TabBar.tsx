@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { createPortal } from 'react-dom'
 import {
   useCallback,
   useEffect,
@@ -10,8 +11,11 @@ import {
 import {
   BellOff,
   BellRing,
+  ChevronDown,
   Columns2,
   Rows2,
+  Search,
+  Trash2,
   X,
   Plus,
   FileText,
@@ -23,14 +27,16 @@ import {
   SquarePlus,
   Usb
 } from 'lucide-react'
-import type { ConnStatus } from '@shared/types'
+import type { ConnStatus, WorkspaceSnapshot } from '@shared/types'
 import { useSessionStore } from '@/stores/sessionStore'
+import { useConnectionStore } from '@/stores/connectionStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useSftpStore } from '@/stores/sftpStore'
 import { cn } from '@/lib/utils'
 import { ContextMenu, useContextMenu, type MenuEntry } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useWorkspaceSnapshotStore } from '@/stores/workspaceSnapshotStore'
 import { useI18n } from '@/i18n'
 import { takeFlashTarget, toggleMuteConnection, watchFlash, clearFlashTarget } from '@/lib/taskNotify'
 import { isMuted, normalizeNotifyPrefs } from '@/lib/notifyPlan'
@@ -77,6 +83,7 @@ const MIN_THUMB = 24
  */
 export function TabBar(): React.JSX.Element {
   const sessions = useSessionStore((s) => s.sessions)
+  const connections = useConnectionStore((s) => s.connections)
   const activeId = useSessionStore((s) => s.activeId)
   const setActive = useSessionStore((s) => s.setActive)
   const setTitle = useSessionStore((s) => s.setTitle)
@@ -85,6 +92,10 @@ export function TabBar(): React.JSX.Element {
   const openTerminal = useSessionStore((s) => s.openTerminal)
   const openConnEditor = useUiStore((s) => s.openConnEditor)
   const editing = useSftpStore((s) => s.editing)
+  const editorTabs = useSftpStore((s) => s.editorTabs)
+  const openEditor = useSftpStore((s) => s.openEditor)
+  const removeEditorTab = useSftpStore((s) => s.removeEditorTab)
+  const closeLargeLog = useSftpStore((s) => s.closeLargeLog)
   const openingEditor = useSftpStore((s) => s.openingEditor)
   const cancelOpeningEditor = useSftpStore((s) => s.cancelOpeningEditor)
   const editorTabActive = useSftpStore((s) => s.editorTabActive)
@@ -107,6 +118,7 @@ export function TabBar(): React.JSX.Element {
    * 下方会提示还有几个未显示，避免「标签凭空消失」的困惑。
    */
   const MAX_TABS = 20
+const EMPTY_SNAPSHOTS: WorkspaceSnapshot[] = []
   /*
    * 标签 = 顶层的那些会话。分屏格不单独成为标签 —— 它们本来就在同一屏里，
    * 各占一个标签位会让标签条多出「同一连接开了三个」的错觉。
@@ -122,6 +134,10 @@ export function TabBar(): React.JSX.Element {
   const activeOwner = activeId ? paneOwnerOf(activeId) : null
 
   const sessionById = useMemo(() => new Map(sessions.map((x) => [x.id, x])), [sessions])
+  const connectionColorById = useMemo(
+    () => new Map(connections.map((c) => [c.id, c.color])),
+    [connections]
+  )
   const reconnectById = useSessionStore((s) => s.reconnectById)
   const unreadById = useSessionStore((s) => s.unreadById)
   const { t } = useI18n()
@@ -135,6 +151,11 @@ export function TabBar(): React.JSX.Element {
    */
   const [dragId, setDragId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<number | null>(null)
+  const [switchOpen, setSwitchOpen] = useState(false)
+  const [switchQuery, setSwitchQuery] = useState('')
+  const [switchPos, setSwitchPos] = useState<{ top: number; right: number } | null>(null)
+  const switchRef = useRef<HTMLDivElement | null>(null)
+  const switchPanelRef = useRef<HTMLDivElement | null>(null)
   const { menu, openMenu, closeMenu } = useContextMenu<string>()
 
   /* ---------------- 横向滚动：原生条隐藏，改为自绘滑块 ---------------- */
@@ -276,6 +297,12 @@ export function TabBar(): React.JSX.Element {
    * 代价是同一连接开多个标签会一起静音 —— 这恰好也是用户期望的。
    */
   const notifyPrefs = normalizeNotifyPrefs(useSettingsStore((s) => s.settings.taskNotify))
+  const snapshots =
+    useSettingsStore((s) => s.settings.workspaceSnapshots) ?? EMPTY_SNAPSHOTS
+  const restoreSnapshot = useWorkspaceSnapshotStore((s) => s.restore)
+  const removeSnapshot = useWorkspaceSnapshotStore((s) => s.remove)
+  const saveSnapshot = useWorkspaceSnapshotStore((s) => s.saveCurrent)
+  const [snapshotName, setSnapshotName] = useState('')
   const muted = (connectionId?: string): boolean => isMuted(notifyPrefs.mutedConnectionIds, connectionId)
 
   const trees = useSplitStore((s) => s.trees)
@@ -291,6 +318,80 @@ export function TabBar(): React.JSX.Element {
     }
     return id
   }
+
+  const switchItems = [
+    ...tabs.slice(0, MAX_TABS).map((s) => ({
+      kind: 'session' as const,
+      id: s.id,
+      sessionId: s.id,
+      path: null,
+      title: s.title,
+      detail: s.target,
+      status: s.status,
+      panes: paneCount(s.id),
+      color: connectionColorById.get(s.connectionId),
+      active: s.id === activeOwner && !editorTabActive
+    })),
+    ...editorTabs.map((tab) => ({
+      kind: 'editor' as const,
+      id: `__editor__:${tab.sessionId}:${tab.path}`,
+      sessionId: tab.sessionId,
+      path: tab.path,
+      title: tab.path.slice(tab.path.lastIndexOf('/') + 1) || tab.path,
+      detail: tab.path,
+      status: null,
+      panes: 1,
+      color: undefined,
+      active:
+        editorTabActive &&
+        editing?.sessionId === tab.sessionId &&
+        editing.path === tab.path
+    }))
+  ]
+  const switchNeedle = switchQuery.trim().toLowerCase()
+  const filteredSwitchItems = switchNeedle
+    ? switchItems.filter(
+        (item) =>
+          item.title.toLowerCase().includes(switchNeedle) ||
+          item.detail.toLowerCase().includes(switchNeedle)
+      )
+    : switchItems
+
+  const selectSwitchItem = (item: (typeof switchItems)[number]): void => {
+    if (item.kind === 'editor') {
+      closeLargeLog()
+      hidePanel()
+      const isCurrent =
+        editing?.sessionId === item.sessionId && editing.path === item.path
+      if (isCurrent) setEditorTabActive(true)
+      else if (item.path) void openEditor(item.sessionId, item.path)
+    } else {
+      closeLargeLog()
+      setEditorTabActive(false)
+      setActive(item.id)
+    }
+    setSwitchOpen(false)
+    setSwitchQuery('')
+  }
+
+  useEffect(() => {
+    if (!switchOpen) return
+    const onDown = (e: MouseEvent): void => {
+      const target = e.target as Node
+      if (!switchRef.current?.contains(target) && !switchPanelRef.current?.contains(target)) {
+        setSwitchOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSwitchOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [switchOpen])
 
   const menuItems = (id: string): MenuEntry[] => {
     const s = sessionById.get(id)
@@ -431,12 +532,19 @@ export function TabBar(): React.JSX.Element {
               className="no-drag group relative flex h-full min-w-[136px] max-w-[220px] shrink-0 cursor-default select-none items-center px-0.5 py-1"
               onMouseDown={(e) => {
                 if (e.button === 0) {
+                  closeLargeLog()
                   setEditorTabActive(false)
                   setActive(s.id)
                 }
               }}
               onDoubleClick={() => startRename(s.id, s.title)}
               onContextMenu={(e) => openMenu(e, s.id)}
+              onAuxClick={(e) => {
+                if (e.button !== 1) return
+                e.preventDefault()
+                e.stopPropagation()
+                closePane(s.id)
+              }}
               title={editingId === s.id ? undefined : s.target}
             >
               <div
@@ -451,7 +559,17 @@ export function TabBar(): React.JSX.Element {
                 )}
               >
               {isActive && (
-                <span className="h-3.5 w-0.5 shrink-0 rounded-full bg-brand" />
+                <span
+                  className={cn(
+                    'h-3.5 w-0.5 shrink-0 rounded-full',
+                    !connectionColorById.get(s.connectionId) && 'bg-brand'
+                  )}
+                  style={
+                    connectionColorById.get(s.connectionId)
+                      ? { background: connectionColorById.get(s.connectionId) }
+                      : undefined
+                  }
+                />
               )}
 
               <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', STATUS_DOT[s.status])} />
@@ -561,55 +679,72 @@ export function TabBar(): React.JSX.Element {
             +{hiddenTabs}
           </div>
         )}
-        {editing && (
-          <div
-            data-tab-id="__editor__"
-            className="no-drag group relative flex h-full min-w-[136px] max-w-[220px] shrink-0 cursor-default select-none items-center px-0.5 py-1"
-            onMouseDown={(e) => {
-              if (e.button !== 0) return
-              hidePanel()
-              setEditorTabActive(true)
-            }}
-            title={editing.path}
-          >
+        {editorTabs.map((tab) => {
+          const isCurrent =
+            editing?.sessionId === tab.sessionId && editing.path === tab.path
+          const active = editorTabActive && isCurrent
+          const dirty = isCurrent && editorDirty
+          const name = tab.path.slice(tab.path.lastIndexOf('/') + 1) || tab.path
+          return (
             <div
-              className={cn(
-                'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-150',
-                editorTabActive
-                  ? 'border-edge bg-app font-medium text-ink shadow-card'
-                  : 'border-transparent bg-transparent text-ink-3 hover:bg-hover/80 hover:text-ink-2'
-              )}
+              key={`${tab.sessionId}:${tab.path}`}
+              data-tab-id="__editor__"
+              data-editor-path={tab.path}
+              className="no-drag group relative flex h-full min-w-[136px] max-w-[220px] shrink-0 cursor-default select-none items-center px-0.5 py-1"
+              onMouseDown={(e) => {
+                if (e.button !== 0) return
+                closeLargeLog()
+                hidePanel()
+                if (isCurrent) setEditorTabActive(true)
+                else void openEditor(tab.sessionId, tab.path)
+              }}
+              onAuxClick={(e) => {
+                if (e.button !== 1) return
+                e.preventDefault()
+                e.stopPropagation()
+                if (isCurrent) requestCloseEditor()
+                else removeEditorTab(tab.sessionId, tab.path)
+              }}
+              title={tab.path}
             >
-              {editorTabActive && <span className="h-3.5 w-0.5 shrink-0 rounded-full bg-brand" />}
-              <FileText size={11} className="shrink-0 text-ink-3" />
-              <span className="min-w-0 flex-1 truncate">
-                {editing.path.slice(editing.path.lastIndexOf('/') + 1) || editing.path}
-              </span>
-              {editorDirty && (
-                <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
-                  title={t('files.ui.editor.unsaved')}
-                  aria-label={t('files.ui.editor.unsaved')}
-                />
-              )}
-              <button
+              <div
                 className={cn(
-                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-150',
-                  editorTabActive
-                    ? 'text-ink-3 hover:bg-hover hover:text-ink'
-                    : 'text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100'
+                  'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-150',
+                  active
+                    ? 'border-edge bg-app font-medium text-ink shadow-card'
+                    : 'border-transparent bg-transparent text-ink-3 hover:bg-hover/80 hover:text-ink-2'
                 )}
-                title={t('editor.close')}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  requestCloseEditor()
-                }}
               >
-                <X size={12} />
-              </button>
+                {active && <span className="h-3.5 w-0.5 shrink-0 rounded-full bg-brand" />}
+                <FileText size={11} className="shrink-0 text-ink-3" />
+                <span className="min-w-0 flex-1 truncate">{name}</span>
+                {dirty && (
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning"
+                    title={t('files.ui.editor.unsaved')}
+                    aria-label={t('files.ui.editor.unsaved')}
+                  />
+                )}
+                <button
+                  className={cn(
+                    'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-150',
+                    active
+                      ? 'text-ink-3 hover:bg-hover hover:text-ink'
+                      : 'text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100'
+                  )}
+                  title={t('editor.close')}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (isCurrent) requestCloseEditor()
+                    else removeEditorTab(tab.sessionId, tab.path)
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )
+        })}
         {/*
           * 首开占位：还没有旧编辑器时，文件标签立刻出现，名字 + 转圈 + 取消。
           * 有旧编辑器时不开第二个标签，主工作区的慢速占位负责反馈。
@@ -662,6 +797,36 @@ export function TabBar(): React.JSX.Element {
         </button>
       )}
 
+      {switchItems.length >= 1 && (
+        <div ref={switchRef} className="no-drag relative ml-0.5 self-center">
+          <button
+            type="button"
+            className={cn('titlebar-btn h-6 w-6', switchOpen && 'bg-hover text-ink')}
+            title={t('common.tab.switcher')}
+            aria-label={t('common.tab.switcher')}
+            aria-haspopup="menu"
+            aria-expanded={switchOpen}
+            onClick={() => {
+              if (switchOpen) {
+                setSwitchOpen(false)
+                return
+              }
+              const rect = switchRef.current?.getBoundingClientRect()
+              if (rect) {
+                setSwitchPos({
+                  top: rect.bottom + 4,
+                  right: Math.max(8, window.innerWidth - rect.right)
+                })
+              }
+              setSwitchQuery('')
+              setSwitchOpen(true)
+            }}
+          >
+            <ChevronDown size={14} />
+          </button>
+        </div>
+      )}
+
       <button
         className="no-drag titlebar-btn ml-0.5 h-6 w-6 shrink-0 self-center"
         title={t('common.tab.newConnectionHint')}
@@ -699,6 +864,146 @@ export function TabBar(): React.JSX.Element {
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.target)} onClose={closeMenu} />
       )}
+
+      {switchOpen &&
+        switchPos &&
+        createPortal(
+          <div
+            ref={switchPanelRef}
+            className="fixed z-[70] w-72 rounded-md border border-edge bg-panel p-1.5 shadow-pop"
+            style={{ top: switchPos.top, right: switchPos.right }}
+          >
+            <div className="flex h-7 items-center gap-1.5 rounded-sm border border-edge bg-app px-2">
+              <Search size={11} className="shrink-0 text-ink-3" />
+              <input
+                autoFocus
+                value={switchQuery}
+                placeholder={t('common.tab.filterPlaceholder')}
+                className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-3"
+                onChange={(e) => setSwitchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setSwitchOpen(false)
+                  } else if (e.key === 'Enter' && filteredSwitchItems[0]) {
+                    e.preventDefault()
+                    selectSwitchItem(filteredSwitchItems[0])
+                  }
+                }}
+              />
+            </div>
+            <div className="mt-1 max-h-72 overflow-auto">
+              {filteredSwitchItems.length === 0 ? (
+                <div className="px-2 py-4 text-center text-2xs text-ink-3">
+                  {t('common.tab.noMatch')}
+                </div>
+              ) : (
+                filteredSwitchItems.map((item) => (
+                  <button
+                    key={`${item.kind}:${item.id}`}
+                    type="button"
+                    className={cn(
+                      'flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors duration-150',
+                      item.active ? 'bg-accent/10 text-ink' : 'text-ink-2 hover:bg-hover'
+                    )}
+                    onClick={() => selectSwitchItem(item)}
+                  >
+                    {item.color && (
+                      <span
+                        className="h-4 w-0.5 shrink-0 rounded-full"
+                        style={{ background: item.color }}
+                      />
+                    )}
+                    {item.kind === 'editor' ? (
+                      <FileText size={11} className="shrink-0 text-ink-3" />
+                    ) : (
+                      <span
+                        className={cn(
+                          'h-1.5 w-1.5 shrink-0 rounded-full',
+                          item.status ? STATUS_DOT[item.status] : 'bg-ink-3'
+                        )}
+                      />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium">{item.title}</span>
+                      <span className="block truncate font-mono text-3xs text-ink-3">
+                        {item.detail}
+                      </span>
+                    </span>
+                    {item.kind === 'session' && (
+                      <span className="shrink-0 text-3xs tabular-nums text-ink-3">
+                        {t('common.tab.paneCount', { count: item.panes })}
+                      </span>
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
+            {snapshots.length >= 0 && (
+              <div className="mt-1 border-t border-edge-soft pt-1">
+                <div className="flex items-center gap-1 px-1 pb-1">
+                  <input
+                    value={snapshotName}
+                    placeholder={t('welcome.snapshot.namePlaceholder')}
+                    className="input h-6 min-w-0 flex-1 text-2xs"
+                    onChange={(e) => setSnapshotName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (isImeComposing(e)) return
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        void saveSnapshot(snapshotName).then((ok) => {
+                          if (ok) setSnapshotName('')
+                        })
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn h-6 px-2 text-2xs"
+                    disabled={!snapshotName.trim()}
+                    onClick={() => {
+                      void saveSnapshot(snapshotName).then((ok) => {
+                        if (ok) setSnapshotName('')
+                      })
+                    }}
+                  >
+                    {t('welcome.snapshot.save')}
+                  </button>
+                </div>
+                <div className="px-2 py-1 text-3xs font-semibold uppercase tracking-wider text-ink-3">
+                  {t('welcome.snapshot.title')}
+                </div>
+                {snapshots.map((snap) => (
+                  <div key={snap.id} className="flex h-7 items-center gap-1 rounded-sm px-2">
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate text-left text-xs text-ink-2 hover:text-ink"
+                      onClick={() => {
+                        void restoreSnapshot(snap.id)
+                        setSwitchOpen(false)
+                      }}
+                    >
+                      {snap.name}
+                    </button>
+                    <span className="shrink-0 text-3xs tabular-nums text-ink-3">
+                      {snap.connectionIds.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-hover hover:text-danger"
+                      title={t('welcome.snapshot.remove')}
+                      onClick={() => void removeSnapshot(snap.id)}
+                    >
+                      <Trash2 size={10} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   )
 }

@@ -39,6 +39,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { UploadTargetDialog } from './UploadTargetDialog'
 import { TransferTab } from './TransferTab'
 import { useUploadTarget } from './useUploadTarget'
+import { FileFilterBar } from './FileFilterBar'
 import { type I18nKey, tNow, useI18n } from '@/i18n'
 import {
   ConfirmDialog,
@@ -113,6 +114,7 @@ export function FileExplorer({
    * 在会话树流畅」的割裂。
    */
   const [showAllRows, setShowAllRows] = useState(false)
+  const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(false)
   const version = useSftpStore((s) => s.treeVersion)
   const bumpTree = useSftpStore((s) => s.bumpTree)
@@ -121,6 +123,8 @@ export function FileExplorer({
   const openingEditor = useSftpStore((s) => s.openingEditor)
   const busyPaths = useSftpStore((s) => s.busyPaths)
   const setPathBusy = useSftpStore((s) => s.setPathBusy)
+  const revealRequest = useSftpStore((s) => s.revealRequest)
+  const clearRevealRequest = useSftpStore((s) => s.clearRevealRequest)
   const downloadToStore = useSftpStore((s) => s.downloadTo)
   const downloadDefault = useSftpStore((s) => s.downloadToDefault)
   /* 展开状态在 effect 里也要读（不想因为它变化就整条 effect 重跑） */
@@ -222,6 +226,8 @@ export function FileExplorer({
     setRoots(null)
     setRootError(null)
     setShowAllRows(false)
+    // 过滤词属于上一台主机/上一个目录的语境，换会话不清会让人误以为新目录是空的
+    setFilter('')
     closeMenu()
     // closeMenu 由 useContextMenu 用 useCallback 定住身份，进依赖数组不会让本 effect 重跑
   }, [sessionId, closeMenu])
@@ -595,6 +601,13 @@ export function FileExplorer({
     return out
   }, [roots, subDirs, openDirs, dirErrors])
 
+  const filteredRows = useMemo(() => {
+    if (!rows) return null
+    const needle = filter.trim().toLowerCase()
+    if (!needle) return rows
+    return rows.filter((row) => row.file.name.toLowerCase().includes(needle))
+  }, [rows, filter])
+
   const error = rootError
 
   const toggleDir = (path: string): void => {
@@ -612,6 +625,15 @@ export function FileExplorer({
     setSelected(null)
     setTab('fs')
   }
+
+  useEffect(() => {
+    if (!revealRequest || revealRequest.sessionId !== session?.id) return
+    setTab('fs')
+    setCurrentDir(remoteDirname(revealRequest.path))
+    setOpenDirs(new Set())
+    setSelected(revealRequest.path)
+    clearRevealRequest()
+  }, [revealRequest, session?.id, clearRevealRequest])
 
   /* ---------- 上传：先选目标目录，再选本地文件 ---------- */
   /** 「确认目标目录 → 弹文件对话框」状态机，与文件树共用同一份实现 */
@@ -719,6 +741,17 @@ export function FileExplorer({
               icon: <Pencil size={12} />,
               disabled: locked,
               onClick: () => void openEditor(sessionId, target.path)
+            },
+            {
+              label: t('files.ui.openWithLocal'),
+              icon: <FileText size={12} />,
+              disabled: locked || !sessionId,
+              onClick: () => {
+                if (!sessionId) return
+                void call(window.api.sftp.openWithLocal(sessionId, target.path), {
+                  errorTitle: t('files.ui.openWithLocal')
+                })
+              }
             }
           ]
         : []),
@@ -994,6 +1027,14 @@ export function FileExplorer({
       {/*
        * 目录树：空白处右键也出菜单（目标=当前目录），这样侧栏任何位置都能直接下载整目录
        */}
+      {tab === 'fs' && (
+        <FileFilterBar
+          value={filter}
+          onChange={setFilter}
+          shown={filteredRows?.length ?? 0}
+          total={rows?.length}
+        />
+      )}
       <div
         className={cn(
           'scroll-thin min-h-0 flex-1 overflow-auto py-1',
@@ -1013,14 +1054,19 @@ export function FileExplorer({
           </div>
         ) : error ? (
           <div className="px-3 py-4 text-2xs leading-relaxed text-ink-3">{error}</div>
-        ) : rows && rows.length === 0 ? (
+        ) : filteredRows && filteredRows.length === 0 ? (
           <div className="flex flex-col items-center gap-1 px-4 py-8 text-center">
             <LayoutGrid size={18} className="text-ink-3/50" />
-            <div className="text-2xs text-ink-3">{t('files.ui.emptyDir')}</div>
+            <div className="text-2xs text-ink-3">
+              {filter ? t('files.ui.filterNoMatch') : t('files.ui.emptyDir')}
+            </div>
           </div>
         ) : (
           <>
-            {(showAllRows ? (rows ?? []) : (rows ?? []).slice(0, ROW_LIMIT)).map(
+            {(showAllRows
+              ? (filteredRows ?? [])
+              : (filteredRows ?? []).slice(0, ROW_LIMIT)
+            ).map(
               ({ file, depth, error: rowError }) => {
             /* 展开失败的行：不渲染成可操作的条目，避免用户对着点却没反应 */
             if (rowError) {
@@ -1152,12 +1198,12 @@ export function FileExplorer({
             {/*
              * 超出行数上限时给一个显式展开入口，与会话树的交互一致
              */}
-            {!showAllRows && (rows?.length ?? 0) > ROW_LIMIT && (
+            {!showAllRows && (filteredRows?.length ?? 0) > ROW_LIMIT && (
               <button
                 className="w-full py-1 pl-2 text-left text-2xs text-ink-3 hover:text-ink"
                 onClick={() => setShowAllRows(true)}
               >
-                {t('files.ui.expandMore', { count: (rows?.length ?? 0) - ROW_LIMIT })}
+                {t('files.ui.expandMore', { count: (filteredRows?.length ?? 0) - ROW_LIMIT })}
               </button>
             )}
           </>

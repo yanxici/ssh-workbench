@@ -117,6 +117,9 @@ const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
   'sftp:transfer-pause': ['nonEmptyString'],
   'sftp:transfer-resume': ['nonEmptyString'],
   'sftp:transfer-cancel': ['nonEmptyString'],
+  'sftp:open-local': ['nonEmptyString', 'nonEmptyString'],
+  'sftp:stat': ['nonEmptyString', 'nonEmptyString'],
+  'sftp:read-range': ['nonEmptyString', 'nonEmptyString', 'number', 'number'],
 
   'local:list': ['nonEmptyString'],
   'local:mkdir': ['nonEmptyString', 'nonEmptyString'],

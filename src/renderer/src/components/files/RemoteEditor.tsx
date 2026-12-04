@@ -10,6 +10,7 @@ import {
   FileText,
   Loader2,
   Replace,
+  RefreshCw,
   Save,
   Search,
   WrapText,
@@ -385,6 +386,85 @@ const editorTheme = EditorView.theme({
   '.cm-cursor': { borderLeftColor: 'rgb(var(--c-accent))' }
 })
 
+const CONFIG_HIGHLIGHT_EXTS = new Set([
+  '.json',
+  '.yaml',
+  '.yml',
+  '.sh',
+  '.ini',
+  '.conf',
+  '.toml',
+  '.xml'
+])
+
+/**
+ * 小配置文件轻量着色。
+ *
+ * 不引语言包：这里只需要注释 / 字符串 / 数字 / 布尔几类最醒目的 token，
+ * 而且必须只扫视口。20 MB 文件已在调用处被 2 MB 阈值挡住，永远不会进来。
+ */
+function configHighlightExtension(path: string, size: number): Extension {
+  const dot = path.lastIndexOf('.')
+  const ext = dot >= 0 ? path.slice(dot).toLowerCase() : ''
+  if (size >= 2 * 1024 * 1024 || !CONFIG_HIGHLIGHT_EXTS.has(ext)) return []
+
+  const comment = Decoration.mark({ class: 'cm-syn-comment' })
+  const string = Decoration.mark({ class: 'cm-syn-string' })
+  const number = Decoration.mark({ class: 'cm-syn-number' })
+  const keyword = Decoration.mark({ class: 'cm-syn-keyword' })
+
+  const decorate = (view: EditorView): DecorationSet => {
+    const builder = new RangeSetBuilder<Decoration>()
+    let minPos = 0
+    for (const range of view.visibleRanges) {
+      let pos = Math.max(minPos, range.from)
+      while (pos <= range.to) {
+        const line = view.state.doc.lineAt(pos)
+        const text = line.text
+        const marks: Array<{ from: number; to: number; deco: Decoration }> = []
+        const commentMatch = /^\s*(#|\/\/)/.exec(text)
+        if (commentMatch) {
+          marks.push({ from: line.from, to: line.to, deco: comment })
+        } else {
+          for (const m of text.matchAll(/"[^"\n]*"|'[^'\n]*'/g)) {
+            marks.push({ from: line.from + m.index, to: line.from + m.index + m[0].length, deco: string })
+          }
+          for (const m of text.matchAll(/\b\d+(?:\.\d+)?\b/g)) {
+            marks.push({ from: line.from + m.index, to: line.from + m.index + m[0].length, deco: number })
+          }
+          for (const m of text.matchAll(/\b(true|false|null)\b/g)) {
+            marks.push({ from: line.from + m.index, to: line.from + m.index + m[0].length, deco: keyword })
+          }
+        }
+        marks.sort((a, b) => a.from - b.from)
+        let last = -1
+        for (const mark of marks) {
+          if (mark.from < last) continue
+          builder.add(mark.from, mark.to, mark.deco)
+          last = mark.to
+        }
+        if (line.to + 1 > pos) pos = line.to + 1
+        else break
+      }
+      minPos = Math.max(minPos, pos)
+    }
+    return builder.finish()
+  }
+
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+      constructor(view: EditorView) {
+        this.decorations = decorate(view)
+      }
+      update(update: ViewUpdate): void {
+        if (update.docChanged || update.viewportChanged) this.decorations = decorate(update.view)
+      }
+    },
+    { decorations: (v) => v.decorations }
+  )
+}
+
 export function RemoteEditor({
   path,
   content,
@@ -401,6 +481,9 @@ export function RemoteEditor({
   pendingOpenPath,
   onClose,
   onSave,
+  onReload,
+  conflictOpen,
+  onResolveConflict,
   onDirtyChange,
   onConfirmPendingOpen,
   onCancelPendingOpen
@@ -420,6 +503,9 @@ export function RemoteEditor({
   pendingOpenPath?: string | null
   onClose: () => void
   onSave: (content: string, close?: boolean) => Promise<boolean> | void
+  onReload: () => void
+  conflictOpen: boolean
+  onResolveConflict: (mode: 'overwrite' | 'reload' | 'cancel') => void
   onDirtyChange: (dirty: boolean) => void
   onConfirmPendingOpen: () => void
   onCancelPendingOpen: () => void
@@ -442,6 +528,10 @@ export function RemoteEditor({
   const onSaveRef = useRef(onSave)
   const onCloseRef = useRef(onClose)
   const onDirtyChangeRef = useRef(onDirtyChange)
+  const conflictOpenRef = useRef(conflictOpen)
+  conflictOpenRef.current = conflictOpen
+  const onResolveConflictRef = useRef(onResolveConflict)
+  onResolveConflictRef.current = onResolveConflict
   const tRef = useRef(t)
   const saveRef = useRef<(closeAfter: boolean) => Promise<boolean>>(() =>
     Promise.resolve(false)
@@ -994,6 +1084,12 @@ export function RemoteEditor({
       if (update.docChanged) {
         searchVersionRef.current++
         if (!remote) {
+          /*
+           * 冲突条展示的是「点保存那一刻」的文本快照；用户看到后又继续编辑时，
+           * 若仍保留这条冲突，点「覆盖」会把后来改的内容漏掉（保存旧快照）。
+           * 文档一变就撤掉冲突条，让下次保存按最新内容重新判断冲突。
+           */
+          if (conflictOpenRef.current) onResolveConflictRef.current('cancel')
           const isUndo = update.transactions.some((tr) => tr.isUserEvent('undo'))
           const isRedo = update.transactions.some((tr) => tr.isUserEvent('redo'))
           let nextDirty: boolean
@@ -1108,6 +1204,7 @@ export function RemoteEditor({
             autocapitalize: 'off',
             'aria-label': path
           }),
+          configHighlightExtension(path, initialBytes),
           rulesCompartmentRef.current.of(logHighlightExtension(rulesRef.current)),
           searchCompartmentRef.current.of([]),
           wrapCompartmentRef.current.of([]),
@@ -1519,6 +1616,14 @@ export function RemoteEditor({
           <button
             type="button"
             className="btn-icon h-6 w-6"
+            title={t('editor.reload')}
+            onClick={onReload}
+          >
+            <RefreshCw size={13} />
+          </button>
+          <button
+            type="button"
+            className="btn-icon h-6 w-6"
             title={t('editor.close')}
             onClick={requestClose}
           >
@@ -1526,6 +1631,27 @@ export function RemoteEditor({
           </button>
         </div>
       </div>
+
+      {conflictOpen && (
+        <div
+          data-editor-conflict-bar=""
+          className="flex h-8 shrink-0 items-center gap-2 border-b border-warning/50 bg-warning/10 px-3 text-2xs text-warning"
+        >
+          <AlertTriangle size={12} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
+            {t('files.ui.editor.conflictConfirm', { path })}
+          </span>
+          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('overwrite')}>
+            {t('files.ui.editor.conflictOverwrite')}
+          </button>
+          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('reload')}>
+            {t('files.ui.editor.conflictReload')}
+          </button>
+          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('cancel')}>
+            {t('files.ui.editor.conflictCancel')}
+          </button>
+        </div>
+      )}
 
       {(loading || loadError) && (
         <div

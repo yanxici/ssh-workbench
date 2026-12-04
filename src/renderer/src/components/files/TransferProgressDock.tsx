@@ -107,6 +107,15 @@ function etaText(task: TransferTask): string | null {
 /** 传输量文案：字节任务与目录任务（文件数）分开表达 */
 function amountText(task: TransferTask): { left: string; right: string } {
   if (task.unit === 'files') {
+    if (task.total <= 0) {
+      return {
+        left:
+          task.status === 'running'
+            ? tNow('files.ui.dock.scanningDirs')
+            : tNow('files.ui.dock.waitingStart'),
+        right: ''
+      }
+    }
     return {
       left: tNow('files.ui.transfer.filesCount', {
         done: Math.min(task.transferred, task.total),

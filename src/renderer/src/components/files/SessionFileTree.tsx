@@ -30,6 +30,7 @@ import { ShellModeBadge } from './ShellModeBadge'
 import { UploadTargetDialog } from './UploadTargetDialog'
 import { useUploadTarget } from './useUploadTarget'
 import { useI18n } from '@/i18n'
+import { FileFilterBar } from './FileFilterBar'
 import {
   ConfirmDialog,
   ContextMenu,
@@ -108,6 +109,8 @@ export function SessionFileTree({
   const [autoExpand, setAutoExpand] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<RemoteFile | null>(null)
+  const [filter, setFilter] = useState('')
+  const [filterCount, setFilterCount] = useState<number | null>(null)
   /** 手动重试计数（失败后点「重试」触发） */
   const [attempt, setAttempt] = useState(0)
   /** 正在读目录的层级数：>0 时工具栏的刷新图标转起来（点击有反馈） */
@@ -268,6 +271,8 @@ export function SessionFileTree({
         </button>
       </div>
 
+      <FileFilterBar value={filter} onChange={setFilter} shown={filterCount ?? 0} />
+
       <div
         className="flex h-6 shrink-0 items-center gap-1 border-b border-edge-soft px-2 text-ink-3"
         title={currentDir ?? ''}
@@ -320,6 +325,8 @@ export function SessionFileTree({
             onRefresh={bumpTree}
             onBusy={bumpBusy}
             onUploadTo={(dir) => void beginUpload(dir)}
+            filter={filter}
+            onFilterCount={setFilterCount}
           />
         ) : (
           <div className="flex items-center justify-center gap-2 py-6 text-2xs text-ink-3">
@@ -353,7 +360,9 @@ function TreeLevel({
   onEnterDir,
   onRefresh,
   onBusy,
-  onUploadTo
+  onUploadTo,
+  filter,
+  onFilterCount
 }: {
   sessionId: string
   path: string
@@ -370,6 +379,8 @@ function TreeLevel({
   onBusy: (busy: boolean) => void
   /** 打开上传目标目录确认框（dir 为该行的落点） */
   onUploadTo: (dir: string) => void
+  filter: string
+  onFilterCount?: (count: number | null) => void
 }): React.JSX.Element {
   const { t } = useI18n()
   const [files, setFiles] = useState<RemoteFile[] | null>(null)
@@ -451,6 +462,26 @@ function TreeLevel({
     }
   }, [sessionId, path, version])
 
+  const filterNeedle = filter.trim().toLowerCase()
+  const filtered = files
+    ? filterNeedle
+      ? files.filter(
+          (f) =>
+            f.name.toLowerCase().includes(filterNeedle) ||
+            /*
+             * 已展开的目录即使自身名字不含关键字也保留：它下面已经加载出来的
+             * 匹配项靠递归层级渲染，若在这里按名字把它整棵剪掉，匹配子节点
+             * 会一起消失（与文件面板拍平后过滤的行为不一致）。
+             */
+            (f.type === 'directory' && openDirs.has(f.path))
+        )
+      : files
+    : []
+
+  useEffect(() => {
+    if (depth === 0) onFilterCount?.(filterNeedle ? filtered.length : null)
+  }, [depth, filterNeedle, filtered.length, onFilterCount])
+
   const toggleDir = (p: string): void => {
     setOpenDirs((prev) => {
       const next = new Set(prev)
@@ -495,8 +526,8 @@ function TreeLevel({
    * 比直接上虚拟列表改动小得多（层级递归的虚拟化很容易出错）。
    */
   const LIMIT = 300
-  const shown = files.length > LIMIT ? files.slice(0, showAll ? files.length : LIMIT) : files
-  const hidden = files.length - shown.length
+  const shown = filtered.length > LIMIT ? filtered.slice(0, showAll ? filtered.length : LIMIT) : filtered
+  const hidden = filtered.length - shown.length
 
   return (
     <>
@@ -529,10 +560,17 @@ function TreeLevel({
               onRefresh={onRefresh}
               onBusy={onBusy}
               onUploadTo={onUploadTo}
+              filter={filter}
             />
           )}
         </div>
       ))}
+
+      {depth === 0 && filterNeedle && filtered.length === 0 && (
+        <div className="px-3 py-4 text-center text-2xs text-ink-3">
+          {t('files.ui.filterNoMatch')}
+        </div>
+      )}
 
       {hidden > 0 && (
         <button
@@ -711,6 +749,16 @@ function TreeRow({
             icon: <Pencil size={12} />,
             disabled: rowLocked,
             onClick: () => onOpenFile(file)
+          },
+          {
+            label: t('files.ui.openWithLocal'),
+            icon: <FileText size={12} />,
+            disabled: rowLocked,
+            onClick: () => {
+              void call(window.api.sftp.openWithLocal(sessionId, file.path), {
+                errorTitle: t('files.ui.openWithLocal')
+              })
+            }
           }
         ]),
     {
@@ -739,7 +787,7 @@ function TreeRow({
     <>
       <div
         className={cn(
-          'flex cursor-default items-center gap-1.5 rounded-sm py-[2px] pr-1.5 text-xs',
+          'density-file-row flex cursor-default items-center gap-1.5 rounded-sm py-[2px] pr-1.5 text-xs',
           selected ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60',
           rowLocked && 'opacity-60'
         )}

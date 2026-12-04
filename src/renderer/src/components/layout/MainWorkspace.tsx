@@ -1,6 +1,7 @@
 import type * as React from 'react'
 import { lazy, Suspense, useEffect, useRef, type DragEvent } from 'react'
-import { Loader2 } from 'lucide-react'
+import { BellOff, BellRing, Loader2, Maximize2, Minimize2, X } from 'lucide-react'
+import type { ConnStatus } from '@shared/types'
 import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
 import { LazyTerminalView as TerminalView, loadTerminalChunk } from '@/lib/terminalChunk'
@@ -23,6 +24,16 @@ const ZmodemOverlay = lazy(() =>
 const RemoteEditor = lazy(() =>
   import('@/components/files/RemoteEditor').then((m) => ({ default: m.RemoteEditor }))
 )
+const LargeLogView = lazy(() =>
+  import('@/components/files/LargeLogView').then((m) => ({ default: m.LargeLogView }))
+)
+
+const PANE_STATUS_DOT: Record<ConnStatus, string> = {
+  connecting: 'bg-warning animate-pulse-soft',
+  connected: 'bg-success',
+  disconnected: 'bg-ink-3',
+  error: 'bg-danger'
+}
 
 /**
  * 主工作区：终端 / 编辑器的容器。
@@ -196,6 +207,13 @@ export function MainWorkspace({
   const { t } = useI18n()
   const trees = useSplitStore((s) => s.trees)
   const syncByTab = useSplitStore((s) => s.syncByTab)
+  const zoomedPaneByTab = useSplitStore((s) => s.zoomedPaneByTab)
+  const syncMutedIds = useSplitStore((s) => s.syncMutedIds)
+  const toggleZoomPane = useSplitStore((s) => s.toggleZoomPane)
+  const toggleSyncMute = useSplitStore((s) => s.toggleSyncMute)
+  const closePane = useSplitStore((s) => s.closePane)
+  const largeLog = useSftpStore((s) => s.largeLog)
+  const sftpPanelOpen = useSftpStore((s) => s.open)
   const editing = useSftpStore((s) => s.editing)
   const editorTabActive = useSftpStore((s) => s.editorTabActive)
   const editorReadMs = useSftpStore((s) => s.editorReadMs)
@@ -204,6 +222,9 @@ export function MainWorkspace({
   const openingEditor = useSftpStore((s) => s.openingEditor)
   const cancelOpeningEditor = useSftpStore((s) => s.cancelOpeningEditor)
   const closeEditor = useSftpStore((s) => s.closeEditor)
+  const reloadEditor = useSftpStore((s) => s.reloadEditor)
+  const editorConflict = useSftpStore((s) => s.editorConflict)
+  const resolveEditorConflict = useSftpStore((s) => s.resolveEditorConflict)
   const saveEditor = useSftpStore((s) => s.saveEditor)
   const setEditorDirty = useSftpStore((s) => s.setEditorDirty)
   const confirmPendingEditorOpen = useSftpStore((s) => s.confirmPendingEditorOpen)
@@ -235,10 +256,14 @@ export function MainWorkspace({
    */
   const panes: {
     sessionId: string
+    ownerId: string
+    paneIndex: number
     rect: PaneRect
     visible: boolean
+    shown: boolean
     focused: boolean
     multi: boolean
+    zoomed: boolean
   }[] = []
   let activeOwnerId: string | null = null
   let activeTree: PaneNode | null = null
@@ -255,10 +280,25 @@ export function MainWorkspace({
     }
     const { rects } = layoutPaneTree(tree)
     const multi = rects.size > 1
-    for (const [sessionId, rect] of rects) {
+    const leaves = leafIds(tree)
+    const zoomedId = zoomedPaneByTab[s.id]
+    const zoomed =
+      multi && zoomedId !== undefined && zoomedId !== null && leaves.includes(zoomedId)
+    for (const [sessionId, originalRect] of rects.entries()) {
       // 会话已被关掉但树还没 reconcile：先留空，下一次 reconcile 会把它摘掉
       if (!byId.has(sessionId)) continue
-      panes.push({ sessionId, rect, visible, focused: sessionId === activeId, multi })
+      const isZoomTarget = zoomed && sessionId === zoomedId
+      panes.push({
+        sessionId,
+        ownerId: s.id,
+        paneIndex: Math.max(0, leaves.indexOf(sessionId)) + 1,
+        rect: isZoomTarget ? { x: 0, y: 0, w: 100, h: 100 } : originalRect,
+        visible,
+        shown: !zoomed || isZoomTarget,
+        focused: sessionId === activeId,
+        multi,
+        zoomed
+      })
     }
   }
   /*
@@ -269,6 +309,12 @@ export function MainWorkspace({
   const activeLayout = activeTree ? layoutPaneTree(activeTree) : null
   const activeMulti = activeLayout !== null && activeLayout.rects.size > 1
   const syncOn = activeOwnerId !== null && syncByTab[activeOwnerId] === true
+  const activeZoomed =
+    activeOwnerId !== null &&
+    activeTree !== null &&
+    zoomedPaneByTab[activeOwnerId] !== undefined &&
+    zoomedPaneByTab[activeOwnerId] !== null &&
+    leafIds(activeTree).includes(zoomedPaneByTab[activeOwnerId] as string)
 
   return (
     <main
@@ -297,7 +343,7 @@ export function MainWorkspace({
             }
           >
             <RemoteEditor
-              key={`${editing.sessionId}:${editing.path}`}
+              key={`${editing.sessionId}:${editing.path}:${editing.rev}`}
               path={editing.path}
               content={editing.content}
               encoding={editing.encoding}
@@ -313,10 +359,24 @@ export function MainWorkspace({
               pendingOpenPath={pendingEditorOpen?.path ?? null}
               onClose={closeEditor}
               onSave={(content, close) => saveEditor(content, { close })}
+              onReload={reloadEditor}
+              conflictOpen={
+                editorConflict?.sessionId === editing.sessionId &&
+                editorConflict.path === editing.path
+              }
+              onResolveConflict={(mode) => void resolveEditorConflict(mode)}
               onDirtyChange={setEditorDirty}
               onConfirmPendingOpen={() => void confirmPendingEditorOpen()}
               onCancelPendingOpen={cancelPendingEditorOpen}
             />
+          </Suspense>
+        </div>
+      )}
+
+      {largeLog && (
+        <div className="absolute inset-0 z-10 bg-app">
+          <Suspense fallback={<div className="h-full w-full bg-app" />}>
+            <LargeLogView />
           </Suspense>
         </div>
       )}
@@ -359,7 +419,7 @@ export function MainWorkspace({
                   data-pane-id={p.sessionId}
                   className="absolute p-[2px]"
                   style={{
-                    display: p.visible ? 'block' : 'none',
+                    display: p.visible && p.shown ? 'block' : 'none',
                     left: `${p.rect.x}%`,
                     top: `${p.rect.y}%`,
                     width: `${p.rect.w}%`,
@@ -368,24 +428,97 @@ export function MainWorkspace({
                 >
                   <div
                     className={cn(
-                      'relative h-full w-full overflow-hidden rounded',
+                      'relative flex h-full w-full flex-col overflow-hidden rounded',
                       // 焦点格描边：分屏之后「命令会落到哪一格」必须是看一眼就知道的
                       p.multi && p.focused && 'ring-1 ring-accent/45',
                       p.multi && !p.focused && 'ring-1 ring-edge/70'
                     )}
                   >
+                    {p.multi && (
+                      <div
+                        className={cn(
+                          'flex h-5 shrink-0 items-center gap-1 border-b border-t-2 bg-panel px-1.5 text-3xs',
+                          p.focused
+                            ? 'border-t-accent border-b-edge-soft text-ink-2'
+                            : 'border-t-transparent border-b-edge-soft text-ink-3'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'h-1.5 w-1.5 shrink-0 rounded-full',
+                            PANE_STATUS_DOT[s.status]
+                          )}
+                        />
+                        <span className="shrink-0 tabular-nums text-ink-3">#{p.paneIndex}</span>
+                        <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                        {syncOn && (
+                          <button
+                            type="button"
+                            className={cn(
+                              'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-colors duration-150 hover:bg-hover',
+                              syncMutedIds[p.sessionId] ? 'text-warning' : 'text-ink-3 hover:text-ink'
+                            )}
+                            title={
+                              syncMutedIds[p.sessionId]
+                                ? t('common.workspace.unmuteSync')
+                                : t('common.workspace.muteSync')
+                            }
+                            aria-label={
+                              syncMutedIds[p.sessionId]
+                                ? t('common.workspace.unmuteSync')
+                                : t('common.workspace.muteSync')
+                            }
+                            onClick={() => toggleSyncMute(p.sessionId)}
+                          >
+                            {syncMutedIds[p.sessionId] ? (
+                              <BellOff size={10} />
+                            ) : (
+                              <BellRing size={10} />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
+                          title={
+                            p.zoomed
+                              ? t('common.workspace.restorePane')
+                              : t('common.workspace.zoomPane')
+                          }
+                          aria-label={
+                            p.zoomed
+                              ? t('common.workspace.restorePane')
+                              : t('common.workspace.zoomPane')
+                          }
+                          onClick={() => toggleZoomPane(p.ownerId, p.sessionId)}
+                        >
+                          {p.zoomed ? <Minimize2 size={10} /> : <Maximize2 size={10} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
+                          title={t('common.workspace.closePane')}
+                          aria-label={t('common.workspace.closePane')}
+                          onClick={() => closePane(p.sessionId)}
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    )}
                     {/*
                       * fallback 用纯色铺满格子：不能白屏、不能有布局跳动，
                       * 也不能用 backdrop-filter（xterm 重绘时 Windows 会发虚）。
                       */}
-                    <Suspense fallback={<div className="h-full w-full bg-app" />}>
-                      <TerminalView session={s} active={p.focused} />
-                    </Suspense>
+                    <div className="min-h-0 flex-1">
+                      <Suspense fallback={<div className="h-full w-full bg-app" />}>
+                        <TerminalView session={s} active={p.focused} />
+                      </Suspense>
+                    </div>
                   </div>
                 </div>
               )
             })}
-            {activeOwnerId !== null && activeLayout
+            {activeOwnerId !== null && activeLayout && !activeZoomed
               ? activeLayout.dividers.map((d) => (
                   <SplitDivider key={d.id} divider={d} ownerId={activeOwnerId} containerRef={stageRef} />
                 ))
@@ -397,11 +530,18 @@ export function MainWorkspace({
       {/*
         * 慢速打开占位（>180ms 才出现）：小文件不会闪这一层。
         * 纯色底，不用 backdrop-filter；旧编辑器始终挂载，取消后直接回到原视图。
-        * z-40：必须盖住双栏文件管理面板与分屏同步条（都是 z-30），
-        * 但仍低于 ZMODEM 进度/确认（z-50/z-60）。
+        * 双栏文件管理面板打开时它是全宽 fixed z-30，遮罩同步扩到 panel-shell fixed
+        * inset-x-0 z-40 盖住全屏工作区（同时保留标题栏与状态栏），避免露半边本地栏；
+        * aria-busy="true" 跳过 .panel-shell 的 wall-in 进场动画，避免打开占位闪烁。
         */}
       {openingEditor?.slow && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-app">
+        <div
+          aria-busy="true"
+          className={cn(
+            'z-40 flex items-center justify-center bg-app',
+            sftpPanelOpen ? 'panel-shell fixed inset-x-0' : 'absolute inset-0'
+          )}
+        >
           <div className="flex w-[320px] max-w-[80vw] flex-col items-center gap-3 text-center">
             <Loader2 size={18} className="animate-spin text-accent" />
             <div

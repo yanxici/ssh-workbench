@@ -1,4 +1,20 @@
 export const zhFiles = {
+  'files.ui.filterPlaceholder': '按文件名过滤…',
+  'files.ui.filterClear': '清空过滤',
+  'files.ui.filterCount': '{shown}/{total}',
+  'files.ui.filterShown': '{count} 项',
+  'files.ui.filterNoMatch': '没有匹配的文件',
+  'files.ui.openWithLocal': '用本机程序打开',
+  'files.ui.dock.scanningDirs': '正在扫描目录…',
+  'files.ui.largeLog.title': '只读大日志模式（仅显示末尾窗口）',
+  'files.ui.largeLog.loadUp': '向上加载',
+  'files.ui.largeLog.head': '跳转头部',
+  'files.ui.largeLog.tail': '跳到末尾',
+  'files.ui.largeLog.follow': '实时追踪',
+  'files.ui.largeLog.download': '下载到本地',
+  'files.ui.largeLog.note': '大日志按 1MB 窗口读取；全文搜索请下载后使用本地日志索引',
+  'files.ui.largeLog.openFailed': '打开大日志失败',
+  'files.ui.largeLog.loadFailed': '加载大日志片段失败',
   'files.ui.title': '文件',
   'files.ui.managerTitle': '文件管理',
   'files.ui.close': '关闭',
@@ -136,6 +152,11 @@ export const zhFiles = {
 
   'files.ui.editor.bakPrefix': '保存时原文件自动备份为 ',
   'files.ui.editor.unsaved': '● 有未保存修改',
+  'files.ui.editor.conflictConfirm':
+    '远端文件已被其他程序修改，请选择覆盖、重新加载或取消。',
+  'files.ui.editor.conflictOverwrite': '强制覆盖（保留 .bak）',
+  'files.ui.editor.conflictReload': '放弃修改并重载',
+  'files.ui.editor.conflictCancel': '取消',
 
   'files.ui.uploadDlg.errList': '无法读取该目录，请检查路径或权限',
   'files.ui.uploadDlg.errEmpty': '请先选择或填写目标目录',
@@ -254,6 +275,22 @@ export const zhFiles = {
 } as const
 
 export const enFiles: Record<keyof typeof zhFiles, string> = {
+  'files.ui.filterPlaceholder': 'Filter by file name…',
+  'files.ui.filterClear': 'Clear filter',
+  'files.ui.filterCount': '{shown}/{total}',
+  'files.ui.filterShown': '{count} shown',
+  'files.ui.filterNoMatch': 'No matching files',
+  'files.ui.openWithLocal': 'Open with local app',
+  'files.ui.dock.scanningDirs': 'Scanning directories…',
+  'files.ui.largeLog.title': 'Read-only large log (tail window)',
+  'files.ui.largeLog.loadUp': 'Load up',
+  'files.ui.largeLog.head': 'Go to head',
+  'files.ui.largeLog.tail': 'Go to tail',
+  'files.ui.largeLog.follow': 'Tail follow',
+  'files.ui.largeLog.download': 'Download',
+  'files.ui.largeLog.note': 'Reads a 1MB window; download for full-text indexing',
+  'files.ui.largeLog.openFailed': 'Failed to open large log',
+  'files.ui.largeLog.loadFailed': 'Failed to load log window',
   'files.ui.title': 'Files',
   'files.ui.managerTitle': 'File Manager',
   'files.ui.close': 'Close',
@@ -392,6 +429,11 @@ export const enFiles: Record<keyof typeof zhFiles, string> = {
 
   'files.ui.editor.bakPrefix': 'Original backed up as ',
   'files.ui.editor.unsaved': '● Unsaved changes',
+  'files.ui.editor.conflictConfirm':
+    'The remote file changed. Choose overwrite, reload, or cancel.',
+  'files.ui.editor.conflictOverwrite': 'Overwrite (keep .bak)',
+  'files.ui.editor.conflictReload': 'Discard and reload',
+  'files.ui.editor.conflictCancel': 'Cancel',
 
   'files.ui.uploadDlg.errList': 'Cannot read directory; check path or permissions',
   'files.ui.uploadDlg.errEmpty': 'Please choose or enter a target directory',

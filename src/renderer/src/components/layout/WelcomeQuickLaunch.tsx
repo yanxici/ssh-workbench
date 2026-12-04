@@ -1,16 +1,35 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type * as React from 'react'
-import { Command, Plus, Radar, Usb } from 'lucide-react'
-import type { Connection } from '@shared/types'
+import {
+  ArrowRight,
+  Command,
+  FolderTree,
+  Loader2,
+  Pencil,
+  Plus,
+  Radar,
+  RotateCcw,
+  Terminal,
+  Trash2,
+  Usb
+} from 'lucide-react'
+import type { Connection, WorkspaceSnapshot } from '@shared/types'
 import { connectionAddress } from '@shared/serialDisplay'
 import { BrandMark } from '@/components/ui'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useDiscoveryStore } from '@/stores/discoveryStore'
 import { useSessionStore } from '@/stores/sessionStore'
+import { useLayoutStore } from '@/stores/layoutStore'
+import { useToastStore } from '@/stores/toastStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { useWorkspaceSnapshotStore } from '@/stores/workspaceSnapshotStore'
 import { useUiStore } from '@/stores/uiStore'
 import { useUpdateStore } from '@/stores/updateStore'
 import { useI18n } from '@/i18n'
 import { cn, formatRelativeTime } from '@/lib/utils'
+import { call } from '@/lib/ipc'
+import { isImeComposing } from '@/lib/ime'
+import { normalizeQuickConnect } from '@shared/quickConnect'
 
 /**
  * 空工作区的 Portix 快速启动页。
@@ -22,6 +41,7 @@ import { cn, formatRelativeTime } from '@/lib/utils'
  */
 
 const RECENT_LIMIT = 8
+const EMPTY_SNAPSHOTS: WorkspaceSnapshot[] = []
 
 export function WelcomeQuickLaunch({
   onNewConnection
@@ -34,6 +54,15 @@ export function WelcomeQuickLaunch({
   const openConnEditor = useUiStore((s) => s.openConnEditor)
   const openCommandCenter = useUiStore((s) => s.openCommandCenter)
   const version = useUpdateStore((s) => s.status?.currentVersion)
+  const [quickInput, setQuickInput] = useState('')
+  const [quickBusy, setQuickBusy] = useState(false)
+  const [renamingSnapshotId, setRenamingSnapshotId] = useState<string | null>(null)
+  const [snapshotRenameText, setSnapshotRenameText] = useState('')
+  const snapshots =
+    useSettingsStore((s) => s.settings.workspaceSnapshots) ?? EMPTY_SNAPSHOTS
+  const restoreSnapshot = useWorkspaceSnapshotStore((s) => s.restore)
+  const removeSnapshot = useWorkspaceSnapshotStore((s) => s.remove)
+  const renameSnapshot = useWorkspaceSnapshotStore((s) => s.rename)
 
   const recent = useMemo(
     () =>
@@ -64,6 +93,80 @@ export function WelcomeQuickLaunch({
     if (!discovery.panelOpen) discovery.togglePanel()
   }
 
+  const submitQuickConnect = async (): Promise<void> => {
+    const raw = quickInput.trim()
+    if (!raw || quickBusy) return
+    setQuickBusy(true)
+    try {
+      const parsed = await call(window.api.conn.parseSshCommand(normalizeQuickConnect(raw)), {
+        silent: true
+      })
+      if (!parsed?.ok || !parsed.host) {
+        useToastStore.getState().push({
+          kind: 'warning',
+          title: t('welcome.quickConnect.invalid'),
+          detail: t('welcome.quickConnect.hint')
+        })
+        return
+      }
+      const username = parsed.username || 'root'
+      const wantKey = parsed.privateKeyPath
+      const existing = useConnectionStore
+        .getState()
+        .connections.find(
+          (c) =>
+            c.kind !== 'serial' &&
+            c.host === parsed.host &&
+            c.port === (parsed.port ?? 22) &&
+            c.username === username &&
+            /*
+             * 用户显式带了 -i 私钥时，只有同一把私钥的既有连接才复用；
+             * 否则会拿旧的密码连接连过去，认证方式对不上，还可能连错身份。
+             */
+            (!wantKey || (c.authType === 'privateKey' && c.privateKeyPath === wantKey))
+        )
+      if (existing) {
+        setQuickInput('')
+        openSession({
+          id: existing.id,
+          name: existing.name,
+          host: existing.host,
+          username: existing.username,
+          kind: existing.kind,
+          serial: existing.serial
+        })
+        return
+      }
+      const saved = await useConnectionStore.getState().save({
+        name: `${username}@${parsed.host}`,
+        host: parsed.host,
+        port: parsed.port ?? 22,
+        username,
+        authType: parsed.privateKeyPath ? 'privateKey' : 'password',
+        privateKeyPath: parsed.privateKeyPath,
+        group: '',
+        tags: []
+      })
+      if (!saved) return
+      setQuickInput('')
+      openSession({
+        id: saved.id,
+        name: saved.name,
+        host: saved.host,
+        username: saved.username,
+        kind: saved.kind,
+        serial: saved.serial
+      })
+    } finally {
+      setQuickBusy(false)
+    }
+  }
+
+  const openFilesFor = (c: Connection): void => {
+    launch(c)
+    useLayoutStore.getState().setActivityView('files')
+  }
+
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto px-6 py-10">
       <div className="w-full max-w-[660px]">
@@ -83,6 +186,34 @@ export function WelcomeQuickLaunch({
             </div>
             <div className="mt-0.5 truncate text-xs text-ink-3">{t('welcome.subtitle')}</div>
           </div>
+        </div>
+
+        {/* Quick Connect: paste user@host / host:port / ssh command */}
+        <div className="mt-5 flex items-center gap-1.5 rounded-lg border border-edge bg-panel p-1.5 shadow-card">
+          <Terminal size={14} className="ml-1 shrink-0 text-ink-3" />
+          <input
+            value={quickInput}
+            placeholder={t('welcome.quickConnect.placeholder')}
+            className="h-7 min-w-0 flex-1 bg-transparent px-1 text-xs text-ink outline-none placeholder:text-ink-3"
+            onChange={(e) => setQuickInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void submitQuickConnect()
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-on-accent transition-colors duration-150 hover:bg-accent/90 disabled:opacity-50"
+            title={t('welcome.quickConnect.connect')}
+            aria-label={t('welcome.quickConnect.connect')}
+            disabled={quickBusy || quickInput.trim().length === 0}
+            onClick={() => void submitQuickConnect()}
+          >
+            {quickBusy ? <Loader2 size={13} className="animate-spin" /> : <ArrowRight size={13} />}
+          </button>
         </div>
 
         {/* Quick launch cards */}
@@ -173,12 +304,21 @@ export function WelcomeQuickLaunch({
           ) : (
             <div className="mt-2 flex flex-col rounded-lg border border-edge bg-panel p-1.5 shadow-card">
               {recent.map((c) => (
-                <button
+                <div
                   key={c.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   title={connectionAddress(c)}
                   onClick={() => launch(c)}
-                  className="group flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-150 hover:bg-hover"
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return
+                    if (isImeComposing(e)) return
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      launch(c)
+                    }
+                  }}
+                  className="group flex h-9 w-full cursor-default items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:bg-hover"
                 >
                   <span
                     className={cn(
@@ -199,10 +339,123 @@ export function WelcomeQuickLaunch({
                   <span className="hidden w-12 shrink-0 text-right text-3xs tabular-nums text-ink-3/70 sm:inline">
                     {formatRelativeTime(c.lastUsedAt)}
                   </span>
-                  <span className="w-8 shrink-0 text-right text-3xs font-medium text-accent opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                    {t('welcome.connect')}
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-150 hover:bg-app hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
+                      title={t('welcome.recent.openTerminal')}
+                      aria-label={t('welcome.recent.openTerminal')}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        launch(c)
+                      }}
+                    >
+                      <Terminal size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-150 hover:bg-app hover:text-accent disabled:cursor-not-allowed disabled:opacity-30 group-hover:opacity-100 focus-visible:opacity-100"
+                      title={t('welcome.recent.openFiles')}
+                      aria-label={t('welcome.recent.openFiles')}
+                      disabled={c.kind === 'serial'}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        openFilesFor(c)
+                      }}
+                    >
+                      <FolderTree size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-150 hover:bg-app hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
+                      title={t('welcome.recent.edit')}
+                      aria-label={t('welcome.recent.edit')}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        openConnEditor(c)
+                      }}
+                    >
+                      <Pencil size={11} />
+                    </button>
                   </span>
-                </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Workspace snapshots */}
+        <div className="mt-7">
+          <div className="flex items-baseline justify-between">
+            <span className="text-2xs font-semibold tracking-wide text-ink-3">
+              {t('welcome.snapshot.title')}
+            </span>
+            <span className="font-mono text-3xs tabular-nums text-ink-3/70">
+              {snapshots.length}
+            </span>
+          </div>
+          {snapshots.length > 0 && (
+            <div className="mt-2 flex flex-col rounded-lg border border-edge bg-panel p-1.5 shadow-card">
+              {snapshots.map((snap) => (
+                <div
+                  key={snap.id}
+                  className="group flex h-8 items-center gap-2 rounded-md px-2 text-xs hover:bg-hover"
+                >
+                  {renamingSnapshotId === snap.id ? (
+                    <input
+                      autoFocus
+                      value={snapshotRenameText}
+                      className="input h-6 min-w-0 flex-1 text-xs"
+                      onChange={(e) => setSnapshotRenameText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (isImeComposing(e)) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void renameSnapshot(snap.id, snapshotRenameText)
+                          setRenamingSnapshotId(null)
+                        } else if (e.key === 'Escape') {
+                          setRenamingSnapshotId(null)
+                        }
+                      }}
+                      onBlur={() => setRenamingSnapshotId(null)}
+                    />
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate text-ink">{snap.name}</span>
+                  )}
+                  <span className="shrink-0 text-3xs tabular-nums text-ink-3">
+                    {t('welcome.snapshot.connections', { count: snap.connectionIds.length })}
+                  </span>
+                  <button
+                    type="button"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-app hover:text-accent"
+                    title={t('welcome.snapshot.restore')}
+                    onClick={() => void restoreSnapshot(snap.id)}
+                  >
+                    <RotateCcw size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-app hover:text-accent"
+                    title={t('welcome.snapshot.rename')}
+                    onClick={() => {
+                      setRenamingSnapshotId(snap.id)
+                      setSnapshotRenameText(snap.name)
+                    }}
+                  >
+                    <Pencil size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-app hover:text-danger"
+                    title={t('welcome.snapshot.remove')}
+                    onClick={() => void removeSnapshot(snap.id)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
               ))}
             </div>
           )}

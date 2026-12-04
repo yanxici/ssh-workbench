@@ -168,6 +168,10 @@ const NEEDS_TSC = new Set([
 /** --changed 模式下始终必跑的超快核心静态守卫（总耗时 < 1.5s） */
 const CORE_FAST_GUARDS = [
   'verify-repo-line.cjs',
+  'verify-batch-a-ui.cjs',
+  'verify-batch-b-ui.cjs',
+  'verify-batch-c-ui.cjs',
+  'verify-batch-runtime.cjs',
   'verify-cross-stack-compat.cjs',
   'verify-i18n.cjs',
   'verify-privacy.cjs',

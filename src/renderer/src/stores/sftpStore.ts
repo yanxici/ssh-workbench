@@ -37,6 +37,21 @@ const notifiedTasks = new Set<string>()
  * 用户需要看到明确的进行中信号和取消入口。
  */
 export const OPEN_EDITOR_SLOW_MS = 180
+export const MAX_EDITOR_TABS = 5
+const LARGE_LOG_LIMIT = 32 * 1024 * 1024
+const LARGE_LOG_WINDOW = 1024 * 1024
+const LARGE_LOG_BUFFER_MAX = 8 * 1024 * 1024
+let largeLogTailBusy = false
+
+export interface EditorTabMeta {
+  sessionId: string
+  path: string
+}
+
+function upsertEditorTab(list: EditorTabMeta[], tab: EditorTabMeta): EditorTabMeta[] {
+  const without = list.filter((x) => !(x.sessionId === tab.sessionId && x.path === tab.path))
+  return [...without, tab].slice(-MAX_EDITOR_TABS)
+}
 
 /**
  * 同一时刻只可能有一个 openEditor 在等，所以用单例定时器。
@@ -184,16 +199,41 @@ interface SftpState {
     content: string
     encoding: TextEncoding
     size: number
+    mtime?: number
     received: number
     loading: boolean
     streamId: string | null
     readMode?: RemoteTextReadMode
     fallbackReason?: string
+    /** 每次重新读取递增，供编辑器 key 强制重建文档 */
+    rev: number
+  } | null
+  /** 已打开的文件标签（最多 5 个；真正的内容仍由当前活动编辑器持有） */
+  editorTabs: EditorTabMeta[]
+  /** 超过 32MB 的只读大日志窗口 */
+  largeLog: {
+    sessionId: string
+    path: string
+    content: string
+    encoding: TextEncoding
+    offset: number
+    size: number
+    mtime: number
+    loading: boolean
+    following: boolean
   } | null
   /** 编辑器文件标签是否在前台；切回终端时编辑器保持挂载，未保存内容不丢 */
   editorTabActive: boolean
   /** 编辑器脏状态镜像，供标题栏文件标签显示圆点 */
   editorDirty: boolean
+  /** 保存前检测到远端变更时的三态确认 */
+  editorConflict: {
+    sessionId: string
+    path: string
+    content: string
+    encoding: TextEncoding
+    close: boolean
+  } | null
   /** 最近一次打开文件在渲染层看到的耗时（含主进程读取与 IPC） */
   editorReadMs: number
   /** 标题栏关闭按钮 -> 编辑器内部的关闭确认；0 为初始值 */
@@ -231,6 +271,10 @@ interface SftpState {
   /** 文件树刷新版本号（bump 后所有已挂载的树层级重新加载自身目录） */
   treeVersion: number
   bumpTree: () => void
+  /** 终端右键「在文件面板定位」的一次性请求 */
+  revealRequest: { sessionId: string; path: string; token: number } | null
+  revealInFiles: (sessionId: string, path: string) => void
+  clearRevealRequest: () => void
 
   openFor: (sessionId: string, title: string) => Promise<void>
   close: () => void
@@ -332,7 +376,18 @@ interface SftpState {
 
   openEditor: (sessionId: string | null, path: string, force?: boolean) => Promise<void>
   closeEditor: () => void
-  saveEditor: (content: string, opts?: { close?: boolean }) => Promise<boolean>
+  removeEditorTab: (sessionId: string, path: string) => void
+  reloadEditor: () => void
+  openLargeLog: (sessionId: string, path: string, seq?: number) => Promise<void>
+  loadLargeLog: (mode: 'up' | 'head' | 'tail') => Promise<void>
+  appendLargeLogTail: () => Promise<void>
+  setLargeLogFollowing: (following: boolean) => void
+  closeLargeLog: () => void
+  saveEditor: (
+    content: string,
+    opts?: { close?: boolean; force?: boolean }
+  ) => Promise<boolean>
+  resolveEditorConflict: (mode: 'overwrite' | 'reload' | 'cancel') => Promise<void>
   setEditorTabActive: (active: boolean) => void
   setEditorDirty: (dirty: boolean) => void
   requestCloseEditor: () => void
@@ -377,14 +432,18 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   dockCollapsed: false,
   dockClosed: false,
   editing: null,
+  editorTabs: [],
+  largeLog: null,
   editorTabActive: false,
   editorDirty: false,
+  editorConflict: null,
   editorReadMs: 0,
   editorCloseRequest: 0,
   pendingEditorOpen: null,
   openingEditor: null,
   busyPaths: [],
   treeVersion: 0,
+  revealRequest: null,
 
   uploadRequest: null,
 
@@ -416,6 +475,9 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   },
 
   bumpTree: () => set((s) => ({ treeVersion: s.treeVersion + 1 })),
+  revealInFiles: (sessionId, path) =>
+    set({ revealRequest: { sessionId, path, token: Date.now() } }),
+  clearRevealRequest: () => set({ revealRequest: null }),
 
   /* ---------------- 开关 ---------------- */
 
@@ -802,7 +864,7 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
      * 否则用户双击同一个文件（或从两个入口各点一次）就会把未保存内容
      * 替换成远端旧版本 —— 看起来像「编辑器自己回滚了」。
      */
-    if (current && current.sessionId === sessionId && current.path === path) {
+    if (!force && current && current.sessionId === sessionId && current.path === path) {
       // 用户又点了当前文件，隐含「我还在这个文件上」——挂起的其他文件请求作废
       set({ editorTabActive: true, open: false, pendingEditorOpen: null })
       return
@@ -826,6 +888,11 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       })
       return
     }
+    /*
+     * 先占住序号与 openingEditor，再发 stat。
+     * 之前 stat 排在锁前面：慢链路双击大文件会并发两轮 stat + openLargeLog；
+     * 先点慢大文件再点快小文件时，大文件的 stat 晚归还会把刚打开的小文件盖掉。
+     */
     const seq = get().openEditorSeq + 1
     clearOpeningEditorTimer()
     /*
@@ -845,6 +912,15 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       )
     }, OPEN_EDITOR_SLOW_MS)
     try {
+      if (typeof window.api.sftp.stat === 'function') {
+        const fileStat = await call(window.api.sftp.stat(sessionId, path), { silent: true })
+        // stat 回来时若已被更晚的点击接管，交给新调用，绝不覆盖
+        if (get().openEditorSeq !== seq) return
+        if (fileStat && fileStat.size > LARGE_LOG_LIMIT) {
+          await get().openLargeLog(sessionId, path, seq)
+          return
+        }
+      }
       const read = await call(window.api.sftp.beginReadText(sessionId, path), {
         errorTitle: tNow('files.ui.err.openFile')
       })
@@ -866,14 +942,18 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
             content: read.content,
             encoding: read.encoding,
             size: read.size,
+            mtime: read.mtime,
             received: read.received,
             loading: !read.done,
             streamId: read.streamId,
             readMode: read.mode,
-            fallbackReason: read.fallbackReason
+            fallbackReason: read.fallbackReason,
+            rev: seq
           },
+          editorTabs: upsertEditorTab(get().editorTabs, { sessionId, path }),
           editorTabActive: true,
           editorDirty: false,
+          editorConflict: null,
           editorReadMs: Math.round(performance.now() - readStartedAt),
           // 编辑器是主工作区的文件标签页，文件管理面板让位，不再压在终端上面
           open: false
@@ -898,18 +978,167 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   },
 
   closeEditor: () => {
-    const streamId = get().editing?.streamId
+    const current = get().editing
+    const streamId = current?.streamId
     if (streamId) void call(window.api.sftp.cancelReadText(streamId), { silent: true })
     clearOpeningEditorTimer()
     set((s) => ({
       openEditorSeq: s.openEditorSeq + 1,
       editing: null,
+      editorTabs: current
+        ? s.editorTabs.filter(
+            (x) => !(x.sessionId === current.sessionId && x.path === current.path)
+          )
+        : s.editorTabs,
       editorTabActive: false,
       editorDirty: false,
+      editorConflict: null,
       pendingEditorOpen: null,
       openingEditor: null
     }))
   },
+
+  removeEditorTab: (sessionId, path) => {
+    const current = get().editing
+    if (current?.sessionId === sessionId && current.path === path) {
+      get().closeEditor()
+      return
+    }
+    set((s) => ({
+      editorTabs: s.editorTabs.filter((x) => !(x.sessionId === sessionId && x.path === path))
+    }))
+  },
+
+  reloadEditor: () => {
+    const current = get().editing
+    if (!current) return
+    if (get().editorDirty) {
+      set({
+        editorTabActive: true,
+        pendingEditorOpen: { sessionId: current.sessionId, path: current.path }
+      })
+      return
+    }
+    void get().openEditor(current.sessionId, current.path, true)
+  },
+
+  openLargeLog: async (sessionId, path, seq) => {
+    const st = await call(window.api.sftp.stat(sessionId, path), {
+      errorTitle: tNow('files.ui.largeLog.openFailed')
+    })
+    if (!st) return
+    // 被更晚的一次打开接管：丢弃本次，避免大文件晚归覆盖刚打开的小文件编辑器
+    if (seq !== undefined && get().openEditorSeq !== seq) return
+    const offset = Math.max(0, st.size - LARGE_LOG_WINDOW)
+    const range = await call(
+      window.api.sftp.readRange(sessionId, path, offset, LARGE_LOG_WINDOW),
+      { errorTitle: tNow('files.ui.largeLog.openFailed') }
+    )
+    if (!range) return
+    if (seq !== undefined && get().openEditorSeq !== seq) return
+    set({
+      largeLog: {
+        sessionId,
+        path,
+        content: range.content,
+        encoding: range.encoding,
+        offset: range.offset,
+        size: range.size,
+        mtime: range.mtime,
+        loading: false,
+        following: false
+      },
+      open: false
+    })
+  },
+
+  loadLargeLog: async (mode) => {
+    const current = get().largeLog
+    if (!current || current.loading) return
+    const offset =
+      mode === 'head'
+        ? 0
+        : mode === 'tail'
+          ? Math.max(0, current.size - LARGE_LOG_WINDOW)
+          : Math.max(0, current.offset - LARGE_LOG_WINDOW)
+    if (mode === 'up' && current.offset === 0) return
+    const length =
+      mode === 'up'
+        ? Math.min(LARGE_LOG_WINDOW, current.offset)
+        : LARGE_LOG_WINDOW
+    set({ largeLog: { ...current, loading: true } })
+    const range = await call(
+      window.api.sftp.readRange(current.sessionId, current.path, offset, length),
+      { errorTitle: tNow('files.ui.largeLog.loadFailed') }
+    )
+    if (!range) {
+      set((s) =>
+        s.largeLog && s.largeLog.path === current.path && s.largeLog.sessionId === current.sessionId
+          ? { largeLog: { ...s.largeLog, loading: false } }
+          : s
+      )
+      return
+    }
+    set((s) =>
+      s.largeLog &&
+      s.largeLog.sessionId === current.sessionId &&
+      s.largeLog.path === current.path
+        ? {
+            largeLog: {
+              ...s.largeLog,
+              content:
+                mode === 'up'
+                  ? (range.content + s.largeLog.content).slice(0, LARGE_LOG_BUFFER_MAX)
+                  : range.content,
+              offset: range.offset,
+              size: range.size,
+              mtime: range.mtime,
+              loading: false
+            }
+          }
+        : s
+    )
+  },
+
+  appendLargeLogTail: async () => {
+    const current = get().largeLog
+    if (!current || current.loading || largeLogTailBusy) return
+    largeLogTailBusy = true
+    try {
+      const st = await call(window.api.sftp.stat(current.sessionId, current.path), {
+        silent: true
+      })
+      if (!st || (st.size === current.size && st.mtime === current.mtime)) return
+      const start = Math.max(0, st.size - LARGE_LOG_WINDOW)
+      const range = await call(
+        window.api.sftp.readRange(current.sessionId, current.path, start, LARGE_LOG_WINDOW),
+        { silent: true }
+      )
+      if (!range) return
+      set((s) =>
+        s.largeLog &&
+        s.largeLog.sessionId === current.sessionId &&
+        s.largeLog.path === current.path
+          ? {
+              largeLog: {
+                ...s.largeLog,
+                content: range.content,
+                offset: range.offset,
+                size: range.size,
+                mtime: range.mtime
+              }
+            }
+          : s
+      )
+    } finally {
+      largeLogTailBusy = false
+    }
+  },
+
+  setLargeLogFollowing: (following) =>
+    set((s) => (s.largeLog ? { largeLog: { ...s.largeLog, following } } : s)),
+
+  closeLargeLog: () => set({ largeLog: null }),
 
   setEditorTabActive: (active) => set({ editorTabActive: active }),
 
@@ -951,11 +1180,35 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       })
       return false
     }
+    if (!opts?.force && editing.mtime !== undefined) {
+      const remoteStat = await call(window.api.sftp.stat(sessionId, editing.path), {
+        silent: true
+      })
+      if (
+        remoteStat &&
+        (remoteStat.mtime !== editing.mtime || remoteStat.size !== editing.size)
+      ) {
+        set({
+          editorConflict: {
+            sessionId,
+            path: editing.path,
+            content,
+            encoding: editing.encoding,
+            close: opts?.close === true
+          }
+        })
+        return false
+      }
+    }
     const done = await call(
       window.api.sftp.writeText(sessionId, editing.path, content, editing.encoding),
       { errorTitle: tNow('files.ui.err.save') }
     )
     if (done === null) return false
+    set({ editorConflict: null })
+    const savedStat = await call(window.api.sftp.stat(sessionId, editing.path), {
+      silent: true
+    })
     useToastStore.getState().push({
       kind: 'success',
       title: tNow('files.ui.toast.savedRemote'),
@@ -967,6 +1220,9 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       }
       set({
         editing: null,
+        editorTabs: get().editorTabs.filter(
+          (x) => !(x.sessionId === editing.sessionId && x.path === editing.path)
+        ),
         editorTabActive: false,
         editorDirty: false,
         pendingEditorOpen: null
@@ -977,7 +1233,18 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
        * 这里只需要清脏标记。否则 20MB 文本会在 store 和编辑器里各留一份，
        * 保存一次就多一次无谓的大字符串复制。
        */
-      set({ editorDirty: false })
+      set((s) =>
+        s.editing &&
+        s.editing.sessionId === editing.sessionId &&
+        s.editing.path === editing.path
+          ? {
+              editorDirty: false,
+              editing: savedStat
+                ? { ...s.editing, size: savedStat.size, mtime: savedStat.mtime }
+                : s.editing
+            }
+          : { editorDirty: false }
+      )
     }
     /*
      * 作废的是**父目录**的缓存，不是文件本身。
@@ -988,6 +1255,25 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
     get().bumpTree()
     await get().refreshRemote()
     return true
+  },
+
+  resolveEditorConflict: async (mode) => {
+    const conflict = get().editorConflict
+    if (!conflict) return
+    if (mode === 'cancel') {
+      set({ editorConflict: null })
+      return
+    }
+    if (mode === 'reload') {
+      set({ editorConflict: null })
+      await get().openEditor(conflict.sessionId, conflict.path, true)
+      return
+    }
+    set({ editorConflict: null })
+    await get().saveEditor(conflict.content, {
+      close: conflict.close,
+      force: true
+    })
   },
 
   /* ---------------- 远程操作 ---------------- */
@@ -1129,4 +1415,28 @@ onSessionClosed((sessionId) => {
       busyPaths: s.busyPaths.filter((key) => !key.startsWith(prefix))
     }))
   }
+  /*
+   * 同时清掉属于该会话的编辑器/大日志/定位/冲突残留。
+   * 会话关掉后这些数据既读不回来，也会让标签栏留下点击即报错的死标签；
+   * 大日志的 Tail Follow 定时器还会一直对着已关闭会话轮询 stat。
+   * 有未保存修改的当前文档保留，避免关会话顺手把用户改动丢了。
+   */
+  useSftpStore.setState((s) => {
+    const dirtyTab =
+      s.editorDirty && s.editing?.sessionId === sessionId ? s.editing.path : null
+    const next: Partial<SftpState> = {}
+    if (s.largeLog?.sessionId === sessionId) next.largeLog = null
+    if (s.revealRequest?.sessionId === sessionId) next.revealRequest = null
+    if (s.editorConflict?.sessionId === sessionId) next.editorConflict = null
+    const filteredTabs = s.editorTabs.filter(
+      (t) => t.sessionId !== sessionId || t.path === dirtyTab
+    )
+    if (filteredTabs.length !== s.editorTabs.length) next.editorTabs = filteredTabs
+    if (s.editing?.sessionId === sessionId && !s.editorDirty) {
+      next.editing = null
+      next.editorTabActive = false
+      next.pendingEditorOpen = null
+    }
+    return next
+  })
 })

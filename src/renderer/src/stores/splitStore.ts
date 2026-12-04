@@ -43,6 +43,10 @@ interface SplitState {
    * 「敲字进了四台机器」的惊喜。
    */
   syncByTab: Record<string, boolean>
+  /** 临时最大化的窗格：owner sessionId -> 被放大的 sessionId（不持久化） */
+  zoomedPaneByTab: Record<string, string | null>
+  /** 同步输入临时静音：sessionId -> 是否跳过广播（不持久化） */
+  syncMutedIds: Record<string, boolean>
   /**
    * 正在拖分隔条。TerminalView 的 fit 会查这个开关直接跳过 ——
    * 拖动期间每帧 fit 会让 xterm 重排整屏，画面抖得没法用。
@@ -61,6 +65,10 @@ interface SplitState {
   toggleSync: (ownerId: string) => void
   /** 关掉某标签的同步输入（关分屏 / 关标签时自动调用） */
   clearSync: (ownerId: string) => void
+  /** 临时把某一格铺满舞台；再次调用同一格还原 */
+  toggleZoomPane: (ownerId: string, sessionId: string) => void
+  /** 同步广播时临时跳过某一格 */
+  toggleSyncMute: (sessionId: string) => void
   /** 会话列表变了之后清掉指向已消失会话的格子 */
   reconcile: () => void
   /** 从持久化结构恢复某标签的分屏（由 App 在会话连上后调用） */
@@ -166,6 +174,8 @@ function persist(trees: Record<string, PaneNode>): void {
 export const useSplitStore = create<SplitState>()((set, get) => ({
   trees: {},
   syncByTab: {},
+  zoomedPaneByTab: {},
+  syncMutedIds: {},
   draggingSplit: false,
   refitTick: 0,
 
@@ -194,7 +204,11 @@ export const useSplitStore = create<SplitState>()((set, get) => ({
     })
     const out = { ...trees, [ownerId]: next }
     reindex(out)
-    set({ trees: out })
+    set((s) => {
+      const zoomedPaneByTab = { ...s.zoomedPaneByTab }
+      delete zoomedPaneByTab[ownerId]
+      return { trees: out, zoomedPaneByTab }
+    })
     persist(out)
     return newId
   },
@@ -237,7 +251,14 @@ export const useSplitStore = create<SplitState>()((set, get) => ({
      * 焦点落在一个已经不存在的窗格上，下一次分屏会按错的 owner 建树。
      */
     reindex(out)
-    set({ trees: out })
+    set((s) => {
+      const zoomedPaneByTab = { ...s.zoomedPaneByTab }
+      const zoomed = zoomedPaneByTab[ownerId]
+      if (!next || !zoomed || !leafIds(next).includes(zoomed)) delete zoomedPaneByTab[ownerId]
+      const syncMutedIds = { ...s.syncMutedIds }
+      delete syncMutedIds[sessionId]
+      return { trees: out, zoomedPaneByTab, syncMutedIds }
+    })
     persist(out)
     // 焦点接管：关掉的那格如果是焦点，交给剩下的第一格
     if (wasActive && next) {
@@ -268,7 +289,13 @@ export const useSplitStore = create<SplitState>()((set, get) => ({
     delete out[ownerId]
     reindex(out)
     get().clearSync(ownerId)
-    set({ trees: out })
+    set((s) => {
+      const zoomedPaneByTab = { ...s.zoomedPaneByTab }
+      delete zoomedPaneByTab[ownerId]
+      const syncMutedIds = { ...s.syncMutedIds }
+      for (const id of ids) delete syncMutedIds[id]
+      return { trees: out, zoomedPaneByTab, syncMutedIds }
+    })
     // 每个 shell 都要单独 session.close，一次性从 sessions 里抹掉会漏掉主进程侧
     for (const id of ids) useSessionStore.getState().close(id)
     persist(out)
@@ -318,6 +345,28 @@ export const useSplitStore = create<SplitState>()((set, get) => ({
     set({ syncByTab: next })
   },
 
+  toggleZoomPane: (ownerId, sessionId) => {
+    const { trees, zoomedPaneByTab } = get()
+    const node = trees[ownerId]
+    if (!node || isLeaf(node) || !leafIds(node).includes(sessionId)) return
+    const next = { ...zoomedPaneByTab }
+    if (next[ownerId] === sessionId) {
+      delete next[ownerId]
+    } else {
+      next[ownerId] = sessionId
+      useSessionStore.getState().setActive(sessionId)
+    }
+    set({ zoomedPaneByTab: next, refitTick: get().refitTick + 1 })
+  },
+
+  toggleSyncMute: (sessionId) => {
+    const { syncMutedIds } = get()
+    const next = { ...syncMutedIds }
+    if (next[sessionId]) delete next[sessionId]
+    else next[sessionId] = true
+    set({ syncMutedIds: next })
+  },
+
   reconcile: () => {
     const { trees } = get()
     const alive = new Set(useSessionStore.getState().sessions.map((s) => s.id))
@@ -349,7 +398,19 @@ export const useSplitStore = create<SplitState>()((set, get) => ({
     }
     if (!changed) return
     reindex(out)
-    set({ trees: out })
+    set((s) => {
+      const zoomedPaneByTab = { ...s.zoomedPaneByTab }
+      for (const [ownerId, sessionId] of Object.entries(zoomedPaneByTab)) {
+        if (!sessionId) continue
+        const tree = out[ownerId]
+        if (!tree || !leafIds(tree).includes(sessionId)) delete zoomedPaneByTab[ownerId]
+      }
+      const syncMutedIds = { ...s.syncMutedIds }
+      for (const id of Object.keys(syncMutedIds)) {
+        if (!alive.has(id)) delete syncMutedIds[id]
+      }
+      return { trees: out, zoomedPaneByTab, syncMutedIds }
+    })
   },
 
   restoreFor: (sessionId) => {

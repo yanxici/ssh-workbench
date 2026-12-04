@@ -55,7 +55,9 @@ import { layoutPaneTree, leafIds, neighbor } from '@/lib/paneTree'
 import { paneOwnerOf, isNestedPane } from '@/lib/paneRegistry'
 import { shouldMarkUnread } from '@/lib/tabUnread'
 import { pushSessionData, setSessionDataSink } from '@/lib/sessionDataBus'
+import { stampSerialChunk, useSerialMonitorStore } from '@/stores/serialMonitorStore'
 import { prefetchTerminalChunkIdle } from '@/lib/terminalChunk'
+import { onSessionClosed } from '@/lib/sessionLifecycle'
 
 /**
  * 重量级功能面板改为按需加载。
@@ -178,6 +180,14 @@ export function App(): React.JSX.Element {
   const [dragOverTerminal, setDragOverTerminal] = useState(false)
   /** 拖拽期间记录命令 id：dragOver 阶段会清空 dataTransfer，drop 时只能靠它兜底 */
   const dragCommandIdRef = useRef<string | null>(null)
+  const reconnectDividerPendingRef = useRef(new Set<string>())
+  useEffect(
+    () =>
+      onSessionClosed((sessionId) => {
+        reconnectDividerPendingRef.current.delete(sessionId)
+      }),
+    []
+  )
 
   const openCommandEditor = (initial: Command | null, presetGroup?: string): void => {
     setEditingCmd(initial)
@@ -441,9 +451,28 @@ export function App(): React.JSX.Element {
        * 有界 FIFO，等 registry.set 完成后再按序排空。
        * 这样「字节先到、终端后到」不再静默丢失。
        */
-      pushSessionData(sessionId, { data })
+      const serialSession = useSessionStore.getState().sessions.find((s) => s.id === sessionId)
+      let outgoing = data
+      if (serialSession?.kind === 'serial') {
+        useSerialMonitorStore.getState().recordData(sessionId, data)
+        if (useSerialMonitorStore.getState().timestampById[sessionId]) {
+          outgoing = stampSerialChunk(sessionId, data)
+        }
+      }
+      pushSessionData(sessionId, { data: outgoing })
     })
     const offStatus = window.api.on.sessionStatus(({ sessionId, status, error, phase }) => {
+      if (status === 'disconnected' || status === 'error') {
+        reconnectDividerPendingRef.current.add(sessionId)
+      } else if (status === 'connected' && reconnectDividerPendingRef.current.has(sessionId)) {
+        reconnectDividerPendingRef.current.delete(sessionId)
+        const stamp = new Date().toTimeString().slice(0, 8)
+        terminalRegistry
+          .get(sessionId)
+          ?.term.write(
+            `\r\n\x1b[90m── ${stamp} ${tNow('term.session.reconnectedDivider')} ──\x1b[0m\r\n`
+          )
+      }
       useSessionStore.getState().updateStatus(sessionId, status, error, phase)
       /*
        * 断开时清掉该会话的染色。
@@ -775,7 +804,10 @@ export function App(): React.JSX.Element {
   ): void => openConnEditor(initial, preset)
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-app text-ink-2">
+    <div
+      data-density={settings.uiDensity ?? 'compact'}
+      className="flex h-screen w-screen flex-col overflow-hidden bg-app text-ink-2"
+    >
       {/*
         * ================= 顶部标题栏（36px，中性仪器底） =================
         */}

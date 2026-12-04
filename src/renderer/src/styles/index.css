@@ -711,3 +711,37 @@
 .xterm .xterm-viewport {
   background-color: transparent !important;
 }
+
+/*
+ * 列表密度：只放大连接行与文件行。
+ * compact 不写任何覆盖，保持所有既有行高；standard 才加高，避免影响单格终端。
+ */
+[data-density='standard'] .conn-row-cv,
+[data-density='standard'] .conn-row-token {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+[data-density='standard'] .file-row-cv,
+[data-density='standard'] .density-file-row {
+  height: 1.75rem;
+}
+
+/* 小配置文件轻量语法着色（仅 <2 MB，viewport 级装饰） */
+.cm-syn-comment {
+  color: rgb(var(--c-ink-3));
+  font-style: italic;
+}
+
+.cm-syn-string {
+  color: rgb(var(--c-success));
+}
+
+.cm-syn-number {
+  color: rgb(var(--c-warning));
+}
+
+.cm-syn-keyword {
+  color: rgb(var(--c-accent));
+  font-weight: 600;
+}

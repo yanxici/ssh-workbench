@@ -18,6 +18,7 @@ const FALLBACK: AppSettings = {
     scrollback: 3000
   },
   commandPanelPosition: 'right',
+  uiDensity: 'compact',
   latencyProbe: true,
   /* 空串 = 用系统「下载」文件夹（主进程 SFTP_DOWNLOADS_DIR 负责回退） */
   downloadDir: '',
