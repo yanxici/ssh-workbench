@@ -21,6 +21,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
 const net = require('node:net')
+const { ANTI_OCCLUSION_ARGS } = require('./lib/cdp-ready.cjs')
 
 const ROOT_DIR = path.resolve(__dirname, '..')
 const TMP = process.env.TEMP || '.'
@@ -498,6 +499,7 @@ async function main() {
     `--user-data-dir=${USERDATA}`,
     `--remote-debugging-port=${APP_PORT}`,
     `--inspect=${MAIN_PORT}`,
+    ...ANTI_OCCLUSION_ARGS,
     '--disable-gpu',
     '--no-sandbox'
   ]

@@ -13,6 +13,7 @@ import {
 } from '../native'
 import type { GzipDecoder } from '../native'
 import type { StreamTextDecoder } from './textEncoding'
+import { readTextRange } from './textRange'
 import type {
   RemoteFile,
   RemoteText,
@@ -36,6 +37,7 @@ import {
   shellListMany,
   shellMkdir,
   shellReadText,
+  shellReadRange,
   shellRemove,
   shellRename,
   safeRelativeSegments,
@@ -2395,6 +2397,12 @@ export class SftpManager {
     this.openingReadStreams.set(sessionId, (this.openingReadStreams.get(sessionId) ?? 0) + 1)
     try {
       if ((await this.resolveBackend(sessionId)) === 'shell') {
+        /*
+         * 先取修改时间，用「读取之前」的版本时间。若读取期间远端被改写（哪怕等长），
+         * 保存时对比 remote.mtime 与这个旧值就会命中冲突，而不是拿旧正文配上新时间
+         * 静默把新版覆盖掉。
+         */
+        const shellStat = await this.stat(sessionId, path)
         const read = await shellReadText(
           await this.shellClient(sessionId),
           path,
@@ -2402,8 +2410,13 @@ export class SftpManager {
           EDIT_SIZE_LIMIT,
           EDIT_WRITE_TIMEOUT_MS
         )
-        const size = Buffer.byteLength(read.content, 'utf8')
-        const shellStat = await this.stat(sessionId, path)
+        /*
+         * size 必须取实际读到的原始字节数，既不能用 content 按 utf8 重编码的长度
+         * （GBK“中文”4 字节会被算成 6 字节，首次保存误报冲突），也不能用读完后再
+         * stat 到的大小 —— 文件若在读取期间被追加，那个大小对应的是新版本，会和旧
+         * 正文配成一对，保存时反而漏报冲突把新版覆盖掉。
+         */
+        const size = read.bytes ?? shellStat.size
         logBegin('shell', size, 0, 0)
         return {
           streamId: null,
@@ -3289,51 +3302,20 @@ export class SftpManager {
     size: number
     mtime: number
   }> {
-    const MAX_RANGE = 8 * 1024 * 1024
     if ((await this.resolveBackend(sessionId)) === 'shell') {
       const st = await this.stat(sessionId, path)
-      const start = Math.max(0, Math.min(st.size, Math.floor(offset)))
-      const want = Math.max(0, Math.min(Math.floor(length), MAX_RANGE, st.size - start))
-      if (want === 0) {
-        return { content: '', encoding: 'utf-8', offset: start, size: st.size, mtime: st.mtime }
-      }
-      const cmd = `tail -c +${start + 1} ${shQuote(path)} | head -c ${want}`
-      const out = await execCollect(
-        await this.shellClient(sessionId),
-        cmd,
-        EDIT_WRITE_TIMEOUT_MS,
-        undefined,
-        want + 4096
-      )
-      if (out.status !== 'done') throw new Error(out.error ?? out.stderr ?? '读取大日志失败')
-      const decoded = detectTextEncoding(Buffer.from(out.stdout, 'utf8'))
-      return {
-        content: decoded.content,
-        encoding: decoded.encoding,
-        offset: start,
-        size: st.size,
-        mtime: st.mtime
-      }
+      const client = await this.shellClient(sessionId)
+      return readTextRange(st, offset, length, (start, count) =>
+        shellReadRange(client, path, start, count, EDIT_WRITE_TIMEOUT_MS))
     }
     const sftp = await this.getSftp(sessionId)
     const st = await pStat(sftp, path)
-    const size = st.size
-    const start = Math.max(0, Math.min(size, Math.floor(offset)))
-    const want = Math.max(0, Math.min(Math.floor(length), MAX_RANGE, size - start))
     const handle = await pOpen(sftp, path, 'r')
     try {
-      const buf =
-        want > 0
-          ? await readRemoteRangePipelined(sftp, handle, want, start)
-          : Buffer.alloc(0)
-      const decoded = detectTextEncoding(buf)
-      return {
-        content: decoded.content,
-        encoding: decoded.encoding,
-        offset: start,
-        size,
-        mtime: Math.round((st.mtime ?? 0) * 1000)
-      }
+      return await readTextRange(
+        { size: st.size, mtime: Math.round((st.mtime ?? 0) * 1000) }, offset, length,
+        (start, count) => readRemoteRangePipelined(sftp, handle, count, start)
+      )
     } finally {
       void pClose(sftp, handle)
     }
@@ -4334,6 +4316,13 @@ async function transferDownloadDir(
   ctl.transferred = 0
   emit(eventOf(ctl, taskId, 'running'))
 
+  /*
+   * 根目录本身也要建。walkRemote 返回的 dirs 只含子目录，根目录不在其中，
+   * 只靠下面的循环会让「下载一个空文件夹」报完成却在本地什么都没落下。
+   */
+  await checkpoint(ctl)
+  await fs.mkdir(localDir, { recursive: true })
+
   // 先把远端目录结构（含空目录）在本地建出来，否则下载完的空目录会凭空消失
   for (const d of dirs) {
     // 目录多的站点，mkdir 循环也能跑很久，取消要在这里生效
@@ -4613,6 +4602,7 @@ async function transferDownloadShellDir(
   emit(eventOf(ctl, taskId, 'running'))
 
   // 远端空目录也要在本地建出来，否则下载完目录结构会凭空少几层
+  await checkpoint(ctl)
   await fs.mkdir(localDir, { recursive: true })
   for (const d of dirs) {
     // 同上传侧：目录多的站点，mkdir 循环必须能被取消打断

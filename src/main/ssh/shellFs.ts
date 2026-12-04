@@ -772,7 +772,36 @@ export async function shellReadText(
   if (!hasBom && buf.includes(0)) {
     throw new Error('文件看起来是二进制数据，已按文本方式打开时中止')
   }
-  return detectEncoding(buf)
+  // 附带实际字节数：GBK/UTF-16 解码后字符数会变，调用方需要原始字节来对齐远端文件大小
+  return { ...detectEncoding(buf), bytes: buf.length }
+}
+
+/**
+ * 按字节窗口读取远端文件（shell 通道）。
+ *
+ * 必须返回原始 Buffer 再交给 detectTextEncoding：execCollect 会把 stdout 先按
+ * utf8 转成字符串，GBK / UTF-16 文件在解码前就丢了字节，重读大日志会整段乱码。
+ * 这里改走 execChannel 保留原始字节，与 shellReadText 的编码判定保持一致。
+ */
+export async function shellReadRange(
+  client: Client,
+  path: string,
+  offset: number,
+  length: number,
+  timeoutMs = TRANSFER_TIMEOUT_MS
+): Promise<Buffer> {
+  const start = Math.max(0, Math.floor(offset))
+  const want = Math.max(0, Math.floor(length))
+  if (want === 0) return Buffer.alloc(0)
+  const command = `tail -c +${start + 1} ${shQuote(path)} | head -c ${want}`
+  const res = await execChannel(client, command, {
+    timeoutMs,
+    maxStdout: want + 4096
+  })
+  if (res.code !== 0) {
+    throw new Error(res.stderr || '读取大日志失败')
+  }
+  return res.stdout
 }
 
 /**

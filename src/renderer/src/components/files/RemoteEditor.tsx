@@ -22,6 +22,7 @@ import {
   Compartment,
   EditorState,
   RangeSetBuilder,
+  type Text,
   type Extension
 } from '@codemirror/state'
 import {
@@ -42,8 +43,7 @@ import {
   history,
   historyKeymap,
   indentWithTab,
-  isolateHistory,
-  undoDepth
+  isolateHistory
 } from '@codemirror/commands'
 import { selectNextOccurrence } from '@codemirror/search'
 import { compileRules, matchRule, normalizeHighlight, stripAnsi } from '@/lib/highlight'
@@ -54,6 +54,7 @@ import {
   findMatchingBracket
 } from '@/lib/editorSearch'
 import { useI18n } from '@/i18n'
+import { useSftpStore, type EditorTabMeta, type EditorConflict } from '@/stores/sftpStore'
 import { isImeComposing } from '@/lib/ime'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import {
@@ -77,7 +78,7 @@ import { call } from '@/lib/ipc'
  * - 文档只存在 CodeMirror 的 Text rope 里，React 不持有逐字符状态；
  * - 输入只更新光标/行数/脏标记，且用 rAF 合帧，避免每个按键重渲染外壳；
  * - 高亮只扫描 viewport，而不是打开时遍历 20MB 全文；
- * - 保存时才调用 doc.toString()，把 O(n) 的大字符串操作压到一次。
+ * - 保存时才按原换行格式序列化文档，保存点复用 CodeMirror 的不可变文本。
  */
 
 const SEARCH_LIMIT = 5000
@@ -466,6 +467,7 @@ function configHighlightExtension(path: string, size: number): Extension {
 }
 
 export function RemoteEditor({
+  revision,
   path,
   content,
   encoding = 'utf-8',
@@ -478,16 +480,16 @@ export function RemoteEditor({
   loading: initialLoading,
   streamId,
   closeRequest,
-  pendingOpenPath,
+  pendingOpen,
   onClose,
-  onSave,
   onReload,
-  conflictOpen,
+  conflict,
   onResolveConflict,
   onDirtyChange,
   onConfirmPendingOpen,
   onCancelPendingOpen
 }: {
+  revision: number
   path: string
   content: string
   encoding?: TextEncoding
@@ -500,14 +502,13 @@ export function RemoteEditor({
   loading: boolean
   streamId: string | null
   closeRequest: number
-  pendingOpenPath?: string | null
+  pendingOpen: EditorTabMeta | null
   onClose: () => void
-  onSave: (content: string, close?: boolean) => Promise<boolean> | void
   onReload: () => void
-  conflictOpen: boolean
-  onResolveConflict: (mode: 'overwrite' | 'reload' | 'cancel') => void
+  conflict: EditorConflict | null
+  onResolveConflict: (mode: 'reload' | 'cancel', expected: EditorConflict) => void
   onDirtyChange: (dirty: boolean) => void
-  onConfirmPendingOpen: () => void
+  onConfirmPendingOpen: (expected: EditorTabMeta) => void
   onCancelPendingOpen: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
@@ -525,13 +526,8 @@ export function RemoteEditor({
   const wrapCompartmentRef = useRef(new Compartment())
   const fontCompartmentRef = useRef(new Compartment())
   const rulesRef = useRef<ReturnType<typeof compileRules>['compiled']>([])
-  const onSaveRef = useRef(onSave)
   const onCloseRef = useRef(onClose)
   const onDirtyChangeRef = useRef(onDirtyChange)
-  const conflictOpenRef = useRef(conflictOpen)
-  conflictOpenRef.current = conflictOpen
-  const onResolveConflictRef = useRef(onResolveConflict)
-  onResolveConflictRef.current = onResolveConflict
   const tRef = useRef(t)
   const saveRef = useRef<(closeAfter: boolean) => Promise<boolean>>(() =>
     Promise.resolve(false)
@@ -548,8 +544,7 @@ export function RemoteEditor({
   const caseSensitiveRef = useRef(false)
   const findOpenRef = useRef(false)
   const dirtyRef = useRef(false)
-  const savedUndoDepthRef = useRef(0)
-  const historyBranchedRef = useRef(false)
+  const savedDocRef = useRef<Text | null>(null)
   const savingRef = useRef(false)
   const loadingRef = useRef(initialLoading)
   const loadErrorRef = useRef(false)
@@ -613,7 +608,6 @@ export function RemoteEditor({
     return prefs.enabled ? compileRules(prefs.rules).compiled : []
   }, [outputHighlight])
   rulesRef.current = rules
-  onSaveRef.current = onSave
   onCloseRef.current = onClose
   onDirtyChangeRef.current = onDirtyChange
   tRef.current = t
@@ -830,9 +824,13 @@ export function RemoteEditor({
   }
   requestCloseRef.current = requestClose
 
-  const doSave = async (closeAfter: boolean): Promise<boolean> => {
+  const doSave = async (
+    closeAfter: boolean,
+    open?: EditorTabMeta,
+    overwrite?: EditorConflict
+  ): Promise<boolean> => {
     const view = viewRef.current
-    if (!view || savingRef.current) return false
+    if (!view || savingRef.current || useSftpStore.getState().editing?.rev !== revision) return false
     if (loadingRef.current || loadErrorRef.current) {
       useToastStore.getState().push({
         kind: 'warning',
@@ -845,17 +843,41 @@ export function RemoteEditor({
     savingRef.current = true
     setSaving(true)
     setConfirmClose(false)
+    /*
+     * 保存的是这一刻的文档快照：等待回包期间用户完全可能继续输入，
+     * 收尾时必须拿快照和当前文档比对，只有完全一致才能清掉脏标记，
+     * 否则会把这期间敲进去、根本没写进远端的内容当成「已保存」。
+     */
+    const snapshot = view.state
     try {
-      const ok = await onSaveRef.current(view.state.doc.toString(), closeAfter)
-      if (ok === false) return false
-      // 保存点隔断撤销分组，避免紧接着的编辑并进上一段历史，便于 Ctrl+Z 准确回退到干净状态
       view.dispatch({ annotations: isolateHistory.of('full') })
-      savedUndoDepthRef.current = undoDepth(view.state)
-      historyBranchedRef.current = false
+      const written = await useSftpStore.getState().saveEditor(snapshot.sliceDoc(), {
+        close: closeAfter, open, overwrite
+      })
+      /*
+       * 保存期间用户已经切走/关掉这份文档：当前文档另有其人，
+       * 这里不能再用旧回调去清脏或关闭，否则会误关别人正在编辑的标签。
+       */
+      if (!written || viewRef.current !== view || useSftpStore.getState().editing?.rev !== revision) return false
+      savedDocRef.current = snapshot.doc
+      if (!snapshot.doc.eq(view.state.doc)) {
+        dirtyRef.current = true
+        setDirty(true)
+        onDirtyChangeRef.current(true)
+        useToastStore.getState().push({
+          kind: 'warning',
+          title: tRef.current('editor.changedWhileSaving')
+        })
+        return false
+      }
       dirtyRef.current = false
       setDirty(false)
       onDirtyChangeRef.current(false)
-      if (!closeAfter) {
+      if (closeAfter) {
+        onCloseRef.current()
+      } else if (open) {
+        onConfirmPendingOpen(open)
+      } else {
         setJustSaved(true)
         if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
         savedTimerRef.current = setTimeout(() => setJustSaved(false), 2000)
@@ -1084,24 +1106,9 @@ export function RemoteEditor({
       if (update.docChanged) {
         searchVersionRef.current++
         if (!remote) {
-          /*
-           * 冲突条展示的是「点保存那一刻」的文本快照；用户看到后又继续编辑时，
-           * 若仍保留这条冲突，点「覆盖」会把后来改的内容漏掉（保存旧快照）。
-           * 文档一变就撤掉冲突条，让下次保存按最新内容重新判断冲突。
-           */
-          if (conflictOpenRef.current) onResolveConflictRef.current('cancel')
-          const isUndo = update.transactions.some((tr) => tr.isUserEvent('undo'))
-          const isRedo = update.transactions.some((tr) => tr.isUserEvent('redo'))
-          let nextDirty: boolean
-          if (!isUndo && !isRedo) {
-            if (undoDepth(update.startState) < savedUndoDepthRef.current) {
-              historyBranchedRef.current = true
-            }
-            nextDirty = true
-          } else {
-            nextDirty =
-              historyBranchedRef.current || undoDepth(update.state) !== savedUndoDepthRef.current
-          }
+          // 记录一次真实用户编辑：Store 用它区分「读取/保存开始后是否又改过」
+          useSftpStore.getState().noteEditorEdit()
+          const nextDirty = !savedDocRef.current?.eq(update.state.doc)
           if (nextDirty !== dirtyRef.current) {
             dirtyRef.current = nextDirty
             setDirty(nextDirty)
@@ -1212,6 +1219,7 @@ export function RemoteEditor({
         ]
       })
       const view = new EditorView({ state, parent: host })
+      savedDocRef.current = state.doc
       viewRef.current = view
       host.dataset.buildMs = String(Math.round(performance.now() - started))
       setBuildMs(Math.round(performance.now() - started))
@@ -1331,6 +1339,7 @@ export function RemoteEditor({
           loadErrorRef.current = true
           setLoading(false)
           setLoadError(true)
+          useSftpStore.getState().finishEditorStream(streamId)
           useToastStore.getState().push({
             kind: 'error',
             title: tRef.current('editor.loadError')
@@ -1343,6 +1352,7 @@ export function RemoteEditor({
         while (view.composing && !cancelled) await pause()
         if (cancelled) return
         if (chunk.content) {
+          savedDocRef.current = savedDocRef.current?.append(view.state.toText(chunk.content)) ?? null
           view.dispatch({
             changes: { from: view.state.doc.length, insert: chunk.content },
             annotations: remoteAppend.of(true)
@@ -1360,6 +1370,7 @@ export function RemoteEditor({
           setLineCount(view.state.doc.lines)
           loadingRef.current = false
           setLoading(false)
+          useSftpStore.getState().finishEditorStream(streamId)
           setReceived(initialBytes)
           setStreamPerf({ readMs: Math.round(readMs), appendMs: Math.round(appendMs) })
           return
@@ -1541,7 +1552,7 @@ export function RemoteEditor({
       data-editor-lines={String(lineCount)}
       data-editor-dirty={dirty ? '1' : '0'}
       data-editor-active={active ? '1' : '0'}
-      data-editor-pending={pendingOpenPath ? '1' : '0'}
+      data-editor-pending={pendingOpen ? '1' : '0'}
       data-editor-read-ms={String(readMs)}
       data-editor-read-mode={readMode ?? ''}
       data-editor-fallback-reason={fallbackReason ?? ''}
@@ -1632,7 +1643,7 @@ export function RemoteEditor({
         </div>
       </div>
 
-      {conflictOpen && (
+      {conflict && (
         <div
           data-editor-conflict-bar=""
           className="flex h-8 shrink-0 items-center gap-2 border-b border-warning/50 bg-warning/10 px-3 text-2xs text-warning"
@@ -1641,13 +1652,13 @@ export function RemoteEditor({
           <span className="min-w-0 flex-1 truncate">
             {t('files.ui.editor.conflictConfirm', { path })}
           </span>
-          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('overwrite')}>
+          <button className="btn h-6 px-2 text-2xs" onClick={() => void doSave(conflict.close, conflict.open, conflict)}>
             {t('files.ui.editor.conflictOverwrite')}
           </button>
-          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('reload')}>
+          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('reload', conflict)}>
             {t('files.ui.editor.conflictReload')}
           </button>
-          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('cancel')}>
+          <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('cancel', conflict)}>
             {t('files.ui.editor.conflictCancel')}
           </button>
         </div>
@@ -1696,15 +1707,15 @@ export function RemoteEditor({
         </div>
       )}
 
-      {pendingOpenPath && (
+      {pendingOpen && (
         <div
           data-editor-pending-bar=""
           className="flex shrink-0 items-center justify-between gap-2 border-b border-edge bg-warning/10 px-3 py-2 text-xs"
         >
           <span className="flex min-w-0 items-center gap-1.5 text-ink">
             <AlertTriangle size={13} className="shrink-0 text-warning" />
-            <span className="min-w-0 truncate" title={pendingOpenPath}>
-              {t('editor.pendingOpen', { path: pendingOpenPath })}
+            <span className="min-w-0 truncate" title={pendingOpen.path}>
+              {t('editor.pendingOpen', { path: pendingOpen.path })}
             </span>
           </span>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1718,7 +1729,7 @@ export function RemoteEditor({
             <button
               type="button"
               className="btn h-6 px-2 text-2xs text-danger"
-              onClick={onConfirmPendingOpen}
+              onClick={() => onConfirmPendingOpen(pendingOpen)}
             >
               {t('editor.discardOpen')}
             </button>
@@ -1726,11 +1737,7 @@ export function RemoteEditor({
               type="button"
               className="btn btn-primary h-6 px-2 text-2xs"
               disabled={saving}
-              onClick={() => {
-                void doSave(false).then((ok) => {
-                  if (ok) onConfirmPendingOpen()
-                })
-              }}
+              onClick={() => void doSave(false, pendingOpen)}
             >
               {t('editor.saveAndOpen')}
             </button>

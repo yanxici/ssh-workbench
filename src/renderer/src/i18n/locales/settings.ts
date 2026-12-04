@@ -125,6 +125,7 @@ export const zhSettings = {
   'editor.loadingProgress': '正在载入 {loaded} / {total}…',
   'editor.waitLoad': '文件仍在载入，完成后才能保存',
   'editor.partialReadonly': '文件未完整载入，已禁止保存，避免截断远端内容',
+  'editor.changedWhileSaving': '保存期间又有新输入，这部分还未写入远端，请再次保存',
   'editor.loadError': '剩余内容载入失败，当前仅显示已读取部分',
   'conn.legacyAlgo.label': '兼容老旧设备算法',
   'conn.legacyAlgo.hint':
@@ -683,6 +684,7 @@ export const enSettings: Record<keyof typeof zhSettings, string> = {
   'editor.loadingProgress': 'Loading {loaded} / {total}…',
   'editor.waitLoad': 'The file is still loading. Saving will be available when it finishes.',
   'editor.partialReadonly': 'The file did not fully load. Saving is disabled to avoid truncating it.',
+  'editor.changedWhileSaving': 'New edits were made while saving. They are not saved yet, please save again.',
   'editor.loadError': 'The remaining content failed to load. Only the loaded part is shown.',
   'conn.legacyAlgo.label': 'Legacy device algorithms',
   'conn.legacyAlgo.hint':

@@ -1048,6 +1048,8 @@ export type TextEncoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'gb18030'
 export interface RemoteText {
   content: string
   encoding: TextEncoding
+  /** 实际读取到的原始字节数；编码可能让字符数不同，冲突检测要用它对齐远端大小 */
+  bytes?: number
 }
 
 /** 流式读取实际采用的通道类型 */

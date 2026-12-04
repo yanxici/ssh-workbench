@@ -29,6 +29,7 @@ import { onSessionClosed } from '@/lib/sessionLifecycle'
  * 一次会话里的传输次数（几十到几百），比任何清空时机都便宜。
  */
 const notifiedTasks = new Set<string>()
+const pendingEditorWrites = new Map<string, Promise<unknown>>()
 
 /**
  * 「打开中」占位的慢速阈值（ms）。
@@ -46,6 +47,13 @@ let largeLogTailBusy = false
 export interface EditorTabMeta {
   sessionId: string
   path: string
+}
+
+export interface EditorConflict extends EditorTabMeta {
+  rev: number
+  editSeq: number
+  close: boolean
+  open?: EditorTabMeta
 }
 
 function upsertEditorTab(list: EditorTabMeta[], tab: EditorTabMeta): EditorTabMeta[] {
@@ -227,13 +235,7 @@ interface SftpState {
   /** 编辑器脏状态镜像，供标题栏文件标签显示圆点 */
   editorDirty: boolean
   /** 保存前检测到远端变更时的三态确认 */
-  editorConflict: {
-    sessionId: string
-    path: string
-    content: string
-    encoding: TextEncoding
-    close: boolean
-  } | null
+  editorConflict: EditorConflict | null
   /** 最近一次打开文件在渲染层看到的耗时（含主进程读取与 IPC） */
   editorReadMs: number
   /** 标题栏关闭按钮 -> 编辑器内部的关闭确认；0 为初始值 */
@@ -285,6 +287,7 @@ interface SftpState {
    * 最早的 A 请求回来时 sessionId 和 remoteDir 都对得上，照样把新列表覆盖成旧的。
    */
   openForSeq: number
+  navLocalSeq: number
   navRemoteSeq: number
   openEditorSeq: number
 
@@ -385,13 +388,18 @@ interface SftpState {
   closeLargeLog: () => void
   saveEditor: (
     content: string,
-    opts?: { close?: boolean; force?: boolean }
+    opts?: { close?: boolean; open?: EditorTabMeta; overwrite?: EditorConflict }
   ) => Promise<boolean>
-  resolveEditorConflict: (mode: 'overwrite' | 'reload' | 'cancel') => Promise<void>
+  resolveEditorConflict: (mode: 'reload' | 'cancel', expected: EditorConflict) => Promise<void>
   setEditorTabActive: (active: boolean) => void
   setEditorDirty: (dirty: boolean) => void
+  /** 编辑器每发生一次用户输入就 +1，用来区分「读取/保存开始后是否又改过」 */
+  editorEditSeq: number
+  noteEditorEdit: () => void
+  /** 流式读取收尾时把 store 的 loading 归位，否则 saveEditor 一直以为还在加载 */
+  finishEditorStream: (streamId: string) => void
   requestCloseEditor: () => void
-  confirmPendingEditorOpen: () => Promise<void>
+  confirmPendingEditorOpen: (expected: EditorTabMeta) => Promise<void>
   cancelPendingEditorOpen: () => void
   /** 只收起文件管理面板，不触碰编辑器标签 */
   hidePanel: () => void
@@ -448,6 +456,7 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   uploadRequest: null,
 
   openForSeq: 0,
+  navLocalSeq: 0,
   navRemoteSeq: 0,
   openEditorSeq: 0,
 
@@ -537,10 +546,16 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   /* ---------------- 导航与刷新 ---------------- */
 
   navLocal: async (dir) => {
-    set({ localLoading: true })
+    /*
+     * 和 navRemote 一样按序号只认最后一次导航：本地目录列表也可能慢返回，
+     * 用户先点 A 再点 B 时，A 的迟到结果会把面板拽回 A（与刚点的 B 相反）。
+     */
+    const seq = get().navLocalSeq + 1
+    set({ navLocalSeq: seq, localLoading: true })
     const files = await call(window.api.local.list(dir), {
       errorTitle: tNow('files.ui.err.readLocal')
     })
+    if (get().navLocalSeq !== seq) return
     if (files) set({ localDir: dir, localFiles: files, localSel: [] })
     set({ localLoading: false })
   },
@@ -859,6 +874,9 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
     if (!sessionId) return
     const readStartedAt = performance.now()
     const current = get().editing
+    // 记下发起时的编辑版本：force（重新载入/放弃）允许丢掉点击那一刻的改动，
+    // 但发起之后只要有新的用户输入，版本号就会变，迟到的读取结果不能再覆盖。
+    const editSeqAtStart = get().editorEditSeq
     /*
      * 同一个文件再点一次只切回标签，不重新读盘。
      * 否则用户双击同一个文件（或从两个入口各点一次）就会把未保存内容
@@ -929,6 +947,22 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
         if (read?.streamId) {
           void call(window.api.sftp.cancelReadText(read.streamId), { silent: true })
         }
+        return
+      }
+      /*
+       * 读取期间用户在当前文档里继续编辑（A 未改动 → 点开 B → B 读取途中改了 A）：
+       * 这时不能让 B 的迟到结果直接覆盖 A，否则刚敲的内容连同脏标记一起消失。
+       * 挂起这次打开，交给编辑器里的确认条处理。
+       */
+      if (read !== null && get().editorEditSeq !== editSeqAtStart && get().editing) {
+        if (read.streamId) {
+          void call(window.api.sftp.cancelReadText(read.streamId), { silent: true })
+        }
+        set({
+          editorTabActive: true,
+          open: false,
+          pendingEditorOpen: { sessionId, path }
+        })
         return
       }
       if (read !== null) {
@@ -1144,6 +1178,17 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
 
   setEditorDirty: (dirty) => set({ editorDirty: dirty }),
 
+  editorEditSeq: 0,
+
+  noteEditorEdit: () => set((s) => ({ editorEditSeq: s.editorEditSeq + 1, editorConflict: null })),
+
+  finishEditorStream: (streamId) =>
+    set((s) =>
+      s.editing && s.editing.streamId === streamId
+        ? { editing: { ...s.editing, loading: false, streamId: null } }
+        : s
+    ),
+
   /*
    * 关闭确认条长在编辑器内部。编辑器不在前台时（用户从文件标签的 × 关闭），
    * 只递增计数会让确认条显示在一块被隐藏的区域里，看起来「点了没反应」。
@@ -1155,9 +1200,9 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       editorCloseRequest: s.editorCloseRequest + 1
     })),
 
-  confirmPendingEditorOpen: async () => {
+  confirmPendingEditorOpen: async (expected) => {
     const pending = get().pendingEditorOpen
-    if (!pending) return
+    if (!pending || pending !== expected) return
     /*
      * 只清挂起请求，不预清 editorDirty：新文件读失败时旧文档还留在编辑器里，
      * 提前清掉会让用户以为修改已经没了。force=true 会绕过脏检查，读成功后
@@ -1170,7 +1215,7 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
   cancelPendingEditorOpen: () => set({ pendingEditorOpen: null }),
 
   saveEditor: async (content, opts) => {
-    const { editing } = get()
+    const { editing, editorEditSeq: editSeq, editorConflict } = get()
     const sessionId = editing?.sessionId
     if (!sessionId || !editing) return false
     if (editing.loading) {
@@ -1180,32 +1225,53 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       })
       return false
     }
-    if (!opts?.force && editing.mtime !== undefined) {
-      const remoteStat = await call(window.api.sftp.stat(sessionId, editing.path), {
-        silent: true
-      })
+    const ownsDocument = (): boolean => get().editing?.rev === editing.rev
+    const key = busyPathKey(sessionId, editing.path)
+    const previousWrite = pendingEditorWrites.get(key)
+    if (previousWrite) {
+      await previousWrite
+      if (!ownsDocument() || get().editorEditSeq !== editSeq) return false
+    }
+    if (opts?.overwrite) {
       if (
-        remoteStat &&
-        (remoteStat.mtime !== editing.mtime || remoteStat.size !== editing.size)
-      ) {
+        opts.overwrite !== editorConflict ||
+        editorConflict.rev !== editing.rev ||
+        editorConflict.editSeq !== editSeq
+      ) return false
+      set({ editorConflict: null })
+    } else if (editing.mtime !== undefined) {
+      const remoteStat = await call(window.api.sftp.stat(sessionId, editing.path), {
+        errorTitle: tNow('files.ui.err.save')
+      })
+      if (!remoteStat || !ownsDocument()) return false
+      if (get().editorEditSeq !== editSeq) {
+        useToastStore.getState().push({ kind: 'warning', title: tNow('editor.changedWhileSaving') })
+        return false
+      }
+      if (remoteStat.mtime !== editing.mtime || remoteStat.size !== editing.size) {
         set({
           editorConflict: {
             sessionId,
             path: editing.path,
-            content,
-            encoding: editing.encoding,
+            rev: editing.rev,
+            editSeq,
+            open: opts?.open,
             close: opts?.close === true
           }
         })
         return false
       }
     }
-    const done = await call(
+    const writing = call(
       window.api.sftp.writeText(sessionId, editing.path, content, editing.encoding),
       { errorTitle: tNow('files.ui.err.save') }
     )
-    if (done === null) return false
-    set({ editorConflict: null })
+    pendingEditorWrites.set(key, writing)
+    try {
+      if ((await writing) === null) return false
+    } finally {
+      pendingEditorWrites.delete(key)
+    }
     const savedStat = await call(window.api.sftp.stat(sessionId, editing.path), {
       silent: true
     })
@@ -1214,37 +1280,8 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       title: tNow('files.ui.toast.savedRemote'),
       detail: tNow('files.ui.toast.savedBackup', { path: editing.path })
     })
-    if (opts?.close) {
-      if (editing.streamId) {
-        void call(window.api.sftp.cancelReadText(editing.streamId), { silent: true })
-      }
-      set({
-        editing: null,
-        editorTabs: get().editorTabs.filter(
-          (x) => !(x.sessionId === editing.sessionId && x.path === editing.path)
-        ),
-        editorTabActive: false,
-        editorDirty: false,
-        pendingEditorOpen: null
-      })
-    } else {
-      /*
-       * 不再把整篇保存后的文本回写到 store：编辑器已经持有 CodeMirror 文档，
-       * 这里只需要清脏标记。否则 20MB 文本会在 store 和编辑器里各留一份，
-       * 保存一次就多一次无谓的大字符串复制。
-       */
-      set((s) =>
-        s.editing &&
-        s.editing.sessionId === editing.sessionId &&
-        s.editing.path === editing.path
-          ? {
-              editorDirty: false,
-              editing: savedStat
-                ? { ...s.editing, size: savedStat.size, mtime: savedStat.mtime }
-                : s.editing
-            }
-          : { editorDirty: false }
-      )
+    if (savedStat && ownsDocument()) {
+      set({ editing: { ...editing, size: savedStat.size, mtime: savedStat.mtime } })
     }
     /*
      * 作废的是**父目录**的缓存，不是文件本身。
@@ -1253,27 +1290,17 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
      */
     invalidateDir(sessionId, remoteDirname(editing.path))
     get().bumpTree()
-    await get().refreshRemote()
-    return true
+    void get().refreshRemote()
+    return ownsDocument()
   },
 
-  resolveEditorConflict: async (mode) => {
+  resolveEditorConflict: async (mode, expected) => {
     const conflict = get().editorConflict
-    if (!conflict) return
-    if (mode === 'cancel') {
-      set({ editorConflict: null })
-      return
-    }
-    if (mode === 'reload') {
-      set({ editorConflict: null })
-      await get().openEditor(conflict.sessionId, conflict.path, true)
-      return
-    }
+    if (!conflict || conflict !== expected || get().editing?.rev !== conflict.rev) return
     set({ editorConflict: null })
-    await get().saveEditor(conflict.content, {
-      close: conflict.close,
-      force: true
-    })
+    if (mode === 'reload') {
+      await get().openEditor(conflict.sessionId, conflict.path, true)
+    }
   },
 
   /* ---------------- 远程操作 ---------------- */

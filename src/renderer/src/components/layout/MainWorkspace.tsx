@@ -225,7 +225,6 @@ export function MainWorkspace({
   const reloadEditor = useSftpStore((s) => s.reloadEditor)
   const editorConflict = useSftpStore((s) => s.editorConflict)
   const resolveEditorConflict = useSftpStore((s) => s.resolveEditorConflict)
-  const saveEditor = useSftpStore((s) => s.saveEditor)
   const setEditorDirty = useSftpStore((s) => s.setEditorDirty)
   const confirmPendingEditorOpen = useSftpStore((s) => s.confirmPendingEditorOpen)
   const cancelPendingEditorOpen = useSftpStore((s) => s.cancelPendingEditorOpen)
@@ -344,6 +343,7 @@ export function MainWorkspace({
           >
             <RemoteEditor
               key={`${editing.sessionId}:${editing.path}:${editing.rev}`}
+              revision={editing.rev}
               path={editing.path}
               content={editing.content}
               encoding={editing.encoding}
@@ -356,17 +356,13 @@ export function MainWorkspace({
               loading={editing.loading}
               streamId={editing.streamId}
               closeRequest={editorCloseRequest}
-              pendingOpenPath={pendingEditorOpen?.path ?? null}
+              pendingOpen={pendingEditorOpen}
               onClose={closeEditor}
-              onSave={(content, close) => saveEditor(content, { close })}
               onReload={reloadEditor}
-              conflictOpen={
-                editorConflict?.sessionId === editing.sessionId &&
-                editorConflict.path === editing.path
-              }
-              onResolveConflict={(mode) => void resolveEditorConflict(mode)}
+              conflict={editorConflict?.rev === editing.rev ? editorConflict : null}
+              onResolveConflict={resolveEditorConflict}
               onDirtyChange={setEditorDirty}
-              onConfirmPendingOpen={() => void confirmPendingEditorOpen()}
+              onConfirmPendingOpen={confirmPendingEditorOpen}
               onCancelPendingOpen={cancelPendingEditorOpen}
             />
           </Suspense>

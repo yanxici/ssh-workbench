@@ -73,7 +73,7 @@ async function main() {
   )
   check(
     '保存路径才把文档转成字符串',
-    /onSaveRef\.current\(view\.state\.doc\.toString\(\)/.test(editorSrc)
+    /saveEditor\(snapshot\.sliceDoc\(\)/.test(editorSrc)
   )
   check(
     '保留原始换行符（CRLF 文件保存后不变 LF）',
@@ -227,7 +227,7 @@ async function main() {
     /data-editor-selection/.test(editorSrc) &&
       /data-editor-eol/.test(editorSrc) &&
       /isolateHistory\.of\('full'\)/.test(editorSrc) &&
-      /undoDepth\(/.test(editorSrc)
+      /savedDocRef\.current\?\.eq\(update\.state\.doc\)/.test(editorSrc)
   )
   check(
     '编辑器面板输出流模式与回退原因诊断属性',
