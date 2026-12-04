@@ -5,6 +5,20 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.2] - 2026-12-04
+
+<!-- release-notes:start -->
+- **保存远程文件时可以继续编辑。** 点保存后又输入的文字会保留未保存提示，可以接着保存。即使这时切到别的文件，或重新打开同名文件，之前的保存操作也不会关掉正在编辑的标签。重新加载或确认覆盖时，刚输入的内容也会得到保护。
+- **大文件读完后可以正常保存。** 撤销编辑时，未保存提示会跟随实际写入远端的内容。在没有 SFTP 服务的设备上，保存中文配置文件时，中文所占的字节数也不会再触发错误的冲突提示。
+- **翻看中文日志时，页与页之间的汉字能接上。** 打开大型 GBK 或 GB18030 日志，从末尾向上翻页，跨页的汉字可以完整显示。
+- **文件面板按最后一次选择定位。** 快速切换本地目录会停在最后点选的位置。下载远端空文件夹会在本地创建对应目录；在扫描目录时取消下载，也不会留下空壳。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- Bind editor saves, conflicts and pending tab actions to the open document revision, edit sequence and original request. Use the written CodeMirror document as the save point and serialize overlapping writes to a reopened path.
+- Decode paged SFTP and shell reads across multibyte boundaries. Use original byte counts for shell reads, finish streaming editor loads, and respect cancellation before creating the local download root.
+
 ## [2.7.1] - 2026-12-04
 
 <!-- release-notes:start -->
