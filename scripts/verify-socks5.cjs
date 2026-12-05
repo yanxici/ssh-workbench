@@ -204,6 +204,34 @@ async function main() {
     origin.server.close()
   }
 
+  console.log('== 用例 3b：超过 4KB 的首包负载同帧到达==')
+  {
+    const origin = await startOrigin()
+    const { server, port } = await startSocksServer(origin.port)
+    const sock = await connect(port)
+    const read = makeReader(sock)
+    const payload = Buffer.alloc(8192, 0x61)
+    sock.write(
+      Buffer.concat([
+        Buffer.from([0x05, 0x01, 0x00]),
+        Buffer.from([0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0x1f, 0x90]),
+        payload
+      ])
+    )
+    const greet = await read(2)
+    check('大首包的问候应答仍为 05 00', greet[1] === 0x00, greet.toString('hex'))
+    if (greet[1] === 0x00) {
+      const rep = await read(10)
+      check('大首包的 CONNECT 应答成功', rep[1] === 0x00, rep.toString('hex'))
+      const up = await waitFor(() => origin.conns[0])
+      const got = await up.read(payload.length)
+      check('超过 4KB 的同帧首包负载未丢失', got.equals(payload), String(got.length))
+    }
+    sock.destroy()
+    server.close()
+    origin.server.close()
+  }
+
   console.log('== 用例 4：不支持的命令（BIND=0x02）==')
   {
     const origin = await startOrigin()

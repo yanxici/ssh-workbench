@@ -98,18 +98,17 @@ export function handleSocks5(socket: Socket, options: Socks5Options): void {
 
   const onData = (chunk: Buffer): void => {
     buf = Buffer.concat([buf, chunk])
-    if (buf.length > MAX_HANDSHAKE_BYTES) {
-      /* 超长握手不可能是正常客户端：直接按「地址类型不支持」收场，不留半截状态 */
-      fail(0x08)
-      return
-    }
 
     /* ---- 阶段一：方法协商（仅支持无认证 0x00） ---- */
     if (stage === 'greeting') {
       if (buf.length < 2) return
       if (buf[0] !== 0x05) return fail(0x01)
       const n = buf[1]
-      if (buf.length < 2 + n) return
+      if (buf.length < 2 + n) {
+        /* 只限制尚未完成的握手，不能把同一 TCP chunk 里的首包负载算进去 */
+        if (buf.length > MAX_HANDSHAKE_BYTES) fail(0x08)
+        return
+      }
       const methods = buf.subarray(2, 2 + n)
       if (!methods.includes(0x00)) {
         // 与方法协商失败同款收尾：不封阶段、不摘监听的话，客户端在收到
@@ -144,7 +143,11 @@ export function handleSocks5(socket: Socket, options: Socks5Options): void {
     } else return fail(0x08) // address type not supported
 
     const total = 4 + (atyp === 0x03 ? 1 : 0) + hostLen + 2
-    if (buf.length < total) return
+    if (buf.length < total) {
+      /* 只限制尚未完成的握手，完整请求后的数据属于隧道负载 */
+      if (buf.length > MAX_HANDSHAKE_BYTES) fail(0x08)
+      return
+    }
 
     if (cmd !== 0x01) return fail(0x07) // command not supported（仅 CONNECT）
 
