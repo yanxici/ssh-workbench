@@ -25,7 +25,7 @@ npm run assert:line
 | Gitee | `w3554334905/ssh-workbench`（镜像） | — |
 | 本地目录 | `D:\ssh-workbench` | `D:\ssh-workbench-upgrade-x` |
 | 当前分支 | `main` | `main` |
-| 版本 | v2.7.2 | v2.7.1（已同步本次业务修复） |
+| 版本 | v2.7.2 | v2.7.2（同步跟进） |
 | Electron | **33.4.11**（Node 20 / Chromium 130 / ABI 130） | 45.3.1（Node 24 / Chromium 156 / ABI 150） |
 | React | **18.3.1** | 19.3.1 |
 | xterm | **5.5** | 6.0 |
