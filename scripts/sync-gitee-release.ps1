@@ -186,6 +186,30 @@ try {
     Write-Host "  OK $name" -ForegroundColor Green
   }
 
+  # ---- 只保留最新 3 个版本的发行版 ----
+  # Gitee 仓库附件配额只有 1 GB，而安装包 ~77 MB/版，累计十几个版本就会顶满，
+  # 下一版同步直接 400 失败。每次同步成功后清掉更旧的发行版（连同附件），
+  # 让镜像只保留最新三版：国内自动更新有当前版与回退版，又不会被历史包卡死配额。
+  $keepCount = 3
+  $allReleases = @()
+  for ($page = 1; $page -le 10; $page++) {
+    $batchReleases = Invoke-RestMethod -Method Get -Uri "$apiBase/releases?per_page=100&page=$page" -Headers $authHeaders -TimeoutSec 30
+    if (-not $batchReleases) { break }
+    $allReleases += $batchReleases
+    if (@($batchReleases).Count -lt 100) { break }
+  }
+  $sortedReleases = $allReleases | Sort-Object -Property @{ Expression = {
+      try { [version](($_.tag_name -replace '^v', '')) } catch { [version]'0.0.0' }
+    } } -Descending
+  foreach ($oldRelease in @($sortedReleases | Select-Object -Skip $keepCount)) {
+    try {
+      Invoke-RestMethod -Method Delete -Uri "$apiBase/releases/$($oldRelease.id)" -Headers $authHeaders -TimeoutSec 30 | Out-Null
+      Write-Host "  已清理旧发行版 $($oldRelease.tag_name)" -ForegroundColor DarkYellow
+    } catch {
+      Write-Host "  清理旧发行版 $($oldRelease.tag_name) 失败：$($_.Exception.Message)" -ForegroundColor Yellow
+    }
+  }
+
   Write-Host ""
   Write-Host "Gitee 国内更新通道同步完成：https://gitee.com/$Owner/$Repo/releases/tag/$tag" -ForegroundColor Cyan
 } finally {
