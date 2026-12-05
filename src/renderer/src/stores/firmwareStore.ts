@@ -125,7 +125,18 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
   togglePanel: () => {
     const next = !get().panelOpen
     set({ panelOpen: next })
-    if (next && !get().sessionId) {
+    if (!next) {
+      /*
+       * 关面板必须停掉「等待上线」的轮询。
+       *
+       * 那个 setInterval 只在用户点「停止等待」或轮满 100 次时才清；
+       * 面板一关，按钮就不在眼前了，可它还在每 3 秒对设备打一次 TCP 探针，
+       * 最长会空跑 5 分钟。串口那台在刷机时正好是最不能被杂包打扰的状态。
+       */
+      if (get().wait.waiting) get().stopWaitOnline()
+      return
+    }
+    if (!get().sessionId) {
       const target = pickSshSession()
       if (target) set({ sessionId: target.id })
     }

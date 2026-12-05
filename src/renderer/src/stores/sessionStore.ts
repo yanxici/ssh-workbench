@@ -190,6 +190,12 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     set((s) => ({ sessions: [...s.sessions, session], activeId: id }))
 
     // 后台建立连接；终端挂载后会把真实尺寸通过 resize 同步过去
+    /*
+     * 必须带 catch：session.open 走的是 preload 里的裸 ipcRenderer.invoke，
+     * 不经过渲染层的 call() 包装。主进程 handler 抛异常或窗口已销毁时
+     * 返回的是 rejected promise，只写 .then 会漏成 unhandledrejection ——
+     * 用户看到的只是「一直转圈」，状态停在 connecting。
+     */
     void window.api.session
       .open({ sessionId: id, connectionId: conn.id, cols: 80, rows: 24 })
       .then((res) => {
@@ -201,6 +207,15 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
             detail: res.error
           })
         }
+      })
+      .catch((e: unknown) => {
+        const reason = e instanceof Error ? e.message : String(e)
+        get().updateStatus(id, 'error', reason)
+        useToastStore.getState().push({
+          kind: 'error',
+          title: tNow('term.session.connectFailed', { name: conn.name }),
+          detail: reason
+        })
       })
 
     return id
@@ -226,6 +241,15 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
             detail: res.error
           })
         }
+      })
+      .catch((e: unknown) => {
+        const reason = e instanceof Error ? e.message : String(e)
+        get().updateStatus(id, 'error', reason)
+        useToastStore.getState().push({
+          kind: 'error',
+          title: tNow('term.session.reconnectFailed', { name: s.connectionName }),
+          detail: reason
+        })
       })
   },
 
@@ -292,6 +316,15 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
             detail: res.error
           })
         }
+      })
+      .catch((e: unknown) => {
+        const reason = e instanceof Error ? e.message : String(e)
+        get().updateStatus(id, 'error', reason)
+        useToastStore.getState().push({
+          kind: 'error',
+          title: tNow('term.session.newTerminalFailed'),
+          detail: reason
+        })
       })
     return id
   },
@@ -524,6 +557,29 @@ export function pickSshSession(): SessionUi | null {
 export function useSessionIndex(): Map<string, SessionUi> {
   const sessions = useSessionStore((s) => s.sessions)
   return useMemo(() => new Map(sessions.map((x) => [x.id, x])), [sessions])
+}
+
+/*
+ * 同步按 id 取会话，给「事件回调」用 —— 那里不能调 hook。
+ *
+ * 为什么不直接 getState().sessions.find(...)：App.tsx 的终端数据回调每收到一帧
+ * 都会取两次会话对象（一次判未读状态、一次判是否串口），而 sessions 是数组，
+ * 每帧两次 O(n) 扫描。终端狂刷输出时这段在每个帧上都要跑一遍，多标签时是
+ * 可观察到的主线程开销。
+ *
+ * 索引按「sessions 数组引用」缓存：store 每次改都是换新数组（map 出新的），
+ * 所以引用没变就等于内容没变，不必重建 Map。
+ */
+let indexSource: SessionUi[] | null = null
+let indexMap = new Map<string, SessionUi>()
+
+export function getSessionById(id: string): SessionUi | null {
+  const sessions = useSessionStore.getState().sessions
+  if (sessions !== indexSource) {
+    indexSource = sessions
+    indexMap = new Map(sessions.map((x) => [x.id, x]))
+  }
+  return indexMap.get(id) ?? null
 }
 
 /** 会话是否为 SSH 类型（串口会话缺省不算） */

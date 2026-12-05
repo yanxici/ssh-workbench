@@ -28,6 +28,7 @@ import {
   X
 } from 'lucide-react'
 import type { Command } from '@shared/types'
+import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
 import { groupCommands, useCommandStore } from '@/stores/commandStore'
 import { useUiStore } from '@/stores/uiStore'
 import { runCommand } from '@/stores/executionStore'
@@ -49,7 +50,7 @@ import {
   type MenuEntry
 } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
-import { translate, useI18n } from '@/i18n'
+import { useI18n } from '@/i18n'
 
 const EMPTY_IDS: string[] = []
 
@@ -74,7 +75,7 @@ export function CommandPanel({
   /** 头部「折叠」按钮回调；不传则不显示该按钮 */
   onCollapse?: () => void
 }): React.JSX.Element {
-  const { lang, t } = useI18n()
+  const { t } = useI18n()
   const sortLabel: Record<SortMode, string> = {
     smart: t('cmd.sort.smart'),
     recent: t('cmd.sort.recent'),
@@ -178,10 +179,15 @@ export function CommandPanel({
     if (!filtered)
       return groupCommands(commands, keyword, extraGroups ?? [], groupOrder ?? [], env)
 
-    const defaultGroup = translate('cmd.defaultGroup', lang)
+    /*
+     * 分组名是数据键：这里拼的是 map 的 key，后面还要和 scope.group、
+     * settings.commandGroups 比对，所以必须用库里的常量而不是当前语言的译文。
+     * 旧实现取 translate('cmd.defaultGroup')，英文界面下会把未分组命令
+     * 归到 'Default' 组，与左侧索引里的 '默认' 对不上。
+     */
     const map = new Map<string, Command[]>()
     for (const r of ranked) {
-      const key = r.command.group || defaultGroup
+      const key = r.command.group || DEFAULT_COMMAND_GROUP
       const list = map.get(key)
       if (list) list.push(r.command)
       else map.set(key, [r.command])
@@ -189,13 +195,13 @@ export function CommandPanel({
     // 搜索态下高亮分区也有意义：命中密集的组排前面
     const score = new Map<string, number>()
     for (const r of ranked) {
-      const key = r.command.group || defaultGroup
+      const key = r.command.group || DEFAULT_COMMAND_GROUP
       score.set(key, Math.max(score.get(key) ?? 0, r.score))
     }
     return [...map.keys()]
       .sort((a, b) => (score.get(b) ?? 0) - (score.get(a) ?? 0))
       .map((group) => ({ group, items: map.get(group) ?? [] }))
-  }, [filtered, commands, keyword, extraGroups, groupOrder, ranked, env, lang])
+  }, [filtered, commands, keyword, extraGroups, groupOrder, ranked, env])
 
   /** 扁平化的结果顺序，用于键盘 ↑↓ 导航 */
   const flat = useMemo(
@@ -904,7 +910,8 @@ export function CommandPanel({
             {t('cmd.panel.deleteGroupPrefix')}
             <span className="font-medium text-ink">「{pendingDeleteGroup}」</span>
             {(() => {
-              const n = commands.filter((c) => (c.group || t('cmd.defaultGroup')) === pendingDeleteGroup).length
+              /* 与数据键比对，不能用译文 —— 英文界面下会数出 0 条，误报「分组为空」 */
+              const n = commands.filter((c) => (c.group || DEFAULT_COMMAND_GROUP) === pendingDeleteGroup).length
               return n > 0
                 ? t('cmd.panel.deleteGroupWithCount', { count: n })
                 : t('cmd.panel.deleteGroupEmpty')

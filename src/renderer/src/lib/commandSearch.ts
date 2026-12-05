@@ -16,6 +16,7 @@
 import type { Command, ConnKind } from '@shared/types'
 import { appliesTo } from '@shared/commandEnv'
 import { tNow } from '../i18n/core'
+import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
 import { SYNONYMS } from '../i18n/synonyms'
 import { fuzzyMatch } from './fuzzy'
 
@@ -63,7 +64,8 @@ export function inScope(
     case 'pinned':
       return (opts.pinnedIds ?? []).includes(c.id)
     case 'group':
-      return (c.group || tNow('cmd.defaultGroup')) === scope.group
+      /* 分组名是数据键：这里要比的是库里的值，不能跟随界面语言 */
+      return (c.group || DEFAULT_COMMAND_GROUP) === scope.group
   }
 }
 
@@ -140,7 +142,7 @@ export function searchCommands({
       const nameM = pick(fuzzyMatch(c.name, term))
       const cmdM = pick(fuzzyMatch(c.command, term))
       const descM = pick(fuzzyMatch(c.description ?? '', term))
-      const groupM = pick(fuzzyMatch(c.group || tNow('cmd.defaultGroup'), term))
+      const groupM = pick(fuzzyMatch(c.group || DEFAULT_COMMAND_GROUP, term))
 
       // 字段权重：名字 > 命令原文 > 分组 > 描述
       const candidates: Array<{
@@ -266,7 +268,7 @@ export function buildScopes(
   const pool = env ? commands.filter((c) => appliesTo(c, env)) : commands
   const counts = new Map<string, number>()
   for (const c of pool) {
-    const key = c.group || tNow('cmd.defaultGroup')
+    const key = c.group || DEFAULT_COMMAND_GROUP
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   for (const g of extraGroups) if (g && !counts.has(g)) counts.set(g, 0)

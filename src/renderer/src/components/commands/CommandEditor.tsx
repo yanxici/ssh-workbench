@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, Braces, Loader2 } from 'lucide-react'
 import type { Command, CommandInput, CommandVariable, ConnKind } from '@shared/types'
 import { normalizeEnvs } from '@shared/commandEnv'
+import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
 import { useCommandStore } from '@/stores/commandStore'
 import { useToastStore } from '@/stores/toastStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -49,14 +50,17 @@ export function CommandEditor({
     setName(initial?.name ?? '')
     setCommand(initial?.command ?? '')
     setDescription(initial?.description ?? '')
-    setGroup(initial?.group ?? presetGroup ?? t('cmd.defaultGroup'))
+    /*
+     * 预填的是「要落库的分组名」，所以用数据常量而不是译文：
+     * 否则英文界面下不填分组会存成 'Default'，与主进程兜底的 '默认' 分成两组。
+     */
+    setGroup(initial?.group ?? presetGroup ?? DEFAULT_COMMAND_GROUP)
     setIcon(initial?.icon ?? 'Terminal')
     setColor(initial?.color ?? '')
     setConfirmRequired(initial?.confirmRequired ?? false)
     setEnvs(normalizeEnvs(initial?.envs))
     setVariables(syncCommandVariables(initial?.command ?? '', initial?.variables ?? []))
     setSaving(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initial, presetGroup])
 
   const updateVar = (varName: string, patch: Partial<CommandVariable>): void => {
@@ -78,7 +82,7 @@ export function CommandEditor({
       name: name.trim(),
       command,
       description: description.trim() || undefined,
-      group: group.trim() || t('cmd.defaultGroup'),
+      group: group.trim() || DEFAULT_COMMAND_GROUP,
       icon,
       color: color || undefined,
       confirmRequired,

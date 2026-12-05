@@ -29,6 +29,27 @@ import { onSessionClosed } from '@/lib/sessionLifecycle'
  * 一次会话里的传输次数（几十到几百），比任何清空时机都便宜。
  */
 const notifiedTasks = new Set<string>()
+
+/*
+ * 传输完成后的刷新聚合窗口。
+ *
+ * 300ms 是「一批传完就别再刷」与「单个文件传完要马上看见」的折中：
+ * 单文件场景延迟 300ms 无感，批量场景能把 N 次变成 1 次。
+ * 用尾沿（每次 done 都重置定时器）而不是首沿，否则大文件陆续完成时会
+ * 每 300ms 刷一次，等于没聚合。
+ */
+const DONE_REFRESH_MS = 300
+let doneRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleDoneRefresh(get: () => SftpState): void {
+  if (doneRefreshTimer !== null) clearTimeout(doneRefreshTimer)
+  doneRefreshTimer = setTimeout(() => {
+    doneRefreshTimer = null
+    get().bumpTree()
+    void get().refreshRemote()
+    void get().refreshLocal()
+  }, DONE_REFRESH_MS)
+}
 const pendingEditorWrites = new Map<string, Promise<unknown>>()
 
 /**
@@ -772,11 +793,18 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
      * 除了目录列表还要 bumpTree：侧栏的文件树是另一份数据，
      * 只刷目录列表的话，左侧树里看不到刚传上去的文件。
      */
-    if (e.status === 'done') {
-      get().bumpTree()
-      if (e.direction === 'upload') void get().refreshRemote()
-      else void get().refreshLocal()
-    }
+    /*
+     * 完成事件做尾部聚合。
+     *
+     * 一次批量传 200 个文件会来 200 条 done：逐条 bumpTree 就是 200 次
+     * treeVersion 递增（每次让侧栏文件树整棵重渲染），逐条 refreshRemote
+     * 就是 200 次 force 目录拉取（绕过 30 秒缓存，全是真 IPC + 远端 readdir）。
+     * 合到 300ms 的尾沿后，一批传完只刷新一次。
+     *
+     * 两侧都要刷：一批里可能既有上传又有下载，按最后一条的 direction 只刷一侧
+     * 会让另一侧停在旧列表上。
+     */
+    if (e.status === 'done') scheduleDoneRefresh(get)
 
     /*
      * 固件上传完成 → 记下远端路径，供后续校验/升级使用。

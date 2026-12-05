@@ -42,9 +42,17 @@ class MetricsSampler {
     if (this.monitors.has(sessionId)) return
     const interval = Math.min(Math.max(intervalMs || DEFAULT_INTERVAL_MS, 1000), 60000)
 
+    const timer = setInterval(() => void this.tick(sessionId), interval)
+    /*
+     * 采样定时器不该把进程钉住。应用退出时 index.ts 会先 stop 掉监控，
+     * 但「用户在设置里关掉窗口 / 主进程进入退出流程」的那一瞬间如果还有
+     * 一个 3 秒节拍在排队，未 unref 的定时器会让 process 多活一拍，
+     * 表现为退出慢、或退出过程中还发出一条 exec 采样的报错。
+     */
+    timer.unref?.()
     const monitor: Monitor = {
       intervalMs: interval,
-      timer: setInterval(() => void this.tick(sessionId), interval),
+      timer,
       snapshot: null,
       busy: false,
       failures: 0

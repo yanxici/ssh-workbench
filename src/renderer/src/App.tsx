@@ -19,7 +19,7 @@ import {
   startHeuristicSweep,
   stopHeuristicSweep
 } from '@/lib/taskNotify'
-import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
+import { getSessionById, terminalRegistry, useSessionStore } from '@/stores/sessionStore'
 import { resetSessionCwd } from '@/stores/cwdStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { runCommand } from '@/stores/executionStore'
@@ -429,11 +429,16 @@ export function App(): React.JSX.Element {
        * 重建期间到达的字节会丢给一个已经 dispose 的回调。
        */
       const unreadState = useSessionStore.getState()
+      /*
+       * 只查一次会话对象，未读判定与下面的串口判定共用。
+       * 原来这里两处各 sessions.find 一次（每帧两次 O(n)，多标签时肉眼可见），
+       * 换成 getSessionById 的引用缓存索引。
+       */
+      const session = getSessionById(sessionId)
       const unreadOwner = paneOwnerOf(sessionId)
       const unreadVisible =
         unreadState.activeId !== null && paneOwnerOf(unreadState.activeId) === unreadOwner
-      const unreadStatus =
-        unreadState.sessions.find((x) => x.id === sessionId)?.status ?? 'disconnected'
+      const unreadStatus = session?.status ?? 'disconnected'
       if (
         shouldMarkUnread({
           isVisibleInActiveTab: unreadVisible,
@@ -451,9 +456,8 @@ export function App(): React.JSX.Element {
        * 有界 FIFO，等 registry.set 完成后再按序排空。
        * 这样「字节先到、终端后到」不再静默丢失。
        */
-      const serialSession = useSessionStore.getState().sessions.find((s) => s.id === sessionId)
       let outgoing = data
-      if (serialSession?.kind === 'serial') {
+      if (session?.kind === 'serial') {
         useSerialMonitorStore.getState().recordData(sessionId, data)
         if (useSerialMonitorStore.getState().timestampById[sessionId]) {
           outgoing = stampSerialChunk(sessionId, data)

@@ -290,6 +290,8 @@ function selectChangedScripts(allFiles, baseRef) {
       matchBy(/theme|design-tokens|motion|experimental-flags|p2-theme/)
     }
     if (/settings|jsonStore|repo\//i.test(p)) matchBy(/jsonstore|conn-group|repository-split|experimental-flags/)
+    // 渲染层 store 的「静默失败 / 定时器 / 重染 / 上报节流」这类行为只在这个脚本里断言
+    if (/renderer\/src\/(stores|lib)\//i.test(p)) matchBy(/p2-runtime/)
     if (/shortcut|overlayKeys|a11y/i.test(p)) matchBy(/shortcut|keyboard-a11y/)
     if (/TabBar|ContextMenu|MainWorkspace|panel/i.test(p)) matchBy(/tabmenu|panel-switch|layout/)
     if (/native\/|rust|src\/main\/native/i.test(p)) matchBy(/native-core/)

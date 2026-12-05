@@ -5,6 +5,12 @@ import { call } from '@/lib/ipc'
 import { sortGroupNames } from '@/lib/groupOrder'
 import { searchCommands } from '@/lib/commandSearch'
 import { tNow } from '@/i18n/core'
+/*
+ * 默认分组是数据键，不是文案：必须用与主进程落库一致的常量，
+ * 不能取当前语言的译文（英文界面下 tNow 返回 'Default'，与库里存的
+ * '默认' 分成两个组，左侧索引点进去还会显示「没有命令」）。
+ */
+import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
 import { useToastStore } from './toastStore'
 import { useSettingsStore } from './settingsStore'
 
@@ -127,7 +133,8 @@ export const useCommandStore = create<CommandState>()((set, get) => ({
     const g = name.trim()
     if (!g) return false
     const exists =
-      get().commands.some((c) => (c.group || tNow('cmd.defaultGroup')) === g) || savedGroups().includes(g)
+      get().commands.some((c) => (c.group || DEFAULT_COMMAND_GROUP) === g) ||
+      savedGroups().includes(g)
     if (exists) {
       useToastStore.getState().push({ kind: 'warning', title: tNow('cmd.toast.groupExists', { group: g }) })
       return false
@@ -233,7 +240,7 @@ export function groupCommands(
     const map = new Map<string, Command[]>()
     for (const c of commands) {
       if (!appliesTo(c, env)) continue
-      const key = c.group || tNow('cmd.defaultGroup')
+      const key = c.group || DEFAULT_COMMAND_GROUP
       const list = map.get(key)
       if (list) list.push(c)
       else map.set(key, [c])
@@ -257,7 +264,7 @@ export function groupCommands(
 
   const map = new Map<string, Command[]>()
   for (const r of ranked) {
-    const key = r.command.group || tNow('cmd.defaultGroup')
+    const key = r.command.group || DEFAULT_COMMAND_GROUP
     const list = map.get(key)
     if (list) list.push(r.command)
     else map.set(key, [r.command])
@@ -265,7 +272,7 @@ export function groupCommands(
   // 搜索态下组也按「组内最高分」排序：命中密集的分组排在前面
   const groupScore = new Map<string, number>()
   for (const r of ranked) {
-    const key = r.command.group || tNow('cmd.defaultGroup')
+    const key = r.command.group || DEFAULT_COMMAND_GROUP
     groupScore.set(key, Math.max(groupScore.get(key) ?? 0, r.score))
   }
   return [...map.keys()]

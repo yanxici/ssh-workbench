@@ -123,8 +123,17 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
   onlyGroup: null,
 
   load: async () => {
+    /*
+     * 失败时不能落成 `list ?? []`。call() 在 IPC 失败时返回 null，直接展开成空数组
+     * 等于「一次瞬时失败把界面上的连接全清空」——用户看到列表变空，还以为配置丢了。
+     * 加载失败只标记 loaded（免首屏一直转圈），保留上一次成功拿到的那份。
+     */
     const list = await call(window.api.conn.list(), { silent: true })
-    set({ connections: list ?? [], loaded: true })
+    if (list === null) {
+      set({ loaded: true })
+      return
+    }
+    set({ connections: list, loaded: true })
   },
 
   save: async (input) => {

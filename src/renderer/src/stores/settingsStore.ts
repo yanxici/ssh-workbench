@@ -2,8 +2,10 @@ import { create } from 'zustand'
 import type { AppSettings, ThemeMode } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { getThemeVariant, type ThemeVars } from '@/theme/colorThemes'
-import { applyHighlightPrefs } from '@/lib/highlightRuntime'
+import { applyHighlightPrefs, repaintViewport } from '@/lib/highlightRuntime'
 import { setActiveLang } from '@/i18n/core'
+/** 只取注册表，不取 hook：这里不在 React 渲染里，不能用 store hook */
+import { terminalRegistry } from './sessionStore'
 
 /** 与主进程 DEFAULT_SETTINGS 对齐的兜底值（加载完成前使用） */
 const FALLBACK: AppSettings = {
@@ -30,6 +32,21 @@ const FALLBACK: AppSettings = {
   /* 与主进程 DEFAULT_SETTINGS 对齐：缺省全部关闭（旧视觉），终端用 DOM 渲染器；动效缺省开启 */
   experimental: { tokens: {}, terminalRenderer: 'dom', motion: true },
   connectionGroupCollapsed: {}
+}
+
+/*
+ * 改完高亮规则后把已存在的终端重染一遍。
+ *
+ * 只重编译规则的话，新输出会用新规则，但屏幕上已经滚出来的内容要等下一次
+ * 刷新才变色 —— 用户改完设置回头看终端「一点反应都没有」，以为没生效。
+ * repaintViewport 只处理可视屏（最多几百行），终端数量级本来就是个位数。
+ *
+ * 注意：这里只读 terminalRegistry，不订阅 store，所以在 store 的 load/update
+ * 里直接调用不会形成渲染环。隐藏标签的 term 尺寸是旧的，重染位置按 marker
+ * 锚定，切回来仍然正确。
+ */
+function repaintAllTerminals(): void {
+  for (const [sessionId, entry] of terminalRegistry) repaintViewport(sessionId, entry.term)
 }
 
 /** 按主题模式解析当前是否为暗色 */
@@ -110,6 +127,7 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
      * 把规则挂在 store 的加载/更新两处，是唯一能覆盖「先开终端、后改规则」的顺序。
      */
     applyHighlightPrefs(settings.outputHighlight)
+    repaintAllTerminals()
 
     // 「跟随系统」时响应系统主题变化（只绑定一次）
     if (!mediaBound) {
@@ -134,6 +152,7 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
       applyTheme(next.theme, next.colorTheme)
       applyMotion(next.experimental?.motion)
       applyHighlightPrefs(next.outputHighlight)
+      repaintAllTerminals()
     }
   }
 }))

@@ -16,17 +16,24 @@ let installed = false
 /** 防止同一个异常在短时间里刷爆日志（主进程还会再做一次聚合，这里是第一道闸） */
 const seen = new Map<string, number>()
 const THROTTLE_MS = 10_000
+/** 键数硬上限：只按时间清理挡不住短时间涌入几百个**不同** key 的情况 */
+const MAX_SEEN = 200
 
 function shouldReport(key: string): boolean {
   const now = Date.now()
   const last = seen.get(key)
   if (last !== undefined && now - last < THROTTLE_MS) return false
+  // 重新插入一遍，让 Map 的插入序等于最近使用序（下面按序淘汰才是 LRU 而不是随机）
+  if (last !== undefined) seen.delete(key)
   seen.set(key, now)
-  // 简单清理，避免 seen 无限增长
-  if (seen.size > 200) {
-    for (const [k, t] of seen) {
-      if (now - t > THROTTLE_MS) seen.delete(k)
-    }
+  if (seen.size <= MAX_SEEN) return true
+  // 先清过期键，仍超限再按最久未使用淘汰，保证 seen 严格有界
+  for (const [k, t] of seen) {
+    if (now - t > THROTTLE_MS) seen.delete(k)
+  }
+  for (const k of seen.keys()) {
+    if (seen.size <= MAX_SEEN) break
+    seen.delete(k)
   }
   return true
 }

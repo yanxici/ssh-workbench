@@ -46,8 +46,22 @@ export class EditorSearchCache {
     return index
   }
 
+  /**
+   * 命中即刷新插入顺序。
+   *
+   * Map 的迭代顺序是插入顺序，淘汰取的又是首个键 —— 只在 get 里读不重排，
+   * 淘汰策略就退化成 FIFO：maxDocs=2 时在 A、B 两个文档间来回搜索，
+   * 每次都把**刚用过**的那个淘汰掉，命中率恒为 0，还在反复重建 Rust 索引。
+   */
+  private touch(key: string, index: NativeLogIndex): NativeLogIndex {
+    this.docs.delete(key)
+    this.docs.set(key, index)
+    return index
+  }
+
   get(key: string): NativeLogIndex | undefined {
-    return this.docs.get(key)
+    const index = this.docs.get(key)
+    return index ? this.touch(key, index) : undefined
   }
 
   evict(key: string): boolean {
@@ -82,10 +96,11 @@ export class EditorSearchCache {
     caseSensitive: boolean,
     limit: number
   ): Promise<EditorCacheSearchResult> {
-    const index = this.docs.get(key)
-    if (!index) {
+    const found = this.docs.get(key)
+    if (!found) {
       return { cached: false, positions: new Uint32Array(0), truncated: false }
     }
+    const index = this.touch(key, found)
     if (!query) {
       return { cached: true, positions: new Uint32Array(0), truncated: false }
     }

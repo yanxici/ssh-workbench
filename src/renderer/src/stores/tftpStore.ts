@@ -18,6 +18,25 @@ import { notifyTask } from '@/lib/taskNotify'
 const MAX_LOGS = 200
 
 /**
+ * 状态刷新聚合窗口（尾沿）。
+ *
+ * U-Boot 拉固件时每个块都会来一条日志，重传/超时时更密 —— 一条日志一次
+ * tftp.state() 就是几百次 IPC + 几百次 store 写入，而界面上的 progress 只是
+ * 一个数字，中间态根本看不见。尾沿 300ms 保证「只在安静下来之后拉一次」，
+ * 大文件陆续推进时也不会退化成每 300ms 一次的节流。
+ */
+const REFRESH_MS = 300
+let refreshTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleRefresh(get: () => TftpState): void {
+  if (refreshTimer !== null) clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null
+    void get().refresh()
+  }, REFRESH_MS)
+}
+
+/**
  * 从日志文本里认出「这次传输结束了」。
  *
  * 为什么不给 TFTP 加一个专门的完成事件：主进程那边唯一的收口是
@@ -87,8 +106,8 @@ export const useTftpStore = create<TftpState>((set, get) => ({
   applyLog: (event) => {
     const logs = [...get().logs, event]
     set({ logs: logs.length > MAX_LOGS ? logs.slice(logs.length - MAX_LOGS) : logs })
-    // 传输进度只在主进程知道，收到日志就顺手同步一次快照
-    void get().refresh()
+    // 传输进度只在主进程知道，收到日志就顺手同步一次快照（聚合到 300ms 尾沿）
+    scheduleRefresh(get)
     /*
      * TFTP 刷固件是"点了按钮去泡杯咖啡"的典型场景：整个传输 30 秒到几分钟，
      * 期间界面只有日志在滚。所以结束必须主动喊人 —— 尤其失败时（超时/对端中止）

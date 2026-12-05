@@ -36,10 +36,11 @@ import {
 import { DynamicIcon } from '@/lib/icons'
 import { cn, formatRelativeTime } from '@/lib/utils'
 import { ConfirmDialog, ContextMenu, useContextMenu, type MenuEntry } from '@/components/ui'
+import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
 import { Highlight } from './Highlight'
 import { isImeComposing } from '@/lib/ime'
 import { useOverlayEscape } from '@/lib/overlayKeys'
-import { translate, useI18n } from '@/i18n'
+import { useI18n } from '@/i18n'
 
 /**
  * 按钮墙的列数。
@@ -134,11 +135,11 @@ export function CommandCenter({
   const wallMode = query.trim().length === 0
   const wall = useMemo(() => {
     if (!wallMode) return []
-    const defaultGroup = translate('cmd.defaultGroup', lang)
     const order: string[] = []
     const map = new Map<string, typeof results>()
     for (const r of results) {
-      const g = r.command.group || defaultGroup
+      /* 分组名是数据键（要拿去和 scope.group 比对），不能取当前语言的译文 */
+      const g = r.command.group || DEFAULT_COMMAND_GROUP
       if (!map.has(g)) {
         map.set(g, [])
         order.push(g)
@@ -146,7 +147,7 @@ export function CommandCenter({
       map.get(g)!.push(r)
     }
     return order.map((group) => ({ group, items: map.get(group) ?? [] }))
-  }, [wallMode, results, lang])
+  }, [wallMode, results])
 
   /** id → 结果索引，按钮墙上点/悬停都要用，避免每块都 findIndex */
   /**
