@@ -734,7 +734,7 @@ async function main() {
       return false
     }
   }, 15000)
-  const bakOk = remoteExists('/e2e/one.txt.bak')
+  const bakGone = await waitFor(() => !remoteExists('/e2e/one.txt.bak'), 8000)
   check(
     '双击打开远端文件 → 读到原文',
     edOpen === 'ok' && edLoaded && edSame,
@@ -750,7 +750,7 @@ async function main() {
     layoutOk(edLayoutShort) && layoutOk(edLayoutLong),
     `short=${JSON.stringify(edLayoutShort)} long=${JSON.stringify(edLayoutLong)}`
   )
-  check('编辑器保存 → 远端更新 + .bak 备份', edSaved && bakOk, `bak=${bakOk}`)
+  check('编辑器保存 → 远端更新 + 清理临时备份', edSaved && bakGone, `saved=${edSaved} bakGone=${bakGone}`)
   /* S8 右键下载文件 */
   fs.rmSync(DL_DIR, { recursive: true, force: true })
   fs.mkdirSync(DL_DIR, { recursive: true })
