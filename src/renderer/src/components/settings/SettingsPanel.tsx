@@ -158,7 +158,7 @@ export function SettingsPanel({
         </div>
 
         <div className="flex items-center gap-2 border-t border-edge-soft px-2 pt-2.5 text-2xs text-ink-3">
-          <BrandMark size={18} className="shrink-0" />
+          <BrandMark size={18} variant="subtle" className="shrink-0" />
           <span className="font-medium text-ink-2">Portix</span>
           {version && <span className="ml-auto font-mono text-3xs">v{version}</span>}
         </div>

@@ -172,7 +172,7 @@ export function WelcomeQuickLaunch({
       <div className="w-full max-w-[660px]">
         {/* Brand header */}
         <div className="flex items-center gap-3.5">
-          <BrandMark size={44} className="shrink-0" />
+          <BrandMark size={44} variant="solid" className="shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="truncate text-base font-semibold tracking-[-0.02em] text-ink">
