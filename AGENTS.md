@@ -1,7 +1,7 @@
 # AGENTS.md — ssh-workbench（发布库）
 
 Portix / ssh-workbench 的**发布库**，GitHub: `yanxici/ssh-workbench`。
-发布库当前版本为 **v2.7.2**，业务修复与实验库同步，技术栈保持稳定：
+发布库当前版本为 **v2.7.3**，业务修复与实验库同步，技术栈保持稳定：
 Electron 33 / React 18 / xterm 5 / Tailwind 3 / Vite 5。
 
 **这个 checkout 是发布库，不是技术栈升级实验库。** 两条线版本号相同，目录名
@@ -25,7 +25,7 @@ npm run assert:line
 | Gitee | `w3554334905/ssh-workbench`（镜像） | — |
 | 本地目录 | `D:\ssh-workbench` | `D:\ssh-workbench-upgrade-x` |
 | 当前分支 | `main` | `main` |
-| 版本 | v2.7.2 | v2.7.2（同步跟进） |
+| 版本 | v2.7.3 | v2.7.3（同步跟进） |
 | Electron | **33.4.11**（Node 20 / Chromium 130 / ABI 130） | 45.3.1（Node 24 / Chromium 156 / ABI 150） |
 | React | **18.3.1** | 19.3.1 |
 | xterm | **5.5** | 6.0 |

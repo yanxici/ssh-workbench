@@ -20,7 +20,7 @@ Portix is a Windows desktop SSH and serial workbench built for embedded engineer
 
 Portix v2.7.2 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.7.2** · [Changelog](./CHANGELOG.md)
+Current: **v2.7.3** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -91,6 +91,14 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.7.3 · 2026-12-06
+
+- **More reliable large-file transfer and saving**: large file edits now write in chunks, so network hiccups can be located and rolled back, temporary files and backups are cleaned up, and no half-written file or leftover copy remains; local configuration writes also survive power loss or crashes more reliably.
+- **Safer windows and IPC**: pages other than the app's own page can no longer call internal file or command capabilities, and the main window cannot be navigated to external sites; update sources accept only safe protocols so an unknown installer cannot be substituted.
+- **Smoother terminal and batch operations**: heavy terminal output costs less UI work, directory listings refresh once after a batch transfer, and closing the flashing panel immediately stops probing so serial flashing is not disturbed.
+- **Fixed proxy tunnels rejecting large first payloads**: dynamic forwarding no longer closes connections whose client sends a sizable payload right after connect.
+- **Default groups fixed in the English UI**: new commands and connections no longer split the default group into two language-specific groups, and group filtering shows the right entries.
 
 ### v2.7.2 · 2026-12-04
 

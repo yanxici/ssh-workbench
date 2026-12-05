@@ -5,6 +5,23 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.3] - 2026-12-06
+
+<!-- release-notes:start -->
+- **大文件传输与保存更可靠。** 编辑并保存大文件时改为分块写入，遇到网络抖动能定位到具体位置并自动回滚，失败后会清理临时文件与备份，不再留下半截内容或垃圾副本；断电或异常退出后，本机配置的保存也更不容易损坏。
+- **连接与窗口更安全。** 应用自身页面之外的网页无法再调用内部文件、命令等能力，主窗口也不会被导航到外部站点；更新源只接受安全协议，避免被替换成来源不明的安装包。
+- **终端与批量操作更流畅。** 终端大量输出时界面开销更低，批量传输完成后目录只刷新一次；关闭刷机面板会立即停止等待探测，串口刷机时不再被多余探测打扰。
+- **修复代理转发首包较大时被误拒绝的问题。** 通过代理动态转发时，连接建立后立即发送较大数据的客户端不再被误判为非法握手而断开。
+- **英文界面下的默认分组恢复正常。** 英文界面新建命令或连接时，默认分组不再分裂成中英文两个组，分组过滤能正常显示内容。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **大文件传输与原子落盘**: SFTP `writeText` now writes in serial 256 KB chunks with per-chunk timeouts and cleans up `.bak` on success and failure; ShellFS checks the pty write return value and waits for drain; `JsonStore` uses pid + UUID temp names with an fsync before rename, archives corrupt files and notifies the user; ZIP entries are capped at 65,535; native mutex poisoning falls back instead of aborting, out-of-range ports are filtered, serial/SSH stream decoders flush on close, directory load failures are reported per directory, non-contiguous CIDR masks are rejected, mDNS records are bounded, and network metrics are parsed independently of CPU.
+- **Security boundaries**: explicit `contextIsolation`/`nodeIntegration`, `will-navigate`/`will-redirect` blocking, `senderFrame` validation in `handle()`, and 93 additional IPC argument validators; SOCKS5 handshake timeout and 4096-byte cap, dynamic forwarding concurrency cap of 256, proxy target hostname allow-list; knownHosts trim + lowercase with explicit overwrite confirmation; updater feed protocol validation; pathGuard fails closed and folds local admin shares; TFTP only allows same-IP takeover.
+- **Renderer performance and silent failures**: reference-cached `getSessionById`, 300 ms trailing aggregation for SFTP/TFTP completion refreshes, sliced serial timestamp implementation, default group data constants, LRU editor cache, strictly bounded error reporter, `catch` on session open/reconnect/openShell, firmware polling stops when the panel closes, settings changes repaint visible terminals, and metrics/monitor timers are unref'd.
+- **Proxy large first payload**: the SOCKS5 handshake cap now only applies while the handshake is incomplete; bytes after a full CONNECT request are forwarded as tunnel payload, fixing rejection of large first payloads.
+
 ## [2.7.2] - 2026-12-04
 
 <!-- release-notes:start -->
