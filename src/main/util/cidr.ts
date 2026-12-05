@@ -21,12 +21,25 @@ export function prefixToMask(prefix: number): number {
   return (0xffffffff << (32 - prefix)) >>> 0
 }
 
+/**
+ * 点分掩码 → 前缀长度。
+ *
+ * 只数高位连续 1 是不够的：非连续掩码（Windows 上个别虚拟网卡 / 手工配置会给出
+ * 255.0.255.0 这类值）按高位计数会被当成 /8，于是 10.1.2.3 被算成 10.0.0.0/8，
+ * 接着 expandCidrHosts 要么抛「网段过大」，要么给用户一个根本不对的建议网段。
+ * 这类掩码不存在等价前缀，直接报错让调用方跳过该网卡。
+ */
 export function maskToPrefix(netmask: string): number {
   const mask = ipToInt(netmask)
   let prefix = 0
+  let seenZero = false
   for (let i = 31; i >= 0; i--) {
-    if ((mask >>> i) & 1) prefix += 1
-    else break
+    if ((mask >>> i) & 1) {
+      if (seenZero) throw new Error(`非法子网掩码（1 位不连续）：${netmask}`)
+      prefix += 1
+    } else {
+      seenZero = true
+    }
   }
   return prefix
 }

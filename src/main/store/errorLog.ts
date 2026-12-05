@@ -19,7 +19,7 @@ import { app } from 'electron'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ErrorEntry, ErrorLogStats } from '@shared/types'
-import { JsonStore, dataDir } from './jsonStore'
+import { JsonStore, dataDir, onStoreCorrupt } from './jsonStore'
 
 /** 最多保留条数 */
 const MAX_ENTRIES = 500
@@ -176,6 +176,29 @@ export async function recordError(input: RecordErrorInput): Promise<ErrorEntry |
     return null
   }
 }
+
+/*
+ * 数据文件损坏的回执。
+ *
+ * jsonStore 发现某个 JSON 解析不了时会把它改名成 .corrupt-<ts> 然后当成空数据
+ * 继续跑 —— 对用户来说就是「连接/分组/设置凭空清空」。这里把它落到错误日志，
+ * 用户至少能在面板里看到哪份文件坏了、备份叫什么，而不是一脸茫然。
+ *
+ * 用 warn 而不是 error：应用没崩，功能靠空数据降级继续可用。
+ */
+onStoreCorrupt(({ file, backup }) => {
+  // 只报文件名，不把完整路径写进用户会复制外发的日志里
+  const name = file.slice(Math.max(file.lastIndexOf('\\'), file.lastIndexOf('/')) + 1)
+  void recordError({
+    level: 'warn',
+    source: 'store:corrupt',
+    title: `数据文件损坏，已隔离为备份：${name}`,
+    detail:
+      `原文件解析失败（不是本应用写入的合法 JSON）。` +
+      `已改名为 ${backup}，本次以空数据启动。` +
+      `如需人工恢复，可检查该备份文件；删除它就是放弃这份数据。`
+  })
+})
 
 /** 读取全部（新的在前） */
 export async function listErrors(): Promise<ErrorEntry[]> {

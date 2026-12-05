@@ -135,19 +135,35 @@ function makeEncoder(charset: SerialCharset): (text: string) => Buffer | string 
   return (text) => loadIconv().encode(text, charset)
 }
 
+export interface StreamDecoder {
+  /** 喂一段字节，返回能确定的字符（尾部半个码点留在解码器里） */
+  decode(buf: Buffer): string
+  /** 收尾：把留在解码器里的残字节吐出来（不完整的字节换成 U+FFFD） */
+  flush(): string
+}
+
 /** 取流式解码器；iconv-lite 对未知编码返回 undefined，此处兜底 UTF-8 */
-function makeDecoder(charset: SerialCharset): (buf: Buffer) => string {
+function makeDecoder(charset: SerialCharset): StreamDecoder {
   if (charset === 'utf-8') {
     // UTF-8 也要流式：多字节字符同样会被分片切断
     const dec = new TextDecoder('utf-8', { fatal: false })
-    return (buf) => dec.decode(buf, { stream: true })
+    return {
+      decode: (buf) => dec.decode(buf, { stream: true }),
+      flush: () => dec.decode()
+    }
   }
   const dec = loadIconv().getDecoder(charset)
   if (!dec) {
     const fallback = new TextDecoder('utf-8', { fatal: false })
-    return (buf) => fallback.decode(buf, { stream: true })
+    return {
+      decode: (buf) => fallback.decode(buf, { stream: true }),
+      flush: () => fallback.decode()
+    }
   }
-  return (buf) => dec.write(buf)
+  return {
+    decode: (buf) => dec.write(buf),
+    flush: () => dec.end() ?? ''
+  }
 }
 
 export interface SerialTransportOptions {
@@ -194,7 +210,7 @@ export class SerialTransport implements Transport {
   private readonly events: TransportEvents
   private readonly portFactory?: (config: SerialConfig) => SerialPortLike
   private port?: SerialPortLike
-  private decode: (buf: Buffer) => string
+  private dec: StreamDecoder
   private encodeText: (text: string) => Buffer | string
   private opened = false
   /** 本实现主动 close()：之后的端口事件不再上报 */
@@ -231,7 +247,7 @@ export class SerialTransport implements Transport {
     this.config = options.config
     this.events = events
     this.portFactory = options.portFactory
-    this.decode = makeDecoder(options.config.charset)
+    this.dec = makeDecoder(options.config.charset)
     this.encodeText = makeEncoder(options.config.charset)
     // 构造函数里就收敛一次：串口参数在会话存续期间不会变（改参数即重连），
     // 每个字符都重新解析一遍配置纯属浪费
@@ -260,7 +276,7 @@ export class SerialTransport implements Transport {
       if (this.closing) return
       // 文本走归一（补 CR），raw 原样透传：ZMODEM 帧与二进制协议靠 raw 判帧，
       // 改动一个字节 CRC 就废了，所以两者必须分开走
-      const inbound = normalizeInboundNewlines(this.decode(chunk), this.lastWasCR)
+      const inbound = normalizeInboundNewlines(this.dec.decode(chunk), this.lastWasCR)
       this.lastWasCR = inbound.lastWasCR
       this.events.onData(chunk, inbound.text)
     })
@@ -383,10 +399,31 @@ export class SerialTransport implements Transport {
     if (this.closing) return
     this.closing = true
     this.resetPacing()
+    this.flushDecoder()
     const port = this.port
     this.port = undefined
     if (!port) return
     this.releasePort(port)
+  }
+
+  /**
+   * 关流前把解码器里剩下的半截吐出来。
+   *
+   * 流式解码器会把「还没凑齐的多字节字符」留在内部；不 flush 就直接废弃，
+   * 设备最后打印的半个汉字会永久丢失。更糟的是同实例被复用（测试注入）时，
+   * 旧尾巴会与下一条连接的首帧拼在一起，变成一串乱码。
+   */
+  private flushDecoder(): void {
+    try {
+      const tail = this.dec.flush()
+      if (tail) {
+        const inbound = normalizeInboundNewlines(tail, this.lastWasCR)
+        this.lastWasCR = inbound.lastWasCR
+        this.events.onData(Buffer.alloc(0), inbound.text)
+      }
+    } catch {
+      /* 解码器已释放时忽略 */
+    }
   }
 
   /**

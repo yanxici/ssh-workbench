@@ -145,6 +145,7 @@ export class SshTransport implements Transport {
     if (this.closing) return
     this.closing = true
     this.pendingSize = undefined
+    this.flushDecoder()
     try {
       this.shell?.end()
     } catch {
@@ -166,5 +167,15 @@ export class SshTransport implements Transport {
     if (this.closing) return
     // StringDecoder 保证跨帧的多字节 UTF-8 字符不被切断
     this.events.onData(chunk, this.decoder.write(chunk))
+  }
+
+  /** 关流前吐出 StringDecoder 里残留的半截多字节字符（见 serialTransport.flushDecoder） */
+  private flushDecoder(): void {
+    try {
+      const tail = this.decoder.end()
+      if (tail) this.events.onData(Buffer.alloc(0), tail)
+    } catch {
+      /* decoder 已释放时忽略 */
+    }
   }
 }

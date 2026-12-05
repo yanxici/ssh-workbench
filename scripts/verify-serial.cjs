@@ -413,7 +413,8 @@ async function main() {
   )
   await stGbk.open({ cols: 80, rows: 24 })
   // 从第 3 字节切断：'中' 是 2 字节，'文' 的 2 字节会被劈成两半
-  const decoded = stGbk['decode'](bytes.subarray(0, 3)) + stGbk['decode'](bytes.subarray(3))
+  // 解码器字段是 this.dec（StreamDecoder：decode/flush），对外不导出，只能按私有字段名摸
+  const decoded = stGbk['dec'].decode(bytes.subarray(0, 3)) + stGbk['dec'].decode(bytes.subarray(3))
   check('GBK 分片解码不切坏汉字', decoded === '中文测试', JSON.stringify(decoded))
 
   /* 14. DTR 只在 autoReset 时脉冲 */

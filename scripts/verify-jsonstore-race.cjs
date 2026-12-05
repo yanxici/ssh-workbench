@@ -43,7 +43,11 @@ async function main() {
 
   const bundle = path.join(stubDir, 'jsonstore.cjs')
   await esbuild.build({
-    stdin: { contents: 'export { JsonStore } from ' + JSON.stringify(SRC), resolveDir: ROOT, loader: 'ts' },
+    stdin: {
+      contents: 'export { JsonStore, observeTmpName } from ' + JSON.stringify(SRC),
+      resolveDir: ROOT,
+      loader: 'ts'
+    },
     bundle: true,
     platform: 'node',
     format: 'cjs',
@@ -52,7 +56,7 @@ async function main() {
     logLevel: 'error',
     alias: { '@shared': path.join(ROOT, 'src/shared'), electron: path.join(stubDir, 'electron.cjs') }
   })
-  const { JsonStore } = require(bundle)
+  const { JsonStore, observeTmpName } = require(bundle)
 
   const file = path.join(dir, 'data', 'race.json')
   const store = new JsonStore(file, () => [])
@@ -99,15 +103,28 @@ async function main() {
   const file8 = path.join(dir, 'data', 'f8.json')
   const store8 = new JsonStore(file8, () => [])
   await store8.write([{ id: 'old' }])
-  fs.mkdirSync(file8 + '.tmp')
+  /*
+   * 临时名带 pid + UUID 之后不再可预测，改为在「名字算好、writeFile 之前」
+   * 那个观察口里把同路径占成目录 —— 这样制造的仍是货真价实的 EISDIR，
+   * 而正式文件毫发无损，R8b/R8c「缓存不投毒 + 磁盘仍是旧值」的判据得以保留。
+   */
+  let squatted = ''
+  /* 观察者是全局登记的，只对这一次写生效：否则后面 R9/R10 的每次写入都会被占住 */
+  let squatOnce = true
+  observeTmpName((tmp) => {
+    if (!squatOnce) return
+    squatOnce = false
+    squatted = tmp
+    fs.mkdirSync(tmp)
+  })
   let write8Rejected = false
   try {
     await store8.write([{ id: 'new' }, { id: 'new2' }])
   } catch {
     write8Rejected = true
   }
-  check('R8a 占住临时路径后写入确实失败', write8Rejected)
-  fs.rmSync(file8 + '.tmp', { recursive: true, force: true })
+  check('R8a 占住临时路径后写入确实失败', write8Rejected && squatted !== '', squatted)
+  if (squatted) fs.rmSync(squatted, { recursive: true, force: true })
   const afterFail = await store8.read()
   check(
     'R8b 写失败后 read() 返回磁盘真实旧值而非幻影新值',

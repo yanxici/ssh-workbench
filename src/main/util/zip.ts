@@ -93,7 +93,18 @@ function dosDateTime(date: Date): { time: number; date: number } {
 
 /* ------------------------------ 打包 ------------------------------ */
 
+/**
+ * ZIP 的 EOCD 里条目数是 u16，第 65536 个条目开始只能截断 ——
+ * 截断不报错，解压侧表现为「少文件」。所以在入参处就拒绝，别产出坏包。
+ */
+export const MAX_ZIP_ENTRIES = 65_535
+
 export function createZip(entries: ZipEntry[], now = new Date()): Buffer {
+  if (entries.length > MAX_ZIP_ENTRIES) {
+    throw new Error(
+      `备份文件数量 ${entries.length} 超过 ZIP 上限 ${MAX_ZIP_ENTRIES}，请分批备份`
+    )
+  }
   const { time, date } = dosDateTime(now)
   const locals: Buffer[] = []
   const centrals: Buffer[] = []

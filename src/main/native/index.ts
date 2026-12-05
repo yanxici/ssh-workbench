@@ -4,7 +4,12 @@ import { createGunzip } from 'node:zlib'
 import type { Transform } from 'node:stream'
 import type { DiffLine, TextEncoding } from '@shared/types'
 import { lineDiff as jsLineDiff } from '../util/lineDiff'
-import { createZip as jsCreateZip, zipEntryName as jsZipEntryName, type ZipEntry } from '../util/zip'
+import {
+  MAX_ZIP_ENTRIES,
+  createZip as jsCreateZip,
+  zipEntryName as jsZipEntryName,
+  type ZipEntry
+} from '../util/zip'
 import {
   createStreamDecoder as jsCreateStreamDecoder,
   decodeStreamStart as jsDecodeStreamStart,
@@ -568,7 +573,24 @@ export function zipEntryName(raw: string): string {
   )
 }
 
+/**
+ * 建 zip。
+ *
+ * 原生侧会因条目超限或压缩失败返回 Err，这里统一翻成 Buffer 之前先抛出 ——
+ * 调用方（备份流程）在上层把异常转成用户可读失败，绝不让它变成进程级 panic。
+ */
 export function createZip(entries: ZipEntry[], now = new Date()): Buffer {
+  /*
+   * 条目上限在进原生之前就拦住：
+   *   - 原生侧超限会返回 Err，而 withNative 的 catch 会把它吞掉再走 JS 回退，
+   *     用户最终看到的是 Node 的 ERR_OUT_OF_RANGE（没有任何可读信息）；
+   *   - 两处都校验一遍，原生缺失时行为也一致。
+   */
+  if (entries.length > MAX_ZIP_ENTRIES) {
+    throw new Error(
+      `备份文件数量 ${entries.length} 超过 ZIP 上限 ${MAX_ZIP_ENTRIES}，请分批备份`
+    )
+  }
   return withNative(
     (native) =>
       native.createZip(

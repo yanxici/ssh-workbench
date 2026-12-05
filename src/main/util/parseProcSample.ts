@@ -64,44 +64,66 @@ export function parseSample(
 
   const metrics: SampleMetrics = {}
 
+  /*
+   * 网络累计量独立解析。
+   *
+   * 旧实现把这段嵌在 `if (cpuLine)` 里，于是容器/精简系统读不到 /proc/stat 时
+   * 网络吞吐也一起静默消失 —— 与文件头「各段失败不影响其他段」的约定相反。
+   * 现在只有「累加值算出来」这一件事挂在 CPU 分支上，见下面的 snapshot 组装。
+   */
+  let rx = 0
+  let tx = 0
+  for (const line of netPart.split('\n').slice(2)) { // 跳过两行表头
+    const idx = line.indexOf(':')
+    if (idx < 0) continue
+    const name = line.slice(0, idx).trim()
+    if (!name || name === 'lo') continue
+    const f = line.slice(idx + 1).trim().split(/\s+/).map(Number)
+    if (f.length >= 9 && Number.isFinite(f[0]) && Number.isFinite(f[8])) {
+      rx += f[0]
+      tx += f[8]
+    }
+  }
+
   /* ---------- CPU（jiffies 差分） ---------- */
   let snapshot: ProcSnapshot | null = null
+  let cpuTotal = 0
+  let cpuIdle = 0
+  let cpuSeen = false
   const cpuLine = statPart.split('\n').find((l) => l.trim().startsWith('cpu '))
   if (cpuLine) {
     const fields = cpuLine.trim().split(/\s+/).slice(1).map(Number)
     if (fields.length >= 5 && fields.every((n) => Number.isFinite(n))) {
-      const total = fields.reduce((a, b) => a + b, 0)
-      const idle = (fields[3] ?? 0) + (fields[4] ?? 0) // idle + iowait
+      cpuTotal = fields.reduce((a, b) => a + b, 0)
+      cpuIdle = (fields[3] ?? 0) + (fields[4] ?? 0) // idle + iowait
+      cpuSeen = true
+    }
+  }
 
-      // 网络部分（同一帧一起计算，便于与 CPU 共用 prev）
-      let rx = 0
-      let tx = 0
-      const netLines = netPart.split('\n').slice(2) // 跳过两行表头
-      for (const line of netLines) {
-        const idx = line.indexOf(':')
-        if (idx < 0) continue
-        const name = line.slice(0, idx).trim()
-        if (!name || name === 'lo') continue
-        const f = line.slice(idx + 1).trim().split(/\s+/).map(Number)
-        if (f.length >= 9 && Number.isFinite(f[0]) && Number.isFinite(f[8])) {
-          rx += f[0]
-          tx += f[8]
-        }
-      }
+  /*
+   * 没有 cpu 行时沿用上一帧的 jiffies 基准。
+   * 这样下一帧 cpu 行回来时 Δ 覆盖的是整段窗口（平均值仍然正确），
+   * 网络累计量也不会因为一次 /proc/stat 抖动就丢掉基准、把速率显示成 0。
+   */
+  if (!cpuSeen && prev) {
+    cpuTotal = prev.cpuTotal
+    cpuIdle = prev.cpuIdle
+  }
+  if (cpuSeen || prev) {
+    snapshot = { ts: now, cpuTotal, cpuIdle, netRx: rx, netTx: tx }
+  }
 
-      snapshot = { ts: now, cpuTotal: total, cpuIdle: idle, netRx: rx, netTx: tx }
-
-      if (prev) {
-        const dTotal = total - prev.cpuTotal
-        const dIdle = idle - prev.cpuIdle
-        if (dTotal > 0) {
-          metrics.cpuPercent = round1(Math.min(100, Math.max(0, (1 - dIdle / dTotal) * 100)))
-        }
-        const dtSec = Math.max((now - prev.ts) / 1000, 0.1)
-        metrics.netRxKbps = round1(Math.max(0, rx - prev.netRx) / dtSec / 1024)
-        metrics.netTxKbps = round1(Math.max(0, tx - prev.netTx) / dtSec / 1024)
+  if (snapshot && prev) {
+    if (cpuSeen) {
+      const dTotal = cpuTotal - prev.cpuTotal
+      const dIdle = cpuIdle - prev.cpuIdle
+      if (dTotal > 0) {
+        metrics.cpuPercent = round1(Math.min(100, Math.max(0, (1 - dIdle / dTotal) * 100)))
       }
     }
+    const dtSec = Math.max((now - prev.ts) / 1000, 0.1)
+    metrics.netRxKbps = round1(Math.max(0, rx - prev.netRx) / dtSec / 1024)
+    metrics.netTxKbps = round1(Math.max(0, tx - prev.netTx) / dtSec / 1024)
   }
 
   /* ---------- 负载 ---------- */

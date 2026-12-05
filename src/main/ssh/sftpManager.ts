@@ -783,15 +783,6 @@ function pReadFile(sftp: SFTPWrapper, path: string): Promise<Buffer> {
   )
 }
 
-function pWriteFile(sftp: SFTPWrapper, path: string, data: Buffer): Promise<void> {
-  return withTimeout(
-    new Promise<void>((resolve, reject) => {
-      sftp.writeFile(path, data, (err) => (err ? reject(err) : resolve()))
-    }),
-    EDIT_WRITE_TIMEOUT_MS,
-    '写入远端文件'
-  )
-}
 
 /**
  * 关闭远端句柄。
@@ -1371,6 +1362,31 @@ function pWrite(
   })
 }
 
+/**
+ * 分块写远端文件（保留打开时的句柄语义）。
+ *
+ * 为什么要分块：writeFile 是「整份 Buffer 交给 ssh2，由它自己切包并发发出去」，
+ * 一次性 32 MB 意味着同时在途几十个 SFTP WRITE 包 —— 老设备（Dropbear、
+ * Go pkg/sftp、BusyBox）的接收窗口很小，多出来的包只能排在通道里，内存翻倍
+ * 并且超时判定只会落到最外层那一个 180 秒上，失败信息里看不出卡在哪一块。
+ * 这里改成串行 256 KB（与下载侧 CHUNK_SIZE 同源），每块单独带超时，
+ * 中断点能定位到具体 offset。
+ *
+ * 顺序 await 而不是并发：SFTP 协议对同一 handle 的并发写不保证顺序，
+ * 乱序会直接写坏内容。分块的价值在限制在途量与错误定位，不在提高吞吐。
+ */
+async function writeRemoteChunked(sftp: SFTPWrapper, path: string, data: Buffer): Promise<void> {
+  const handle = await pOpen(sftp, path, 'w')
+  try {
+    for (let pos = 0; pos < data.length; pos += CHUNK_SIZE) {
+      const len = Math.min(CHUNK_SIZE, data.length - pos)
+      await withTimeout(pWrite(sftp, handle, data, pos, len, pos), CHUNK_TIMEOUT_MS, '写入远端文件')
+    }
+  } finally {
+    await pClose(sftp, handle)
+  }
+}
+
 /** 删除远端半截文件；通道已死时借一次重连再删（否则 file 会一直留在远端） */
 async function discardRemoteOnFresh(
   conn: SFTPWrapper,
@@ -1460,8 +1476,19 @@ async function commitRemotePart(
       /* 备份失败也继续：下面 rename 失败时会再退一步删掉目标重试 */
     }
   }
+  /*
+   * 提交成功即删备份。
+   *
+   * 与 writeText 同因：备份只在「这次提交可能失败」的窗口里有意义，
+   * 成功后留着就是一份永不清理的垃圾。旧实现在 :1465 / :1472 直接 return，
+   * 于是每覆盖上传一次，远端就多一份同尺寸 .bak。
+   */
+  const dropBak = async (): Promise<void> => {
+    if (backedUp) await pUnlink(sftp, bak, false).catch(() => undefined)
+  }
   try {
     await pRename(sftp, partPath, target)
+    await dropBak()
     return
   } catch (err) {
     if (!backedUp) {
@@ -1469,6 +1496,7 @@ async function commitRemotePart(
       await pUnlink(sftp, target, false).catch(() => undefined)
       try {
         await pRename(sftp, partPath, target)
+        await dropBak()
         return
       } catch {
         /* 落到下面的回滚 */
@@ -3034,7 +3062,12 @@ export class SftpManager {
         /* 旧备份不存在，正常 */
       }
       try {
-        await pWriteFile(sftp, bak, original)
+        /*
+         * 备份也分块写。原实现整份 writeFile：保存一个 32 MB 的日志时，
+         * 备份先占一整个 32 MB 的在途缓冲，紧接着新内容又占一份，主进程
+         * 瞬时多出 64 MB，而且两块都等同一个 180 秒超时，卡住时看不出是哪一步。
+         */
+        await writeRemoteChunked(sftp, bak, original)
         backedUp = true
       } catch (err) {
         // 备份失败就直接中止：没有备份的覆盖写入是不可挽回的
@@ -3046,15 +3079,24 @@ export class SftpManager {
 
     const buf = encodeText(content, encoding)
     try {
-      await pWriteFile(sftp, path, buf)
+      /* 与备份同一套分块：整份 writeFile 的超时只有一个，卡住时看不出是哪一段 */
+      await writeRemoteChunked(sftp, path, buf)
     } catch (err) {
       // 写入失败：从备份恢复原内容，别让 path 位置留下半截文件
       if (backedUp && original) {
         const restore = original
-        await pWriteFile(sftp, path, restore).catch(() => undefined)
+        await writeRemoteChunked(sftp, path, restore).catch(() => undefined)
       }
       throw err
     }
+    /*
+     * 写完就删备份。
+     *
+     * 旧实现只写不删：每编辑一次远端文件，磁盘上就永久多一份同尺寸的 .bak，
+     * 用户在界面上看不到它，只能等到某天 df 满了才发现。回滚窗口到此为止 ——
+     * 到这里新内容已经完整落盘，留着备份只剩占空间。
+     */
+    if (backedUp) await pUnlink(sftp, bak, false).catch(() => undefined)
   }
 
   /* ------------------------------ 传输 ------------------------------ */
@@ -4119,14 +4161,29 @@ async function walkRemote(sftp: SFTPWrapper, root: string, limit?: number): Prom
   return { files, dirs, links, truncated: false }
 }
 
-/** 远端逐级创建目录（已存在的层级忽略） */
-async function ensureRemoteDir(sftp: SFTPWrapper, dirPath: string): Promise<void> {
+/**
+ * 远端逐级创建目录（已存在的层级忽略）。
+ *
+ * `ensured` 是「本次任务内已确认存在」的目录集合。目录上传时每个文件都会调一次
+ * 本函数，而函数每次都从根往下逐段 pStat：传 300 个文件、目录深 5 层，
+ * 就是 1500 次本来可以省掉的往返（RTT 50ms 时白等一分多钟）。
+ * 同一批任务里目录建好就不会自己消失，所以缓存是安全的；集合由调用方持有，
+ * 任务结束即释放，不跨会话复用（否则远端目录被别的进程删掉后会一直不重建）。
+ */
+async function ensureRemoteDir(
+  sftp: SFTPWrapper,
+  dirPath: string,
+  ensured?: Set<string>
+): Promise<void> {
+  if (ensured?.has(dirPath)) return
   const parts = dirPath.split('/').filter(Boolean)
   let current = dirPath.startsWith('/') ? '' : '.'
   for (const part of parts) {
     current = `${current}/${part}`
+    if (ensured?.has(current)) continue
     try {
       await pStat(sftp, current)
+      ensured?.add(current)
       continue
     } catch (err) {
       /*
@@ -4140,7 +4197,9 @@ async function ensureRemoteDir(sftp: SFTPWrapper, dirPath: string): Promise<void
       // 并发下别人刚建好（或目标其实存在）：按已存在处理，其余照抛
       if (!isExistsEntry(err)) throw err
     })
+    ensured?.add(current)
   }
+  ensured?.add(dirPath)
 }
 
 /**
@@ -4166,6 +4225,8 @@ async function transferUploadDir(
    * 可替换的通道引用，recover 时同步换成新通道。
    */
   let chan = sftp
+  /* 本任务内已建好的远端目录，见 ensureRemoteDir 的 ensured 参数 */
+  const ensuredDirs = new Set<string>()
   const dirHooks: ResumeHooks | undefined = hooks
     ? {
         notify: hooks.notify,
@@ -4192,14 +4253,14 @@ async function transferUploadDir(
 
   // 目录里一个文件都没有时也要把目录本身建出来，否则「上传文件夹」看起来毫无反应
   if (ctl.keepRoot || (files.length === 0 && dirs.length === 0)) {
-    await ensureRemoteDir(chan, remoteDir)
+    await ensureRemoteDir(chan, remoteDir, ensuredDirs)
   }
 
   // 先把目录全部建好（父在前），空目录才不会丢
   for (const d of dirs) {
     // 几万个空目录的 mkdir 也是一串往返，取消要在这条循环里生效
     await checkpoint(ctl)
-    await ensureRemoteDir(chan, joinRemote(remoteDir, d))
+    await ensureRemoteDir(chan, joinRemote(remoteDir, d), ensuredDirs)
   }
 
   ctl.unit = 'files'
@@ -4214,7 +4275,7 @@ async function transferUploadDir(
     await checkpoint(ctl)
     const target = joinRemote(remoteDir, f.rel)
     const targetDir = target.slice(0, target.lastIndexOf('/')) || '/'
-    await ensureRemoteDir(chan, targetDir)
+    await ensureRemoteDir(chan, targetDir, ensuredDirs)
     /*
      * 目录重传时跳过没变化的文件。
      *

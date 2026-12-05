@@ -294,18 +294,30 @@ function execChannel(
         }
         ch.on('data', (chunk: Buffer) => {
           if (settled) return
+          /*
+           * 上限的两种生效方式：
+           * - 不带 onStdout 时输出要攒进内存，默认上限必须生效，否则大文件直接 OOM；
+           * - 带 onStdout 时是流式落盘（下载走这条），默认上限不能拿来卡 —— 调用方
+           *   显式传了 maxStdout 才卡。
+           * 旧实现把 `bytes += chunk.length` 写在 onStdout 的 return 之后，于是
+           * 「onStdout + maxStdout 一起传」的调用点拿到一个静默失效的上限；今天没有
+           * 这样的调用点，但这是个一碰就中的坑（下载若将来要限速/限额就会踩上）。
+           */
+          const capped = opts.onStdout === undefined || opts.maxStdout !== undefined
+          if (capped) {
+            bytes += chunk.length
+            if (bytes > maxStdout) {
+              try {
+                ch.close()
+              } catch {
+                /* 忽略 */
+              }
+              settle(null, '远端输出超过上限（' + String(maxStdout) + ' 字节）')
+              return
+            }
+          }
           if (opts.onStdout) {
             opts.onStdout(chunk)
-            return
-          }
-          bytes += chunk.length
-          if (bytes > maxStdout) {
-            try {
-              ch.close()
-            } catch {
-              /* 忽略 */
-            }
-            settle(null, '远端输出超过上限（' + String(maxStdout) + ' 字节）')
             return
           }
           chunks.push(Buffer.from(chunk))
@@ -826,18 +838,41 @@ export async function shellWriteText(client: Client, path: string, content: Buff
   const writeRes = await execChannel(client, 'cat > ' + shQuote(path), {
     timeoutMs: TRANSFER_TIMEOUT_MS,
     onStdin: (h) => {
-      try {
-        if (content.length > 0) h.write(content)
-      } catch {
-        /* 写失败交给 close 出来的退出码判定 */
+      /*
+       * 必须处理 write 的返回值。
+       *
+       * onStdin 是同步回调，拿不到 await；但把「写满就 end」交给通道缓冲，
+       * 32 MB 内容会在 ssh2 内部排成一条长队 —— 对端 cat 还没读完，
+       * 内存里的待发字节却已经全部堆起来了。这里在返回 false 时挂 drain 回调，
+       * 攒到通道真的消化完再 end，与上面 feed() 的写法一致。
+       */
+      const pump = (): void => {
+        try {
+          if (content.length === 0) {
+            h.end()
+            return
+          }
+          if (h.write(content)) {
+            h.end()
+            return
+          }
+          void h.waitDrain().then(pump, pump)
+        } catch {
+          /* 写失败交给 close 出来的退出码判定 */
+        }
       }
-      h.end()
+      pump()
     }
   })
 
   if (writeRes.code !== 0) {
     if (exists) {
       await cleanupQuiet(client, 'cat ' + shQuote(bak) + ' > ' + shQuote(path))
+      /*
+       * 回滚成功就把备份删掉：path 已经恢复成原内容，
+       * 再留一份同尺寸的 .swb-bak 只是让远端磁盘长期多一份看不见的副本。
+       */
+      await cleanupQuiet(client, 'rm -f -- ' + shQuote(bak))
     }
     throw new Error('写入远端文件失败：' + (writeRes.stderr || 'exit ' + String(writeRes.code)))
   }

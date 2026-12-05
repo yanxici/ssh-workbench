@@ -14,6 +14,8 @@ import type { MdnsService } from '@shared/types'
 
 export const MDNS_ADDR = '224.0.0.251'
 export const MDNS_PORT = 5353
+/** 单次发现窗口内最多收集的 DNS 记录数（防组播洪泛撑爆内存） */
+const MAX_RECORDS = 5000
 
 export interface DnsRecord {
   name: string
@@ -217,6 +219,12 @@ export function discoverMdns(timeoutMs = 6000): Promise<MdnsService[]> {
       try {
         const parsed = parseDnsMessage(msg)
         for (const r of [...parsed.answers, ...parsed.additionals]) {
+          /*
+           * 有界收集：这段回调处理的是**任意来源**的组播报文。
+           * 不限条数时，一个刷 mDNS 的脚本（或配错的设备）就能在几秒的
+           * 发现窗口里把一堆记录堆进内存，而最终只用得上每类服务的少数实例。
+           */
+          if (records.length >= MAX_RECORDS) break
           records.push(r)
           if (r.type === 12 && r.ptr && r.name === '_services._dns-sd._udp.local') {
             serviceTypes.add(r.ptr)

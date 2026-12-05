@@ -167,13 +167,16 @@ impl TextDecoderHandle {
 
     #[napi]
     pub fn write(&self, buf: Buffer) -> String {
-        let mut guard = self.inner.lock().unwrap();
+        // 锁中毒（持锁线程 panic）时不要 abort 整个主进程：解码器没有
+        // 「状态被写坏」的中间态，直接取回内层数据继续用是安全的。
+        // release 是 panic="abort"，这个分支只会在 debug / 测试 profile 出现。
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         guard.write(buf.as_ref())
     }
 
     #[napi]
     pub fn end(&self) -> String {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
         guard.end()
     }
 }
@@ -227,20 +230,21 @@ impl LogIndex {
         }
     }
 
+    /// 锁中毒（持锁线程 panic）时就地取回内层数据：这些方法要么签名不允许
+    /// 返回 Result（getter / slice），要么语义上「取不到就等于没有」，
+    /// 咬牙 abort 整个 Electron 主进程是更差的选择。写法与 CastIndexHandle::index 一致。
+    fn guard(&self) -> std::sync::MutexGuard<'_, Option<Arc<portix_core::log_index::LineIndex>>> {
+        self.inner.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     #[napi(getter)]
     pub fn line_count(&self) -> u32 {
-        self.inner
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map_or(0, |index| index.line_count())
+        self.guard().as_ref().map_or(0, |index| index.line_count())
     }
 
     #[napi]
     pub fn slice(&self, start_line: u32, end_line: u32) -> String {
-        self.inner
-            .lock()
-            .unwrap()
+        self.guard()
             .as_ref()
             .map_or_else(String::new, |index| index.slice(start_line, end_line))
     }
@@ -252,7 +256,7 @@ impl LogIndex {
         case_sensitive: bool,
         limit: u32,
     ) -> NativeSearchHits {
-        let index = self.inner.lock().unwrap().clone();
+        let index = self.guard().clone();
         let Some(index) = index else {
             return NativeSearchHits {
                 positions: Uint32Array::new(Vec::new()),
@@ -275,7 +279,7 @@ impl LogIndex {
         limit: u32,
     ) -> AsyncTask<SearchLiteralTask> {
         AsyncTask::new(SearchLiteralTask {
-            index: self.inner.lock().unwrap().clone(),
+            index: self.guard().clone(),
             query,
             case_sensitive,
             limit,
@@ -289,7 +293,7 @@ impl LogIndex {
         case_sensitive: bool,
         limit: u32,
     ) -> Result<NativeSearchHits> {
-        let index = self.inner.lock().unwrap().clone();
+        let index = self.guard().clone();
         let Some(index) = index else {
             return Err(Error::from_reason("日志索引已释放"));
         };
@@ -306,7 +310,9 @@ impl LogIndex {
     /// 不依赖 V8 GC 的最终回收时机。已在后台执行的搜索持有 Arc，可安全跑完。
     #[napi]
     pub fn close(&self) {
-        *self.inner.lock().unwrap() = None;
+        if let Ok(mut guard) = self.inner.lock() {
+            *guard = None;
+        }
     }
 }
 
@@ -577,7 +583,7 @@ pub fn zip_entry_name(raw: String) -> String {
 }
 
 #[napi]
-pub fn create_zip(entries: Vec<NativeZipEntry>, now_ms: f64) -> Buffer {
+pub fn create_zip(entries: Vec<NativeZipEntry>, now_ms: f64) -> Result<Buffer> {
     let entries: Vec<portix_core::zip_ops::ZipEntry> = entries
         .into_iter()
         .map(|entry| portix_core::zip_ops::ZipEntry {
@@ -585,7 +591,9 @@ pub fn create_zip(entries: Vec<NativeZipEntry>, now_ms: f64) -> Buffer {
             data: entry.data.to_vec(),
         })
         .collect();
-    portix_core::zip_ops::create_zip(&entries, now_ms).into()
+    portix_core::zip_ops::create_zip(&entries, now_ms)
+        .map(Buffer::from)
+        .map_err(Error::from_reason)
 }
 
 /* ----------------------------- local walk ----------------------------- */
@@ -723,13 +731,20 @@ impl NetScanTask {
         }));
         let cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut guard = self.handle.lock().unwrap();
+            // 锁中毒只可能来自别的扫描线程持锁时 panic；此时把内层取回继续用，
+            // 让本轮 start 正常接管，而不是 abort 整个主进程。
+            let mut guard = self.handle.lock().unwrap_or_else(|err| err.into_inner());
             *guard = Some(ScanHandle {
                 state: state.clone(),
                 cancel: cancel.clone(),
             });
         }
-        let ports: Vec<u16> = ports.into_iter().map(|port| port as u16).collect();
+        // 端口原样 `as u16` 会把 65536 悄悄变成 0（也就是「扫 0 号端口」），
+        // 越界值直接丢弃比扫错端口更安全；正常调用点已在 IPC 层校验过范围。
+        let ports: Vec<u16> = ports
+            .into_iter()
+            .filter_map(|port| u16::try_from(port).ok())
+            .collect();
         std::thread::spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -737,7 +752,7 @@ impl NetScanTask {
             {
                 Ok(runtime) => runtime,
                 Err(_) => {
-                    state.lock().unwrap().done = true;
+                    state.lock().unwrap_or_else(|err| err.into_inner()).done = true;
                     return;
                 }
             };
@@ -754,7 +769,7 @@ impl NetScanTask {
 
     #[napi]
     pub fn progress(&self) -> NativeScanProgress {
-        let guard = self.handle.lock().unwrap();
+        let guard = self.handle.lock().unwrap_or_else(|err| err.into_inner());
         let Some(handle) = guard.as_ref() else {
             return NativeScanProgress {
                 scanned: 0,
@@ -763,7 +778,7 @@ impl NetScanTask {
                 done: true,
             };
         };
-        let state = handle.state.lock().unwrap();
+        let state = handle.state.lock().unwrap_or_else(|err| err.into_inner());
         let mut found: Vec<NativeScanHost> = state
             .found
             .iter()
@@ -784,8 +799,12 @@ impl NetScanTask {
 
     #[napi]
     pub fn cancel(&self) {
-        if let Some(handle) = self.handle.lock().unwrap().as_ref() {
-            handle.cancel.store(true, Ordering::Relaxed);
+        // Drop 里也会调到这里：panic 展开期间二次 panic 会直接 abort，
+        // 所以是「取不回就跳过」而不是 unwrap。
+        if let Ok(guard) = self.handle.lock() {
+            if let Some(handle) = guard.as_ref() {
+                handle.cancel.store(true, Ordering::Relaxed);
+            }
         }
     }
 }

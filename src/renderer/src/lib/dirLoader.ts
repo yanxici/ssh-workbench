@@ -108,7 +108,17 @@ export function requestDirs(sessionId: string, dirs: string[]): Promise<DirBatch
     pendingDirs.clear()
     const stale = waiters
     waiters = []
-    for (const w of stale) w.resolve({ dirs: {}, errors: {} })
+    /*
+     * 被丢弃的请求必须带失败原因。
+     * 交回 { dirs:{}, errors:{} } 时调用方看到「既没数据也没错误」，
+     * FileExplorer 会把它当成空目录渲染，用户按刷新也看不到内容。
+     * 所以逐个目录填 readFailed，让「会话切了」显示成「读取失败，请刷新」。
+     */
+    for (const w of stale) {
+      const errors: Record<string, string> = {}
+      for (const d of w.dirs) errors[d] = tNow('files.ui.readFailed')
+      w.resolve({ dirs: {}, errors })
+    }
   }
   for (const d of dirs) pendingDirs.add(d)
   return new Promise<DirBatchResponse>((resolve) => {

@@ -81,7 +81,23 @@ fn civil_from_unix(secs: i64) -> (i32, u32, u32, u32, u32, u32) {
     (year as i32, m as u32, d as u32, hour, minute, second)
 }
 
-pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Vec<u8> {
+/// 打包上限：EOCD 里的条目数是 u16，超过 65535 只能截断字段，
+/// 出来的包在解压侧表现为「少文件」而不是报错。这里直接拒绝，别产出坏包。
+const ZIP_MAX_ENTRIES: usize = 65_535;
+
+/// 建 zip。
+///
+/// 返回 Result 而不是直接 panic：调用方是 Electron 主进程，
+/// native/Cargo.toml 开了 panic = "abort"，任何一处 panic 都会让整个应用
+/// 凭空消失（无崩溃窗口、无日志、无退出码），用户只看到「点备份，程序没了」。
+pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Result<Vec<u8>, String> {
+    if entries.len() > ZIP_MAX_ENTRIES {
+        return Err(format!(
+            "备份文件数量 {} 超过 ZIP 上限 {}，请分批备份",
+            entries.len(),
+            ZIP_MAX_ENTRIES
+        ));
+    }
     let (time, date) = dos_date_time(now_ms);
     let mut out = Vec::new();
     let mut central = Vec::new();
@@ -94,8 +110,12 @@ pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Vec<u8> {
         let crc = hasher.finalize();
 
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&entry.data).expect("deflate write");
-        let compressed = encoder.finish().expect("deflate finish");
+        encoder
+            .write_all(&entry.data)
+            .map_err(|e| format!("压缩 {} 失败：{e}", name))?;
+        let compressed = encoder
+            .finish()
+            .map_err(|e| format!("压缩 {} 收尾失败：{e}", name))?;
 
         let local_start = out.len();
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -143,7 +163,7 @@ pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Vec<u8> {
     out.extend_from_slice(&(central.len() as u32).to_le_bytes());
     out.extend_from_slice(&central_start.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -160,8 +180,20 @@ mod tests {
 
     #[test]
     fn empty_zip_has_eocd() {
-        let zip = create_zip(&[], 0.0);
+        let zip = create_zip(&[], 0.0).expect("空包必须成功");
         assert_eq!(&zip[..4], &0x0605_4b50u32.to_le_bytes());
+    }
+
+    #[test]
+    fn too_many_entries_is_rejected() {
+        // 65536 个条目：旧实现会把 EOCD 的条目数截断成 0，解压侧看不到任何文件。
+        let entries: Vec<ZipEntry> = (0..65_536)
+            .map(|i| ZipEntry {
+                name: format!("f{i}"),
+                data: Vec::new(),
+            })
+            .collect();
+        assert!(create_zip(&entries, 0.0).is_err());
     }
 }
 

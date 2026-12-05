@@ -31,7 +31,7 @@ pub async fn scan(
 ) {
     let total = hosts.len() as u32;
     {
-        let mut guard = state.lock().unwrap();
+        let mut guard = state.lock().unwrap_or_else(|err| err.into_inner());
         guard.total = total;
     }
     let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
@@ -54,7 +54,7 @@ pub async fn scan(
                 return;
             }
             let host = probe_host(&ip, &ports, timeout_ms, &cancel).await;
-            let mut guard = state.lock().unwrap();
+            let mut guard = state.lock().unwrap_or_else(|err| err.into_inner());
             guard.scanned += 1;
             if let Some(host) = host {
                 guard.found.push(host);
@@ -65,7 +65,7 @@ pub async fn scan(
     for task in tasks {
         let _ = task.await;
     }
-    let mut guard = state.lock().unwrap();
+    let mut guard = state.lock().unwrap_or_else(|err| err.into_inner());
     guard.done = true;
 }
 
