@@ -6,7 +6,7 @@ import { showOpenDialog, showSaveDialog } from '../windowRef'
 import { dialogDefaultPath, rememberDialogPick } from '../util/dialogDirs'
 import { handle } from './handle'
 import { dataDir } from '../store/jsonStore'
-import { deleteKnownHost, listKnownHosts, refreshKnownHost } from '../store/repository'
+import { deleteKnownHost, getKnownHost, listKnownHosts, refreshKnownHost } from '../store/repository'
 import { getSettings, updateSettings } from '../app/settingsService'
 import { probeHostFingerprint } from '../ssh/connectConfig'
 
@@ -81,15 +81,39 @@ export function registerSettingsIpc(): void {
     return { host, port, fingerprint }
   })
 
-  // 更新指纹：缺省重新探测一次再写入，也允许直接带上用户确认过的值。
+  /*
+   * 更新指纹：缺省现场探测一次再写入，也允许直接带上用户确认过的值。
+   *
+   * 这里刻意不是「给了就写」。旧实现只校验 SHA256: 前缀，于是这个通道本身
+   * 就是一条「把任意指纹改成任意值」的路径：任何能发 IPC 的代码（渲染层被 XSS
+   * 拿到、被注入的第三方页面、调试期手滑）都能把已记录的指纹悄悄换掉，
+   * strictHostKey 的中间人拦截随即形同虚设 —— 攻击者换掉记录再伪装成那台设备就
+   * 通了。所以「覆盖已有记录」必须是一个显式动作：confirm 为 true。
+   *
+   * 渲染层四处调用点（设置页批量更新、连接编辑器的「更新指纹」/「同步指纹」、
+   * 终端里的一键修复）全部发生在用户已经点过键、看过 from → to 对比之后，
+   * 因此都显式传 confirm=true；探到同一个值则不需要确认，直接幂等写入。
+   */
   handle(
     IPC.KNOWN_HOSTS_REFRESH,
-    async (host: string, port: number, fingerprint?: string) => {
+    async (host: string, port: number, fingerprint?: string, confirm?: boolean) => {
       const next = fingerprint?.trim() || (await probeHostFingerprint(host, port))
       if (!next.startsWith('SHA256:')) throw new Error('指纹格式不正确（应形如 SHA256:xxxx）')
+      const known = await getKnownHost(host, port)
+      if (known && known.fingerprint !== next && confirm !== true) {
+        throw new Error(
+          `该主机的指纹与记录不一致（记录 ${describeFingerprint(known.fingerprint)}，实际 ${describeFingerprint(next)}）；` +
+            '确认是设备重装或换 key 后，请在界面上确认覆盖'
+        )
+      }
       return refreshKnownHost(host, port, next)
     }
   )
+
+/** 指纹太长，报错里截断显示，否则整段 base64 会把提示挤成两行 */
+function describeFingerprint(fp: string): string {
+  return fp.length > 24 ? `${fp.slice(0, 24)}…` : fp
+}
 
   /* ---------------- 剪贴板 ---------------- */
   /*

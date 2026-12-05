@@ -321,13 +321,19 @@ export const api = {
     /** 探测设备当前的主机指纹（只握手，不认证、不写库） */
     probe: (host: string, port: number): Promise<IpcResult<KnownHostProbe>> =>
       invoke(IPC.KNOWN_HOSTS_PROBE, host, port),
-    /** 更新指纹：不传 fingerprint 时由主进程现场探测一次再写入 */
+    /**
+     * 更新指纹：不传 fingerprint 时由主进程现场探测一次再写入。
+     *
+     * confirm 表示「用户已经看过新旧指纹对比、明确同意覆盖」。仅当覆盖值与
+     * 记录不同才需要它，主进程会拒绝没有确认的静默覆盖。
+     */
     refresh: (
       host: string,
       port: number,
-      fingerprint?: string
+      fingerprint?: string,
+      confirm?: boolean
     ): Promise<IpcResult<KnownHostInfo>> =>
-      invoke(IPC.KNOWN_HOSTS_REFRESH, host, port, fingerprint)
+      invoke(IPC.KNOWN_HOSTS_REFRESH, host, port, fingerprint, confirm)
   },
 
   /** 错误日志：用户在设置里能直接查看、复制、导出 */

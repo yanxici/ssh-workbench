@@ -287,7 +287,7 @@ export interface IpcInvokeContract {
   'known:list': { args: []; result: KnownHostInfo[] }
   'known:delete': { args: [string]; result: void }
   'known:probe': { args: [string, number]; result: KnownHostProbe }
-  'known:refresh': { args: [string, number, string?]; result: KnownHostInfo }
+  'known:refresh': { args: [string, number, string?, boolean?]; result: KnownHostInfo }
   'clip:read': { args: []; result: string }
   'clip:write': { args: [string]; result: void }
 

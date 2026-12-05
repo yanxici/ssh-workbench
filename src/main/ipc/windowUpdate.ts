@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain } from 'electron'
 import { IPC } from '@shared/ipc'
 import type { TaskNotifyPayload } from '@shared/types'
 import { handle } from './handle'
+import { isTrustedIpcFrame } from '../util/internalPage'
 import { focusMainWindow, isMainWindowFocused, showTaskNotification } from '../window/notifier'
 import {
   checkForUpdates,
@@ -18,25 +19,35 @@ export function registerWindowUpdateIpc(): void {
   /*
    * 这三个不走 handle 包装：它们直接操作调用方窗口，不需要 { ok, data } 结果，
    * 也永远不会失败到需要写错误日志。
+   *
+   * 绕过 handle 就等于绕过了它的来源校验，所以这里各自再查一次 senderFrame：
+   * 窗口控制是最轻的一类通道，但也确实是「外部页面能直接关掉用户窗口」的通路。
    */
   ipcMain.handle(IPC.WIN_MINIMIZE, (event) => {
+    if (!isTrustedIpcFrame(event)) return
     BrowserWindow.fromWebContents(event.sender)?.minimize()
   })
   ipcMain.handle(IPC.WIN_TOGGLE_MAX, (event) => {
+    if (!isTrustedIpcFrame(event)) return
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win) return
     if (win.isMaximized()) win.unmaximize()
     else win.maximize()
   })
   ipcMain.handle(IPC.WIN_CLOSE, (event) => {
+    if (!isTrustedIpcFrame(event)) return
     BrowserWindow.fromWebContents(event.sender)?.close()
   })
   // 这两条同样不走 handle：focus 的直接对调用方窗口生效；
   // isFocused 必须返回裸 boolean（不是 { ok, data }），否则渲染层每次都要解包
-  ipcMain.handle(IPC.WIN_FOCUS, () => {
+  ipcMain.handle(IPC.WIN_FOCUS, (event) => {
+    if (!isTrustedIpcFrame(event)) return
     focusMainWindow()
   })
-  ipcMain.handle(IPC.WIN_IS_FOCUSED, () => isMainWindowFocused())
+  ipcMain.handle(IPC.WIN_IS_FOCUSED, (event) => {
+    if (!isTrustedIpcFrame(event)) return false
+    return isMainWindowFocused()
+  })
 
   /*
    * 弹系统通知。

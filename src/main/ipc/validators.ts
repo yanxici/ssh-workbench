@@ -22,6 +22,7 @@ type Rule =
   | 'object'
   | 'object?'
   | 'string[]?'
+  | 'number[]'
 
 type Guard = (args: unknown[]) => string | null
 
@@ -35,6 +36,8 @@ const isFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value)
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string')
+const isNumberArray = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every((item) => isFiniteNumber(item))
 
 function checkRule(value: unknown, rule: Rule, label: string): string | null {
   switch (rule) {
@@ -66,6 +69,8 @@ function checkRule(value: unknown, rule: Rule, label: string): string | null {
       return value === undefined || isStringArray(value)
         ? null
         : `${label} 必须是字符串数组或省略`
+    case 'number[]':
+      return isNumberArray(value) ? null : `${label} 必须是数字数组`
     default:
       return null
   }
@@ -181,7 +186,76 @@ const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
 
   'log:open-index': ['nonEmptyString'],
   'log:close-index': ['nonEmptyString'],
-  'log:read-index': ['object']
+  'log:read-index': ['object'],
+
+  /* ---- 补全段：以下通道原先零校验（共 93 条）---- */
+  /* 连接 */
+  'conn:delete': ['nonEmptyString'],
+  'conn:test': ['object'],
+  'conn:has-secret': ['nonEmptyString'],
+  'conn:parse-ssh-cmd': ['string?'],
+  'conn:rename-group': ['nonEmptyString', 'nonEmptyString'],
+  'conn:delete-group': ['nonEmptyString'],
+
+  /* 会话 */
+  'session:export-buffer': ['object'],
+  'session:reconnect-cancel': ['nonEmptyString'],
+
+  /* TFTP */
+  'tftp:start': ['nonEmptyString', 'number?'],
+
+  /* 命令 / 历史 */
+  'cmd:save': ['object'],
+  'cmd:delete': ['nonEmptyString'],
+  'cmd:reorder': ['string[]'],
+  'cmd:renameGroup': ['nonEmptyString', 'nonEmptyString'],
+  'cmd:deleteGroup': ['nonEmptyString'],
+  'cmd:import': ['string'],
+  'cmd:touch': ['nonEmptyString'],
+  'hist:list': ['object?'],
+  'hist:add': ['object'],
+  'hist:clear': ['string?'],
+
+  /* 设置 / 已知主机 / 剪贴板 */
+  'known:delete': ['nonEmptyString'],
+  'known:probe': ['nonEmptyString', 'number'],
+  'known:refresh': ['nonEmptyString', 'number', 'string?', 'boolean?'],
+  'clip:write': ['string'],
+
+  /* 日志 */
+  'log:read': ['nonEmptyString'],
+  'log:delete': ['nonEmptyString'],
+  'log:export': ['nonEmptyString'],
+
+  /* 错误日志 */
+  'err:delete': ['nonEmptyString'],
+  'err:report': ['object'],
+
+  /* 隧道 */
+  'tunnel:save': ['object'],
+  'tunnel:delete': ['nonEmptyString'],
+  'tunnel:start': ['nonEmptyString', 'nonEmptyString'],
+  'tunnel:stop': ['nonEmptyString'],
+  'tunnel:discover-ports': ['nonEmptyString'],
+  'tunnel:quick-start': ['nonEmptyString', 'object'],
+  'tunnel:promote': ['nonEmptyString', 'string?'],
+  'tunnel:open-local': ['string', 'number'],
+
+  /* 档案 / 指标 / 固件 */
+  'profile:save': ['object'],
+  'profile:delete': ['nonEmptyString'],
+  'metrics:start': ['nonEmptyString', 'number?'],
+  'metrics:stop': ['nonEmptyString'],
+
+  /* 网络 / 设备发现 */
+  'net:probe': ['nonEmptyString', 'number', 'number?'],
+  'ssh:exec': ['nonEmptyString', 'nonEmptyString', 'number?'],
+  'discover:scan': ['nonEmptyString', 'nonEmptyString', 'number[]', 'number?'],
+  'discover:cancel': ['nonEmptyString'],
+  'discover:mdns': ['number?'],
+
+  /* 通知 */
+  'notify:show': ['object'],
 }
 
 const RULE_GUARDS: Partial<Record<IpcInvokeChannel, Guard>> = {}
@@ -245,7 +319,86 @@ const STRUCTURAL: Partial<Record<IpcInvokeChannel, Guard>> = {
     if (hasStart && hasFrom) return 'start 与 from 只能二选一'
     return null
   },
-  'highlight:export': (args) => (Array.isArray(args[0]) ? null : '导出的规则必须是数组')
+  'highlight:export': (args) => (Array.isArray(args[0]) ? null : '导出的规则必须是数组'),
+
+  /* ---- 补全段：枚举与必填字段 ---- */
+  'cmd:import': (args) =>
+    args[0] === 'merge' || args[0] === 'replace' ? null : '导入模式必须是 merge 或 replace',
+  'tunnel:open-local': (args) =>
+    args[0] === 'http' || args[0] === 'https' ? null : '协议必须是 http 或 https',
+  /* bindPort 是 number 就算通过类型关，但 0 / 超界 / 小数会让 net.listen 抛错或监听随机端口，这里一并卡住。 */
+  'tunnel:save': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.name)) return '隧道名称必须是非空字符串'
+    if (!isFiniteNumber(input.bindPort) || input.bindPort < 1 || input.bindPort > 65535) {
+      return '本地端口必须是 1…65535'
+    }
+    if (input.targetPort !== undefined && (!isFiniteNumber(input.targetPort) || input.targetPort < 1 || input.targetPort > 65535)) {
+      return '目标端口必须是 1…65535'
+    }
+    return null
+  },
+  'cmd:save': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.name)) return '命令名称必须是非空字符串'
+    if (!isNonEmptyString(input.command)) return '命令内容必须是非空字符串'
+    if (!isString(input.group)) return '命令分组必须是字符串'
+    if (typeof input.confirmRequired !== 'boolean') return 'confirmRequired 必须是布尔值'
+    if (!Array.isArray(input.variables)) return 'variables 必须是数组'
+    return null
+  },
+  'diag:section-save': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.name)) return '巡检项名称必须是非空字符串'
+    if (!isNonEmptyString(input.command)) return '巡检命令必须是非空字符串'
+    if (!isFiniteNumber(input.timeoutMs) || input.timeoutMs <= 0) return 'timeoutMs 必须是正数'
+    return null
+  },
+  'profile:save': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.customerName)) return '客户名称必须是非空字符串'
+    if (!isStringArray(input.connectionIds)) return 'connectionIds 必须是字符串数组'
+    return null
+  },
+  'notify:show': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.title)) return '通知标题必须是非空字符串'
+    if (input.body !== undefined && !isString(input.body)) return '通知正文必须是字符串'
+    return null
+  },
+  'err:report': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.source)) return 'source 必须是非空字符串'
+    if (!isNonEmptyString(input.title)) return 'title 必须是非空字符串'
+    return null
+  },
+  'session:export-buffer': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isNonEmptyString(input.suggestedName)) return 'suggestedName 必须是非空字符串'
+    if (!isString(input.content)) return 'content 必须是字符串'
+    return null
+  },
+  'hist:add': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (!isString(input.command)) return 'command 必须是字符串'
+    return null
+  },
+  /* 端口数组直接喂给扫描线程：允许空数组没意义，数量不设上限会让线程池一次排几万个任务。 */
+  'discover:scan': (args) => {
+    const ports = args[2]
+    if (!isNumberArray(ports)) return 'ports 必须是数字数组'
+    if (ports.length === 0) return 'ports 不能为空'
+    if (ports.length > 1024) return 'ports 一次最多 1024 个'
+    return null
+  },
 }
 
 export function validateIpcArgs(channel: IpcInvokeChannel, args: unknown[]): string | null {

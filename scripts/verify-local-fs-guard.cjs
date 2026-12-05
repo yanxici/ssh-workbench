@@ -313,6 +313,41 @@ async function main() {
       check('assertSafeWriteDir 允许 UNC 共享下载目录', true)
     } catch (e) {
       check('assertSafeWriteDir 允许 UNC 共享下载目录', false, e.message)
+    }    /*
+     * UNC 是 fail-closed 的唯一例外，例外不能把这个保护整体吃掉：
+     * 本机盘符不可达（U 盘拔了、映射盘掉线）时仍必须拒绝，否则只要让
+     * realPathOf 返回 null，按真实路径的二次判定就被整体跳过，联接点绕过又回来了。
+     * 用运行时探测出来的不存在盘符，避免写死 Z: 在别人机器上恰好存在造成假绿。
+     */
+    const deadDrive = ['Z:', 'Y:', 'X:', 'W:', 'V:', 'U:'].find((d) => !fs.existsSync(d + '\\'))    /*
+     * 本机管理共享：\\localhost\c$\Windows\System32 打开的就是 C:\Windows\System32，
+     * 但字符串黑名单一条都对不上，realpath 也原样返回 UNC 形态（不解引用到盘符）。
+     * 必须在比较前把「本机 + X$ 共享」折回盘符，否则一个共享名就能把下载落点指进系统目录。
+     */
+    for (const localShare of ['\\\\localhost\\c$\\Windows\\System32', '\\\\127.0.0.1\\c$\\Windows\\System32']) {
+      await expectGuardReject(
+        `assertSafeWriteDir 拒绝本机管理共享 ${localShare}`,
+        () => M.assertSafeWriteDir(localShare, '下载目录'),
+        '关键位置'
+      )
+      await expectGuardReject(
+        `assertSafeReadPath 拒绝本机管理共享 ${localShare}`,
+        () => M.assertSafeReadPath(localShare + '\\notepad.exe', '上传文件'),
+        '关键位置'
+      )
+    }
+    if (deadDrive) {
+      let deadRejected = ''
+      try {
+        M.assertSafeWriteDir(deadDrive + '\\dl', '下载目录')
+      } catch (e) {
+        deadRejected = e.message
+      }
+      check(
+        `assertSafeWriteDir 对不可达盘符 ${deadDrive} fail-closed`,
+        /无法解析真实路径/.test(deadRejected),
+        deadRejected || '（未抛错：fail-closed 被绕过）'
+      )
     }
     await expectGuardReject(
       `assertSafeWriteDir 拒绝系统盘根目录 ${sysDrive}\\`,
@@ -369,6 +404,21 @@ async function main() {
     () => M.assertSafeReadPath(secretsFile, '上传文件'),
     '应用凭据文件'
   )
+  if (process.platform === 'win32') {
+    /*
+     * 经本机管理共享读同一份密文：\\localhost\c$\... 与 C:\... 是同一个文件，
+     * 而 realpath 对 UNC 原样返回（实测），只比字面串会漏掉这条路。
+     * 用「盘符 → c$ 共享」的固定折算构造路径，避免依赖真实共享名。
+     */
+    const uncSecrets = secretsFile.replace(/^([A-Za-z]):\\/, (_, d) => `\\\\localhost\\${d.toLowerCase()}$\\`)
+    if (uncSecrets !== secretsFile) {
+      await expectGuardReject(
+        'assertSafeReadPath 拒绝经本机管理共享读取 secrets.json',
+        () => M.assertSafeReadPath(uncSecrets, '上传文件'),
+        '应用凭据文件'
+      )
+    }
+  }
 
   // NTFS junction（Windows 无需管理员权限）/ POSIX 软链：
   // 1) 指向 userData/data 的联接点不能绕过 secrets.json 守卫

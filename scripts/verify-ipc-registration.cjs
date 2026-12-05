@@ -99,7 +99,10 @@ async function main() {
   )
   await esbuild.build({
     stdin: {
-      contents: "export { registerAllIpc } from './src/main/ipc'",
+      contents: [
+        "export { registerAllIpc } from './src/main/ipc'",
+        "export { registerInternalPageUrl } from './src/main/util/internalPage'"
+      ].join('\n'),
       resolveDir: ROOT,
       loader: 'ts'
     },
@@ -135,7 +138,7 @@ async function main() {
    * 判据没有被削弱：我们自己多注册的通道仍然不在 baseline 里，照样会被抓出来。
    */
   const baseline = new Set(ipcMain._invokeHandlers.keys())
-  const { registerAllIpc } = require(bundle)
+  const { registerAllIpc, registerInternalPageUrl } = require(bundle)
   registerAllIpc()
   const registered = [...ipcMain._invokeHandlers.keys()]
   const expected = invokeChannels.map((c) => c.value)
@@ -151,7 +154,16 @@ async function main() {
   check('没有多余注册（改名字忘了改常量）', extra.length === 0, extra.slice(0, 8))
 
   console.log('\nbehavior: 抽查通道可调用、失败被包装')
-  const invoke = (ch, ...args) => ipcMain._invokeHandlers.get(ch)({}, ...args)
+  /*
+   * handle() 现在会校验调用来源（event.senderFrame.url 必须是主窗口自己那一页）。
+   * 这里没有真窗口，所以要显式登记一个「自己那一页」的地址，再用带 senderFrame
+   * 的假 event 去调 —— 否则每条通道都会先被来源校验拦掉，红的原因跟被测逻辑无关。
+   * 反向也补一条：外部页面与缺失 senderFrame 必须被拒，避免这道门形同虚设。
+   */
+  const PAGE_URL = 'file:///C:/ssh-workbench/out/renderer/index.html'
+  registerInternalPageUrl(PAGE_URL)
+  const invokeFrom = (event, ch, ...args) => ipcMain._invokeHandlers.get(ch)(event, ...args)
+  const invoke = (ch, ...args) => invokeFrom({ senderFrame: { url: PAGE_URL } }, ch, ...args)
 
   const paths = await invoke('store:paths')
   check('store:paths 返回 ok', paths && paths.ok === true, paths)
@@ -165,6 +177,12 @@ async function main() {
   // 越权路径：渲染层不能指定任意文件来导入
   const swallow = await invoke('conn:import-preview', 'C:/windows/win.ini')
   check('导入通道拒绝未授权路径', swallow && swallow.ok === false, swallow && swallow.error)
+
+  // 来源校验：外部页面 / 无 senderFrame 都必须被拒（这两条在修复未落地时会红）
+  const foreign = await invokeFrom({ senderFrame: { url: 'https://evil.example.com/x.html' } }, 'store:paths')
+  check('外部页面的 IPC 调用被拒绝', foreign && foreign.ok === false, foreign && foreign.error)
+  const noFrame = await invokeFrom({}, 'store:paths')
+  check('缺失 senderFrame 的调用被拒绝', noFrame && noFrame.ok === false, noFrame && noFrame.error)
 
   console.log('')
   if (failed > 0) {

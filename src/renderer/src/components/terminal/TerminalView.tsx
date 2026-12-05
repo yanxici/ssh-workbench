@@ -142,7 +142,12 @@ function UpdateHostKeyButton({ session }: { session: SessionUi }): React.JSX.Ele
             )
             if (!probe) return
             const saved = await call(
-              window.api.knownHosts.refresh(connection.host, connection.port, probe.fingerprint),
+              window.api.knownHosts.refresh(
+                connection.host,
+                connection.port,
+                probe.fingerprint,
+                true
+              ),
               { errorTitle: t('term.view.updateHostKeyFailed') }
             )
             if (!saved) return

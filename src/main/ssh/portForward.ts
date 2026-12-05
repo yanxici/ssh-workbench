@@ -119,6 +119,18 @@ interface TcpDispatcher {
  */
 const dispatchers = new WeakMap<Client, TcpDispatcher>()
 
+/*
+ * -D 的并发上限。
+ *
+ * -D 是个**无认证的本地 SOCKS5 端口**，本机任何进程（包括浏览器扩展、来路不明的
+ * 小工具）都能连。原先每来一个连接就 net 一个 socket、握手成功再 forwardOut 一条
+ * SSH channel，两层都没有闸门：几千个连接就能把本进程的 fd 与对端的 MaxSessions
+ * 一起打满，正常隧道随之全部失败。256 足够覆盖浏览器并发建连的峰值（Chrome 单
+ * 域名 6 条，几十个标签页也就上百），超出的直接断开而不是排队 —— 排队会让攻击者
+ * 用极低带宽占满名额。
+ */
+const MAX_DYNAMIC_SOCKS = 256
+
 function addReverseHandler(client: Client, handler: ReverseHandler): void {
   let dispatcher = dispatchers.get(client)
   if (!dispatcher) {
@@ -850,6 +862,15 @@ class TunnelManager {
       let settled = false
 
       const server = net.createServer((socket) => {
+        /*
+         * 先判上限再登记：超限的连接立刻掐掉，不给它握手机会。
+         * 用 sockets.size 而不是 connectionCount —— 后者统计的是「握手成功的 channel」，
+         * 挡不住只建连、不发数据的堆积。
+         */
+        if (runtime.sockets.size >= MAX_DYNAMIC_SOCKS) {
+          socket.destroy()
+          return
+        }
         runtime.sockets.add(socket)
         socket.on('close', () => runtime.sockets.delete(socket))
 

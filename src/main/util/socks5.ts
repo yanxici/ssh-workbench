@@ -21,12 +21,54 @@ function reply(code: number): Buffer {
   return Buffer.from([0x05, code, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
 }
 
+/**
+ * 握手超时（毫秒）。
+ *
+ * 动态转发（-D）监听在 127.0.0.1，本机任何进程都能连上来。原来全文没有超时：
+ * 客户端只发 2 字节就沉默，这条连接就永久占着一个 socket + 一份 buf，
+ * 反复几次可以把端口/句柄耗干。正常客户端握手是三次往返内的毫秒级动作，
+ * 10 秒足够覆盖高 RTT 的极慢场景。
+ */
+const HANDSHAKE_TIMEOUT_MS = 10_000
+
+/**
+ * 握手缓冲区上限。
+ *
+ * 协议上最长的一次握手是「VER + 255 个方法」和「ATYP=域名 + 255 字节域名」，
+ * 合计不到 300 字节。原来的 `Buffer.concat` 没有上限，客户端持续灌数据就能
+ * 把主进程内存喂爆（这一步发生在任何认证之前，等于零门槛）。
+ */
+const MAX_HANDSHAKE_BYTES = 4096
+
 export function handleSocks5(socket: Socket, options: Socks5Options): void {
   let stage: 'greeting' | 'request' | 'done' = 'greeting'
   let buf = Buffer.alloc(0)
+  let timer: NodeJS.Timeout | null = null
+
+  const disarm = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  /* 超时也走 fail()，这样「停阶段 + 摘监听 + 刷应答再 FIN」永远是一条路 */
+  const armTimer = (): void => {
+    disarm()
+    timer = setTimeout(() => {
+      timer = null
+      fail(0x04) // host unreachable：RFC 里最接近「等不到对端」的一档
+    }, HANDSHAKE_TIMEOUT_MS)
+    /* 不因为这个定时器吊住事件循环（应用退出时不该被它卡住） */
+    timer.unref?.()
+  }
 
   // 协议层自护：客户端异常断开（RST）等场景不能让 'error' 事件冒泡成未捕获异常
-  socket.on('error', () => socket.destroy())
+  socket.on('error', () => {
+    disarm()
+    socket.destroy()
+  })
+  socket.on('close', disarm)
 
   /*
    * 失败回复必须先写出去再关连接。
@@ -45,6 +87,7 @@ export function handleSocks5(socket: Socket, options: Socks5Options): void {
      * 带着一个畸形的 buf 去 open() —— 失败被报成「连接成功」。
      */
     stage = 'done'
+    disarm()
     socket.removeListener('data', onData)
     try {
       socket.end(reply(code))
@@ -55,6 +98,11 @@ export function handleSocks5(socket: Socket, options: Socks5Options): void {
 
   const onData = (chunk: Buffer): void => {
     buf = Buffer.concat([buf, chunk])
+    if (buf.length > MAX_HANDSHAKE_BYTES) {
+      /* 超长握手不可能是正常客户端：直接按「地址类型不支持」收场，不留半截状态 */
+      fail(0x08)
+      return
+    }
 
     /* ---- 阶段一：方法协商（仅支持无认证 0x00） ---- */
     if (stage === 'greeting') {
@@ -67,6 +115,7 @@ export function handleSocks5(socket: Socket, options: Socks5Options): void {
         // 与方法协商失败同款收尾：不封阶段、不摘监听的话，客户端在收到
         // 0x05 0xff 前再发一段数据，onData 会拿旧 buf 再走一遍解析
         stage = 'done'
+        disarm()
         socket.removeListener('data', onData)
         try {
           socket.end(Buffer.from([0x05, 0xff]))
@@ -119,6 +168,7 @@ export function handleSocks5(socket: Socket, options: Socks5Options): void {
 
     // 移交数据通道：先摘掉握手监听，等待隧道建立期间暂停读取
     stage = 'done'
+    disarm()
     socket.removeListener('data', onData)
     socket.pause()
 
@@ -159,4 +209,5 @@ export function handleSocks5(socket: Socket, options: Socks5Options): void {
   }
 
   socket.on('data', onData)
+  armTimer()
 }

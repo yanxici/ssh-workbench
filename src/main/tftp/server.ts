@@ -346,7 +346,23 @@ export class TftpServer {
       return
     }
 
-    // 同一时刻只跑一个传输：U-Boot 重试会再发 RRQ，旧的直接丢掉
+    /*
+     * 同一时刻只跑一个传输：U-Boot 重试会再发 RRQ，旧的直接丢掉。
+     *
+     * 但「谁都能抢占」是个拒绝服务面：局域网里任意一台机器只要发出同名 RRQ，
+     * 就能把正在刷机的那次传输关掉 —— 板子那边表现为「拉了一半突然没数据」。
+     * 所以只让同一个对端抢占（U-Boot 自己重试就是这个来源），别人请求一律忽略。
+     * 判断用 transfer.address（传输一开始就固定的板子 IP），不看 this.client，
+     * 因为后者带了端口，U-Boot 每次重试的源端口都可能是新的。
+     */
+    if (this.transfer && this.transfer.address !== rinfo.address) {
+      socket.send(errorPacket(ERR_ACCESS, 'Transfer in progress'), rinfo.port, rinfo.address)
+      this.log(
+        'error',
+        '忽略了 ' + rinfo.address + ' 的请求：正在为 ' + this.transfer.address + ' 传输 ' + String(this.file)
+      )
+      return
+    }
     this.closeTransfer('新的请求到达，放弃旧传输')
 
     const blockSize = clampBlockSize(req.options.get('blksize'))

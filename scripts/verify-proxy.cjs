@@ -307,6 +307,41 @@ async function main() {
     sshServer.close()
   }
 
+  console.log('== 目标主机名注入防护 ==')
+  {
+    /*
+     * HTTP 分支把 host 直接拼进请求行与 Host 头。连接配置里的 host 可来自
+     * 导入的 JSON/手输，若原样带 \r\n 就能往代理请求里塞额外头。
+     * 断言按「收到的是什么」判：注入被挡 = promise 必须先 reject，
+     * 且不能有任何字节写上代理连接。
+     */
+    const leaks = []
+    const proxy = net.createServer((socket) => {
+      socket.on('data', (d) => leaks.push(d.toString('latin1')))
+    })
+    const proxyPort = await listen(proxy)
+    for (const evil of ['evil\r\nProxy-Authorization: Basic eA==', 'a\r\n\r\nGET / HTTP/1.1', 'x@y:1 ']) {
+      const httpErr = await connectViaHttpConnect({
+        proxyHost: '127.0.0.1',
+        proxyPort,
+        targetHost: evil,
+        targetPort: 22,
+        timeoutMs: 1500
+      }).then(() => null, (e) => e.message)
+      check(`HTTP CONNECT 拒绝含控制字符的目标 ${JSON.stringify(evil)}`, !!httpErr && httpErr.includes('非法字符'), httpErr)
+      const socksErr = await connectViaSocks5({
+        proxyHost: '127.0.0.1',
+        proxyPort,
+        targetHost: evil,
+        targetPort: 22,
+        timeoutMs: 1500
+      }).then(() => null, (e) => e.message)
+      check(`SOCKS5 拒绝含控制字符的目标 ${JSON.stringify(evil)}`, !!socksErr && socksErr.includes('非法字符'), socksErr)
+    }
+    check('被拒绝的目标从未把字节写给代理', leaks.length === 0, JSON.stringify(leaks))
+    proxy.close()
+  }
+
   console.log('== 代理不可达 ==')
   {
     const failed = await connectViaSocks5({

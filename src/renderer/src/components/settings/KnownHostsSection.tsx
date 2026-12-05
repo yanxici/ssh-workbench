@@ -99,9 +99,11 @@ export function KnownHostsSection(): React.JSX.Element {
     let done = 0
     let failed = 0
     for (const item of targets) {
-      const res = await call(window.api.knownHosts.refresh(item.host, item.port, item.to), {
-        silent: true
-      })
+      // 走到这里说明用户在对比列表里点过确认（from → to 已展示过），带上 confirm
+      const res = await call(
+        window.api.knownHosts.refresh(item.host, item.port, item.to, true),
+        { silent: true }
+      )
       if (res) {
         done += 1
         setKnownHosts((prev) =>

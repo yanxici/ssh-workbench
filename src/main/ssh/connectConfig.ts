@@ -13,7 +13,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import type { AppSettings, AuthType, ProxyConfig } from '@shared/types'
-import { getKnownHost, upsertKnownHost } from '../store/repository'
+import { getKnownHost, hostKey, upsertKnownHost } from '../store/repository'
 import type { PlainSecret } from '../store/vault'
 import { openProxySocket } from '../util/proxySockets'
 import { loadSsh2, loadSsh2Constants } from './ssh2Loader'
@@ -405,7 +405,8 @@ export function takeHostKeyMismatch(
   port: number,
   maxAgeMs = 60_000
 ): { actual: string; known: string | null } | null {
-  const key = `${host}:${port}`
+  /* 与 known-hosts 共用同一个归一化函数，避免两边大小写规则漂移 */
+  const key = hostKey(host, port)
   const hit = hostKeyMismatches.get(key)
   if (!hit) return null
   if (Date.now() - hit.at > maxAgeMs) {
@@ -599,7 +600,7 @@ export async function buildConnectConfig(
             addedAt: known.addedAt
           })
         }
-        hostKeyMismatches.delete(`${target.host}:${target.port}`)
+        hostKeyMismatches.delete(hostKey(target.host, target.port))
         return true
       }
 
@@ -614,7 +615,7 @@ export async function buildConnectConfig(
         return true
       }
       // 记录冲突事实供上层展示「旧 → 新」，然后按标准方式拒绝握手
-      hostKeyMismatches.set(`${target.host}:${target.port}`, {
+      hostKeyMismatches.set(hostKey(target.host, target.port), {
         host: target.host,
         port: target.port,
         actual: fp,

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, shell } from 'electron'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { is, optimizer } from '@electron-toolkit/utils'
 import { IPC } from '@shared/ipc'
 import type { TerminalRenderer } from '@shared/types'
@@ -29,6 +30,7 @@ import { onTransferProgress } from './window/taskbar'
 import { pickIconPath } from './window/icon'
 import { configureWindowsAppUserModelId } from './window/appUserModelId'
 import { isWebUrl } from './util/urlGuard'
+import { isInternalPageUrl, registerInternalPageUrl } from './util/internalPage'
 
 /* ------------------------------------------------------------------ *
  *  启动日志与全局异常 —— 排查"静默退出"的关键抓手
@@ -158,9 +160,20 @@ function createWindow(): BrowserWindow {
      * 路径不对不会报错，只会安静地回退到默认白图标，正是这次要修的现象。
      */
     icon: pickIconPath(),
+    /*
+     * contextIsolation / nodeIntegration 必须显式写出来，不能只靠 Electron 默认值。
+     * 这两个开关一旦被某次升级或某段第三方代码改回默认以外的值，最坏的结局是渲染层
+     * 拿到 require()（nodeIntegration:true）或者 preload 与页面共享同一个全局对象
+     * （contextIsolation:false）—— 那时页面里的任意脚本都能直接调 window.api 背后的
+     * 一切，而不只是走 preload 暴露的那几个方法。写死在这里，改它就必须改这行 diff。
+     *
+     * sandbox:false 是既定决策（preload 需要 Node API），保持不变。
+     */
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false
     }
   })
 
@@ -180,6 +193,29 @@ function createWindow(): BrowserWindow {
     if (isWebUrl(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
   })
+
+  /*
+   * 拦住「把主窗口本身导航走」。
+   *
+   * setWindowOpenHandler 只管新开窗口（target=_blank / window.open），
+   * 而 location.href = '...' 或 <a href> 无 target 的点击是「当前文档被替换」，
+   * 完全不经过上面那个 handler。窗口一旦换成外部页面，那个页面就在同一个
+   * webContents 里，preload 依然注入，于是它能直接调 171 个 invoke 通道——
+   * 文件读写、连任意主机、执行远端命令都在里面。
+   *
+   * 两层拦截都要有：
+   *   1. will-navigate 只看主框架，页面内 iframe 导航不会命中；
+   *   2. will-redirect 覆盖服务端 302（dev server 或将来任何 redirect）。
+   * 允许的目标只有「本应用自己那一页」：生产态 file:// 的 index.html，
+   * 开发态 ELECTRON_RENDERER_URL 的 origin（判据集中在 util/internalPage.ts）。
+   */
+  const blockForeignNavigation = (event: { preventDefault: () => void }, url: string): void => {
+    if (isInternalPageUrl(url)) return
+    event.preventDefault()
+    bootLog('navigation blocked:', url)
+  }
+  win.webContents.on('will-navigate', (event, url) => blockForeignNavigation(event, url))
+  win.webContents.on('will-redirect', (event, url) => blockForeignNavigation(event, url))
 
   // 开发期 F12 开关 DevTools（无边框窗口没有菜单栏，快捷键需要手动补）
   if (is.dev) {
@@ -207,8 +243,20 @@ function createWindow(): BrowserWindow {
     bootLog('renderer page loaded')
   })
 
+  /*
+   * 先登记「自己那一页」，再加载。
+   *
+   * 登记而不是让 util/internalPage.ts 自己猜路径：脚本直接跑 out/main/index.js 时
+   * app 路径不是仓库根，猜出来的 file:// 与真实加载地址对不上，会把正常 IPC 全拒。
+   * 这里用 pathToFileURL 造出与 loadFile 内部完全相同的 URL，两侧永远一致。
+   */
+  const rendererUrl =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? process.env['ELECTRON_RENDERER_URL']
+      : pathToFileURL(join(__dirname, '../renderer/index.html')).href
+  registerInternalPageUrl(rendererUrl)
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    void win.loadURL(rendererUrl)
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }

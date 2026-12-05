@@ -13,6 +13,7 @@
  *   6. WRQ → ERROR 2（只读，绝不接受写入）
  *   7. 不带选项的老式客户端（512 字节块）也能传完
  *   8. stop() 后端口释放，状态归零
+ *   9. 异 IP 发同名 RRQ 打不断正在进行的传输，同一个对端重试仍然可以
  *
  * 用法：node scripts/verify-tftp.cjs
  */
@@ -290,6 +291,86 @@ async function main() {
     JSON.stringify(server.state())
   )
   check('传输后 transferred 有值', afterTransfer, JSON.stringify(server.state()))
+
+  /* ---- 7.5 异 IP 的 RRQ 不能抢占正在进行的传输 ---- */
+  /*
+   * 现场故障形态：刷机刷到一半，局域网里另一台机器的 TFTP 客户端
+   * （或者同事手滑点了下载）发个同名 RRQ，服务器把正在跑的那次
+   * closeTransfer 掉，板子那边就是「拉了几百 KB 突然没数据了」。
+   * 所以只允许同一个对端抢占 —— U-Boot 自己的重试正是这个来源。
+   */
+  const bigFile = path.join(tmpDir, 'openwrt-big.bin')
+  fs.writeFileSync(bigFile, Buffer.alloc(256 * 1024, 0x5a))
+  await server.start(bigFile, PORT)
+  const mark = logs.length
+
+  const board = dgram.createSocket('udp4')
+  let boardGotData = false
+  board.on('message', () => {
+    // 故意不回 ACK：让传输停在第一块上，独占传输窗口，方便下面抢
+    boardGotData = true
+  })
+  await new Promise((r) => board.bind(0, '127.0.0.1', r))
+  const boardPort = board.address().port
+  board.send(rrqPacket(path.basename(bigFile)), PORT, '127.0.0.1')
+  check('板子已开始拉取固件', await waitFor(() => boardGotData, 2000), JSON.stringify(server.state()))
+
+  // 127.0.0.2 是回环上真能绑定并作为源地址的另一个 IP（Windows 也支持）
+  const intruder = dgram.createSocket('udp4')
+  const intruderReply = await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      intruder.close()
+      resolve(null)
+    }, 1500)
+    intruder.on('message', (msg) => {
+      clearTimeout(timer)
+      intruder.close()
+      resolve(msg)
+    })
+    intruder.bind(0, '127.0.0.2', () => {
+      intruder.send(rrqPacket(path.basename(bigFile)), PORT, '127.0.0.1')
+    })
+  })
+  check(
+    '异 IP 抢占被拒绝（回 ERROR）',
+    intruderReply !== null && parseOp(intruderReply) === OP_ERROR,
+    intruderReply ? `op=${parseOp(intruderReply)}` : '没收到回包'
+  )
+  check(
+    '异 IP 抢占错误码 2（Access violation）',
+    intruderReply !== null && intruderReply.length >= 4 && intruderReply.readUInt16BE(2) === 2,
+    intruderReply ? `code=${intruderReply.readUInt16BE(2)}` : '没收到回包'
+  )
+  check(
+    '异 IP 抢占后原传输仍在（client 还是这块板子）',
+    String(server.state().client ?? '').startsWith('127.0.0.1:'),
+    `client=${server.state().client}`
+  )
+  check(
+    '日志记录了被忽略的抢占请求',
+    logs.slice(mark).some((l) => /忽略了 127\.0\.0\.2/.test(l.message)),
+    logs.slice(mark).map((l) => l.message).join(' | ')
+  )
+
+  /* ---- 7.6 同一个对端重发 RRQ 仍然允许（U-Boot 就是这么重试的） ---- */
+  /*
+   * 判据用服务端的传输代次而不是日志：两种实现都会打「新的请求到达」，
+   * 日志没有区分度；代次只有真的重新 beginTransfer 才会前进。
+   */
+  const genBefore = server.transferGen
+  board.send(rrqPacket(path.basename(bigFile)), PORT, '127.0.0.1')
+  check(
+    '同 IP 重发 RRQ 会重启传输（没把保护做成一律拒绝）',
+    await waitFor(() => server.transferGen > genBefore, 1500),
+    `transferGen ${genBefore} → ${server.transferGen}`
+  )
+  check(
+    '重启后客户端仍是这块板子的端口',
+    String(server.state().client ?? '') === `127.0.0.1:${boardPort}`,
+    `client=${server.state().client}，期望 127.0.0.1:${boardPort}`
+  )
+  check('抢占测试后服务端仍在运行', server.state().running === true)
+  board.close()
 
   /* ---- 8. 停止后释放 ---- */
   server.stop()

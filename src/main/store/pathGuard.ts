@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, parse, resolve, sep } from 'node:path'
 import { app } from 'electron'
 
@@ -112,9 +112,41 @@ function isSystemRoot(abs: string): boolean {
   return root.toLowerCase() === parse(sysRoot).root.toLowerCase()
 }
 
+/**
+ * 把「指向本机的管理共享」UNC 折回本地盘符形态。
+ *
+ * `\\localhost\c$\Windows\System32`、`\\127.0.0.1\c$\...`、`\\<本机名>\c$\...`
+ * 打开的就是 `C:\Windows\System32`，但字符串黑名单里一条都对不上 —— 一个共享名
+ * 就能把下载落点指进系统目录。realpath 也帮不上忙：实测 realpathSync.native 会原样
+ * 返回 UNC 形态（不解引用到盘符），所以必须在比较前手工折算。
+ *
+ * 只折算「服务器是本机 + 共享名是 X$ 形态」的两种常见写法，其余 UNC 保持原样：
+ * 真实局域网共享的远端路径没法在本地判定，也不该被本机黑名单误伤。
+ */
+function localizeLocalShare(abs: string): string {
+  if (process.platform !== 'win32') return abs
+  if (!isUnc(abs)) return abs
+  const segs = abs.split(/[\\/]+/).filter((s) => s !== '')
+  if (segs.length < 2) return abs
+  const server = segs[0].toLowerCase()
+  const share = segs[1].toLowerCase()
+  let host = ''
+  try {
+    host = hostname().toLowerCase()
+  } catch {
+    /* 取不到主机名时只认 localhost/127.0.0.1 */
+  }
+  if (server !== 'localhost' && server !== '127.0.0.1' && server !== '::1' && (host === '' || server !== host)) {
+    return abs
+  }
+  if (!/^[a-z]\$$/.test(share)) return abs
+  const drive = share[0].toUpperCase() + ':\\'
+  return drive + segs.slice(2).join('\\')
+}
+
 /** 明确拒绝的路径前缀（系统目录；按开关再叠加盘符根与用户主目录） */
 function isForbiddenTarget(path: string, opts: ForbiddenOptions): boolean {
-  const abs = stripTrailingDotsAndSpaces(resolve(path))
+  const abs = localizeLocalShare(stripTrailingDotsAndSpaces(resolve(path)))
   const root = parse(abs).root
 
   /*
@@ -243,10 +275,32 @@ function parseLocalPath(path: string, action: string, opts: ShapeOptions): strin
   return normalize(raw)
 }
 
-/** 按真实路径再判一次：字面比较挡不住联接点/符号链接 */
+/**
+ * 按真实路径再判一次：字面比较挡不住联接点/符号链接。
+ *
+ * 解析不出真实路径时**拒绝**（fail-closed）。旧实现是 `if (real && ...)`，
+ * 也就是「问不清就放行」—— 只要让 realPathOf 返回 null（把盘符/UNC 共享
+ * 做成不可达、或在 64 层上溯里塞满不存在的中转目录），所有按真实路径的
+ * 二次判定就被整体跳过，只剩字面比较，联接点绕过又回来了。
+ *
+ * 代价：目标所在盘暂时离线时会报错而不是静默跳过。这是我们要的方向 ——
+ * 盘不可达时后续的 mkdir/write 本来也会失败，早点给出可读原因更好。
+ */
 function assertNotRedirected(abs: string, action: string, opts: ForbiddenOptions): void {
   const real = realPathOf(abs)
-  if (real && real !== abs && isForbiddenTarget(real, opts)) {
+  if (real === null) {
+    /*
+     * UNC 是唯一的例外：\\nas\share 能否解析取决于网络与凭据，守卫进程此刻探不到
+     * 并不代表路径不安全 —— 而 fail-closed 会把「下载到 NAS」整条路禁掉，
+     * 共享盘离线/未映射时连设置都存不进去。
+     * 这不降低安全性：这一层防的是本机联接点/符号链接把 D:\link 指到
+     * C:\Windows\System32，而 SMB 共享里的「重定向」由服务端解析，
+     * 本机 realpath 即使成功也只是拿到 \\nas\share\... 的字面形态，判不出远端联接点。
+     */
+    if (isUnc(abs)) return
+    throw new Error(`${action}：无法解析真实路径，已拒绝（${abs}）`)
+  }
+  if (real !== abs && isForbiddenTarget(real, opts)) {
     throw new Error(`${action}：拒绝操作系统关键位置 ${abs}`)
   }
 }
@@ -305,12 +359,19 @@ function isAppCredentialFile(abs: string): boolean {
    */
   const secrets = stripTrailingDotsAndSpaces(resolve(root, 'data', 'secrets.json'))
   const secretsReal = realPathOf(secrets)
-  const candidate = stripTrailingDotsAndSpaces(resolve(abs))
+  /*
+   * 候选路径也走本机共享折算：`\\localhost\c$\...\data\secrets.json` 与
+   * `C:\...\data\secrets.json` 是同一个文件，而 realpath 对 UNC 会原样返回
+   * UNC 形态（实测），不折算的话字面比较与真实路径比较双双落空 —— 一份
+   * safeStorage 密文就能被当成普通「上传来源」读走。
+   */
+  const candidate = localizeLocalShare(stripTrailingDotsAndSpaces(resolve(abs)))
   if (candidate.toLowerCase() === secrets.toLowerCase()) return true
   const real = realPathOf(candidate)
   if (!real) return false
-  const lowReal = stripTrailingDotsAndSpaces(real).toLowerCase()
-  return lowReal === secrets.toLowerCase() || (secretsReal !== null && lowReal === secretsReal.toLowerCase())
+  const lowReal = localizeLocalShare(stripTrailingDotsAndSpaces(real)).toLowerCase()
+  const lowSecretsReal = secretsReal === null ? null : localizeLocalShare(secretsReal).toLowerCase()
+  return lowReal === secrets.toLowerCase() || (lowSecretsReal !== null && lowReal === lowSecretsReal)
 }
 
 /**

@@ -104,6 +104,36 @@ const NET_SESSION_NAME = 'electron-updater'
 /** 单通道探测超时（毫秒）：国内连不上 GitHub 或镜像挂掉时快速切下一个，不干等 60 秒 */
 const PROBE_TIMEOUT_MS = 8000
 
+/** 联调用的本机镜像允许明文 http，其余更新源一律要求 https */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
+
+/**
+ * 更新源准入检查。
+ *
+ * electron-updater 会下载并执行更新源提供的安装包，latest.yml 与包体来自同一源，
+ * 因此这里至少要拒绝非 http(s) 和非回环明文 http。自定义 https 镜像仍然保留，
+ * 便于内网部署和用户主动配置加速源。
+ */
+function assertFeedUrl(raw: string): string | null {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return `更新源地址无效：${raw}`
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    return `更新源必须使用 http(s)，当前是 ${url.protocol}`
+  }
+  const host = url.hostname.toLowerCase()
+  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(host)) {
+    return `更新源必须使用 https（明文 http 下 latest.yml 与安装包可被同时替换），当前：${url.host}`
+  }
+  if (!host.endsWith('github.com') && !host.endsWith('githubusercontent.com') && !host.endsWith('gitee.com')) {
+    log('[updater] 非官方更新源，请确认来源可信:', url.host)
+  }
+  return null
+}
+
 /** 主进程内的日志出口，由 index.ts 注入（那边已经有 bootLog 的写法） */
 let log: (...args: unknown[]) => void = () => {}
 
@@ -397,6 +427,8 @@ async function fetchWithTimeout(url: string, accept: string): Promise<Response> 
 
 /** 探测指定 feed 目录下的 latest.yml，过滤 404/超时的同时挡住返回 HTML 验证页的坏镜像 */
 async function probeLatestYml(feedBaseUrl: string): Promise<LatestYmlMeta> {
+  const rejected = assertFeedUrl(feedBaseUrl)
+  if (rejected !== null) throw new Error(rejected)
   const ymlUrl = `${feedBaseUrl.replace(/\/+$/, '')}/latest.yml?noCache=${Date.now().toString(32)}`
   const res = await fetchWithTimeout(ymlUrl, 'text/yaml, text/plain, */*')
   if (!res.ok) {
@@ -463,6 +495,10 @@ async function resolveChannel(spec: UpdateCandidateSpec): Promise<ResolvedChanne
 
 function applyResolvedChannel(resolved: ResolvedChannel): void {
   const autoUpdater = getAutoUpdater()
+  if (resolved.feed.provider === 'generic') {
+    const rejected = assertFeedUrl(resolved.feed.url)
+    if (rejected !== null) throw new Error(rejected)
+  }
   autoUpdater.disableDifferentialDownload = resolved.disableDifferentialDownload
   autoUpdater.setFeedURL(resolved.feed)
   log(
@@ -899,10 +935,16 @@ export function initUpdater(options: InitUpdaterOptions): () => void {
     fail(err)
   })
 
-  // 允许命令行/环境变量覆盖发布源，便于在内网镜像上做灰度验证
+  /* 发布源放在事件注册之后设置，非法地址也要落到可见的错误状态。 */
   envOverrideUrl = (process.env['SSHWB_UPDATE_URL'] ?? '').trim()
   if (envOverrideUrl) {
-    log('[updater] feed overridden:', envOverrideUrl)
+    const rejected = assertFeedUrl(envOverrideUrl)
+    if (rejected !== null) {
+      log('[updater] env feed rejected:', envOverrideUrl)
+      setPhase('error', { error: rejected })
+    } else {
+      log('[updater] feed overridden:', envOverrideUrl)
+    }
   } else {
     currentMirror = (options.mirror ?? '').trim()
     log('[updater] mirror pref:', currentMirror || 'auto')

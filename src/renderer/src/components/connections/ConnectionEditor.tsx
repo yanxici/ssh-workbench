@@ -624,7 +624,7 @@ export function ConnectionEditor({
     setUpdatingKey(true)
     try {
       const saved = await call(
-        window.api.knownHosts.refresh(form.host.trim(), Number(form.port), mismatch.actual),
+        window.api.knownHosts.refresh(form.host.trim(), Number(form.port), mismatch.actual, true),
         { errorTitle: t('conn.ui.editor.updateHostKeyFailed') }
       )
       if (!saved) return
@@ -646,7 +646,7 @@ export function ConnectionEditor({
     setUpdatingKey(true)
     try {
       const saved = await call(
-        window.api.knownHosts.refresh(form.host.trim(), Number(form.port), fp),
+        window.api.knownHosts.refresh(form.host.trim(), Number(form.port), fp, true),
         { errorTitle: t('conn.ui.editor.updateHostKeyFailed') }
       )
       if (saved) {

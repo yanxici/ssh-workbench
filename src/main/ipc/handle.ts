@@ -3,6 +3,7 @@ import type { IpcInvokeChannel } from '@shared/ipc'
 import type { IpcInvokeContract } from '@shared/ipcContract'
 import { recordError } from '../store/errorLog'
 import { validateIpcArgs } from './validators'
+import { isTrustedIpcFrame } from '../util/internalPage'
 
 /**
  * IPC 注册包装：主进程异常统一转成 { ok:false, error }，渲染层不感知异常。
@@ -232,13 +233,29 @@ type ResultOf<C extends IpcInvokeChannel> = IpcInvokeContract[C]['result']
  * `handle(IPC.SFTP_LIST, (sessionId, path) => ...)` 的参数类型直接来自
  * IpcInvokeContract['sftp:list']，preload 与主进程改错一边都会编译失败。
  * 高危通道在进入 handler 前先跑 validateIpcArgs 的浅层形状校验。
+ *
+ * 调用方也要校验：只有主窗口自己那一页（file:// 的 index.html，或 dev server 的
+ * origin）能进 handler。浏览窗口一旦被导航到外部页面，该页面与主窗口共享同一个
+ * webContents、preload 照样注入 —— 不拦这一道，171 个通道全部对外可用。
+ * 这一层是 will-navigate 之外的兜底，两道都留。
  */
 export function handle<C extends IpcInvokeChannel>(
   channel: C,
   fn: (...args: ArgsOf<C>) => ResultOf<C> | Promise<ResultOf<C>>
 ): void {
-  ipcMain.handle(channel, async (_event, ...args: unknown[]) => {
+  ipcMain.handle(channel, async (event, ...args: unknown[]) => {
     try {
+      if (!isTrustedIpcFrame(event)) {
+        const url = event.senderFrame?.url ?? '(unknown)'
+        // 记 warn 而不是 error：这是被拦住的可疑调用，不是功能故障
+        void recordError({
+          level: 'warn',
+          source: `ipc:${channel}`,
+          title: CHANNEL_TITLES[channel],
+          detail: `调用方不是主窗口页面，已拒绝：${url}`
+        })
+        return { ok: false, error: '不受信任的调用来源' }
+      }
       const invalid = validateIpcArgs(channel, args)
       if (invalid) throw new Error(`参数校验失败：${invalid}`)
       const data = await fn(...(args as unknown as ArgsOf<C>))

@@ -36,6 +36,25 @@ function ipv4ToBuffer(ip: string): Buffer {
   return Buffer.from(ip.split('.').map((n) => Number(n) & 0xff))
 }
 
+/**
+ * 目标主机名白名单校验。
+ *
+ * 为什么必须有：HTTP 分支把 host 直接拼进请求行与 Host 头
+ * （`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ...`），formatHost 只补 IPv6 方括号、
+ * 不剔控制字符。连接配置里的 host 来自用户输入/导入的 JSON，
+ * 一个 `evil\r\nProxy-Authorization: ...` 就能往代理请求里塞额外头；
+ * SOCKS5 分支同样会把任意字符串当域名（0x03 长度用 byteLength，超过 255 直接抛 RangeError）。
+ * 主机名合法字符集很小，直接按白名单卡住最省事。
+ *
+ * @returns 不合法的原因；合法时返回 null（不抛错，让调用方统一回成 rejected promise）
+ */
+function targetHostError(host: string): string | null {
+  if (typeof host !== 'string' || host === '' || host.length > 255) return '目标主机名不合法'
+  // IPv6 字面量允许冒号与方括号，其余只允许字母/数字/点/横线/下划线/百分号（zone id）
+  if (!/^[0-9A-Za-z._:%[\]-]+$/.test(host)) return `目标主机名含非法字符：${host}`
+  return null
+}
+
 /** HTTP CONNECT 的 authority 形式：IPv6 字面量必须带方括号，否则解析成 host:port 会错位 */
 function formatHost(host: string): string {
   return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
@@ -70,6 +89,9 @@ function finishHandshake(socket: net.Socket, rest: Buffer, onReadable: () => voi
 
 /** 通过 SOCKS5 代理建立到目标的 TCP 隧道 */
 export function connectViaSocks5(opts: ProxyTarget): Promise<net.Socket> {
+  // 保持「永远返回 promise」的契约：非法目标是 rejected，而不是同步抛出
+  const invalid = targetHostError(opts.targetHost)
+  if (invalid) return Promise.reject(new Error(invalid))
   return new Promise<net.Socket>((resolve, reject) => {
     const socket = net.connect({ host: opts.proxyHost, port: opts.proxyPort })
     let settled = false
@@ -218,6 +240,8 @@ export function connectViaSocks5(opts: ProxyTarget): Promise<net.Socket> {
 
 /** 通过 HTTP CONNECT 代理建立到目标的 TCP 隧道 */
 export function connectViaHttpConnect(opts: ProxyTarget): Promise<net.Socket> {
+  const invalid = targetHostError(opts.targetHost)
+  if (invalid) return Promise.reject(new Error(invalid))
   return new Promise<net.Socket>((resolve, reject) => {
     const socket = net.connect({ host: opts.proxyHost, port: opts.proxyPort })
     let settled = false
