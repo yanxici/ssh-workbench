@@ -1,7 +1,9 @@
 /*
- * 生成 Portix 应用图标（方案 A：深石墨圆角底 + 翡翠绿端口触点与 `>_` 提示符）：
+ * 生成 Portix 应用图标（方案 A：深色版 + 亮色版 + 任务栏融合预览版）：
  *   build/icon.png（1024） / build/icon-256.png / build/icon.ico（多尺寸）
  *   resources/icon.{png,ico}
+ *   build/icon-light.png / build/icon-light.ico / resources/icon-light.png
+ *   build/icon-taskbar.png / build/icon-taskbar-256.png / build/icon-taskbar.ico
  *
  * 独立渲染 256 / 128 / 64 / 48 / 32 / 24 / 16 七个尺寸（纯 JS 4×4 超采样，零外部依赖），
  * 避免 Windows GDI 现场缩放 256px 位图导致 16/24/32px 任务栏图标发虚或发白。
@@ -89,16 +91,42 @@ function lerp3(a, b, t) {
   ]
 }
 
-const BG_FROM = [25, 33, 42] // #19212A
-const BG_TO = [11, 15, 20] // #0B0F14
-const RIM_COLOR = [46, 211, 154] // #2ED39A
-const EM_FROM = [63, 232, 176] // #3FE8B0
-const EM_TO = [14, 165, 113] // #0EA571
-const MINT_BAR = [110, 231, 183] // #6EE7B7
+const DARK_PALETTE = {
+  bgFrom: [25, 33, 42],
+  bgTo: [11, 15, 20],
+  rim: [46, 211, 154],
+  rimAlpha: 0.30,
+  emFrom: [63, 232, 176],
+  emTo: [14, 165, 113],
+  railAlpha: 0.66,
+  mint: [110, 231, 183]
+}
+const LIGHT_PALETTE = {
+  bgFrom: [255, 255, 255],
+  bgTo: [236, 245, 241],
+  rim: [5, 150, 105],
+  rimAlpha: 0.50,
+  emFrom: [16, 185, 129],
+  emTo: [4, 120, 87],
+  railAlpha: 0.80,
+  mint: [16, 185, 129]
+}
+const TASKBAR_PALETTE = {
+  bgFrom: [22, 36, 43],
+  bgTo: [10, 16, 22],
+  rimFrom: [78, 226, 174],
+  rimTo: [12, 166, 114],
+  rimAlpha: 0.90,
+  rimScale: 1.45,
+  emFrom: [104, 242, 194],
+  emTo: [16, 185, 129],
+  railAlpha: 0.88,
+  mint: [236, 253, 245]
+}
 
 /* ---------- 渲染 ---------- */
 
-function render(size) {
+function render(size, palette = DARK_PALETTE) {
   const buf = Buffer.alloc(size * size * 4)
   const inv = 1 / size
   const sub = 1 / SS
@@ -110,7 +138,8 @@ function render(size) {
   const gx = (v) => 0.5 + (v - 0.5) * gs
   const radius = size >= 32 ? 0.228 : 0.21
   const half = 0.48
-  const rimThickness = size >= 64 ? 0.028 : size >= 32 ? 0.038 : 0.052
+  const baseRim = size >= 64 ? 0.028 : size >= 32 ? 0.038 : 0.052
+  const rimThickness = baseRim * (palette.rimScale ?? 1)
 
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
@@ -160,19 +189,21 @@ function render(size) {
       }
 
       const tBg = Math.min(1, Math.max(0, (px * 0.45 + py * 0.55) / size))
-      let [r, g, b] = lerp3(BG_FROM, BG_TO, tBg)
+      let [r, g, b] = lerp3(palette.bgFrom, palette.bgTo, tBg)
 
-      const rimAlpha = (rimCov / bgCov) * 0.30
+      // 细翡翠微光描边（相对载体像素占比混合）
+      const rimAlpha = (rimCov / bgCov) * palette.rimAlpha
       if (rimAlpha > 0) {
-        r += (RIM_COLOR[0] - r) * rimAlpha
-        g += (RIM_COLOR[1] - g) * rimAlpha
-        b += (RIM_COLOR[2] - b) * rimAlpha
+        const rimColor = palette.rimFrom ? lerp3(palette.rimFrom, palette.rimTo, tBg) : palette.rim
+        r += (rimColor[0] - r) * rimAlpha
+        g += (rimColor[1] - g) * rimAlpha
+        b += (rimColor[2] - b) * rimAlpha
       }
 
       const tEm = Math.min(1, Math.max(0, ((px / size) - 0.25 + (py / size) - 0.25)))
-      const em = lerp3(EM_FROM, EM_TO, tEm)
+      const em = lerp3(palette.emFrom, palette.emTo, tEm)
 
-      const railAlpha = (railCov / bgCov) * 0.66
+      const railAlpha = (railCov / bgCov) * palette.railAlpha
       if (railAlpha > 0) {
         r += (em[0] - r) * railAlpha
         g += (em[1] - g) * railAlpha
@@ -188,9 +219,9 @@ function render(size) {
 
       const barAlpha = barCov / bgCov
       if (barAlpha > 0) {
-        r += (MINT_BAR[0] - r) * barAlpha
-        g += (MINT_BAR[1] - g) * barAlpha
-        b += (MINT_BAR[2] - b) * barAlpha
+        r += (palette.mint[0] - r) * barAlpha
+        g += (palette.mint[1] - g) * barAlpha
+        b += (palette.mint[2] - b) * barAlpha
       }
 
       buf[o] = Math.round(Math.min(255, Math.max(0, r)))
@@ -349,4 +380,47 @@ writeFileSync(join(ROOT, 'resources', 'icon.png'), png256)
 console.log(`resources/icon.png             ${png256.length} B  256×256`)
 
 writeFileSync(join(ROOT, 'build', 'icon-256.png'), png256)
+
+console.log(`渲染 Portix 亮色图 ${MASTER}×${MASTER}…`)
+const lightMaster = render(MASTER, LIGHT_PALETTE)
+const lightPng1024 = encodePng(lightMaster, MASTER)
+writeFileSync(join(ROOT, 'build', 'icon-light.png'), lightPng1024)
+console.log(`build/icon-light.png          ${lightPng1024.length} B  ${MASTER}×${MASTER}`)
+
+const lightEntries = []
+for (const n of ICO_SIZES) {
+  const rgba = render(n, LIGHT_PALETTE)
+  const data = n >= 128 ? encodePng(rgba, n) : icoBmpEntry(rgba, n)
+  lightEntries.push({ size: n, data })
+}
+const lightIco = buildIco(lightEntries)
+writeFileSync(join(ROOT, 'build', 'icon-light.ico'), lightIco)
+writeFileSync(join(ROOT, 'resources', 'icon-light.ico'), lightIco)
+console.log(`build/icon-light.ico          ${lightIco.length} B  ${ICO_SIZES.join('/')}`)
+
+const lightPng256 = encodePng(render(256, LIGHT_PALETTE), 256)
+writeFileSync(join(ROOT, 'resources', 'icon-light.png'), lightPng256)
+console.log(`resources/icon-light.png      ${lightPng256.length} B  256×256`)
+
+writeFileSync(join(ROOT, 'build', 'icon-light-256.png'), lightPng256)
+
+console.log(`渲染 Portix 任务栏融合预览图 ${MASTER}×${MASTER}…`)
+const taskbarMaster = render(MASTER, TASKBAR_PALETTE)
+const taskbarPng1024 = encodePng(taskbarMaster, MASTER)
+writeFileSync(join(ROOT, 'build', 'icon-taskbar.png'), taskbarPng1024)
+console.log(`build/icon-taskbar.png        ${taskbarPng1024.length} B  ${MASTER}×${MASTER}`)
+
+const taskbarEntries = []
+for (const n of ICO_SIZES) {
+  const rgba = render(n, TASKBAR_PALETTE)
+  const data = n >= 128 ? encodePng(rgba, n) : icoBmpEntry(rgba, n)
+  taskbarEntries.push({ size: n, data })
+}
+const taskbarIco = buildIco(taskbarEntries)
+writeFileSync(join(ROOT, 'build', 'icon-taskbar.ico'), taskbarIco)
+console.log(`build/icon-taskbar.ico        ${taskbarIco.length} B  ${ICO_SIZES.join('/')}`)
+
+const taskbarPng256 = encodePng(render(256, TASKBAR_PALETTE), 256)
+writeFileSync(join(ROOT, 'build', 'icon-taskbar-256.png'), taskbarPng256)
+console.log(`build/icon-taskbar-256.png    ${taskbarPng256.length} B  256×256`)
 console.log('完成')

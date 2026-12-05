@@ -28,6 +28,13 @@ scripts/switch-robot-to-password.cjs
 scripts/import-xcmd.cjs
 scripts/verify-xcmd-import.cjs
 scripts/gen-rtu-commands.cjs
+
+# 图标 light / taskbar 变体暂未接线（electron-builder 与 pickIconPath 仍只用 icon.ico），
+# 生成器 scripts/make-icon.cjs 可复现，先不入库；接线后删掉这四行
+build/icon-light*
+build/icon-taskbar*
+resources/icon-light*
+
 # 图标排查的临时产物（Electron user-data 缓存 / 任务栏截图）
 .probe-icon/
 /probe-*.png
