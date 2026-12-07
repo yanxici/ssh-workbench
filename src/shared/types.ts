@@ -172,8 +172,11 @@ export interface ConnExportResult {
   droppedJumps: number
 }
 
-/** skip = 跳过重复；overwrite = 覆盖重复（名称+地址+端口+用户名相同视为重复） */
-export type ConnImportMode = 'skip' | 'overwrite'
+/** skip = 跳过重复；overwrite = 覆盖重复；replace = 清空现有连接并用备份整体替换 */
+export type ConnImportMode = 'skip' | 'overwrite' | 'replace'
+
+/** 外部客户端导入不带密码，仅支持合并（跳过/覆盖重复） */
+export type ExternalImportMode = 'skip' | 'overwrite'
 
 export interface ConnImportPreview {
   path: string

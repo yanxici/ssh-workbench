@@ -48,6 +48,7 @@ export const zhConnections = {
   'conn.ui.import.partAdded': '新增 {count}',
   'conn.ui.import.partUpdated': '覆盖 {count}',
   'conn.ui.import.partSkipped': '跳过重复 {count}',
+  'conn.ui.import.partReplaced': '已替换全部，共 {count} 条',
   'conn.ui.import.partInvalid': '格式不对忽略 {count}',
   'conn.ui.import.detailKeysWritten': '已保存 {count} 个私钥文件',
   'conn.ui.import.detailInvalidKeys':
@@ -69,6 +70,18 @@ export const zhConnections = {
   'conn.ui.import.serialMatched': ' 端口已按 USB 身份对上，导入后可直接使用。',
   'conn.ui.import.groupsLabel': '包含分组',
   'conn.ui.import.duplicatesOverwrite': '用文件里的覆盖',
+  'conn.ui.import.modeLabel': '导入方式',
+  'conn.ui.import.modeSkip': '合并（跳过重复）',
+  'conn.ui.import.modeOverwrite': '合并（覆盖重复）',
+  'conn.ui.import.modeReplace': '覆盖全部',
+  'conn.ui.import.replaceWarning':
+    '将清空本机现有的 {existing} 条连接及已保存密码，并用此备份中的 {incoming} 条连接整体替换，操作不可撤销。',
+  'conn.ui.import.replaceWarningEmpty':
+    '当前本机没有现有连接，将直接导入备份中的 {incoming} 条连接。',
+  'conn.ui.import.replaceConfirmTitle': '确认覆盖全部连接',
+  'conn.ui.import.replaceConfirmMessage':
+    '这会删除本机现有的 {existing} 条连接及其已保存凭据，并替换为备份中的 {incoming} 条连接。确定继续吗？',
+  'conn.ui.import.replaceConfirmSubmit': '覆盖全部',
   'conn.ui.import.invalidIgnored': '{count} 条格式不对，会被忽略。',
 
   /* ConnectionSidebar */
@@ -338,6 +351,7 @@ export const enConnections: Record<keyof typeof zhConnections, string> = {
   'conn.ui.import.partAdded': 'added {count}',
   'conn.ui.import.partUpdated': 'overwritten {count}',
   'conn.ui.import.partSkipped': 'skipped {count}',
+  'conn.ui.import.partReplaced': 'replaced all ({count})',
   'conn.ui.import.partInvalid': 'invalid {count}',
   'conn.ui.import.detailKeysWritten': 'Saved {count} private key file(s)',
   'conn.ui.import.detailInvalidKeys':
@@ -359,6 +373,18 @@ export const enConnections: Record<keyof typeof zhConnections, string> = {
   'conn.ui.import.serialMatched': ' Ports matched by USB identity and are ready to use.',
   'conn.ui.import.groupsLabel': 'Groups included',
   'conn.ui.import.duplicatesOverwrite': 'Overwrite with file',
+  'conn.ui.import.modeLabel': 'Import mode',
+  'conn.ui.import.modeSkip': 'Merge (skip)',
+  'conn.ui.import.modeOverwrite': 'Merge (overwrite)',
+  'conn.ui.import.modeReplace': 'Replace all',
+  'conn.ui.import.replaceWarning':
+    'All {existing} existing local connection(s) and saved passwords will be cleared and replaced with {incoming} connection(s) from this backup. This cannot be undone.',
+  'conn.ui.import.replaceWarningEmpty':
+    'No existing local connections to clear; {incoming} connection(s) from this backup will be imported.',
+  'conn.ui.import.replaceConfirmTitle': 'Replace all connections',
+  'conn.ui.import.replaceConfirmMessage':
+    'This will delete all {existing} existing local connection(s) and their saved credentials, replacing them with {incoming} connection(s) from the backup. Continue?',
+  'conn.ui.import.replaceConfirmSubmit': 'Replace all',
   'conn.ui.import.invalidIgnored': '{count} malformed entry(ies) will be ignored.',
 
   /* ConnectionSidebar */

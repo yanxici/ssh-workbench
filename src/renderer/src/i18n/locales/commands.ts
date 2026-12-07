@@ -21,6 +21,7 @@ export const zhCommands = {
   'cmd.error.deleteGroup': '删除分组失败',
 
   'cmd.toast.importDone': '导入完成：新增 {count} 条',
+  'cmd.toast.importReplaced': '导入完成：已替换全部命令，共 {count} 条',
   'cmd.toast.importSkipped': '跳过重复/无效 {count} 条',
   'cmd.toast.exportDone': '已导出 {count} 条常用命令',
   'cmd.toast.groupExists': '分组「{group}」已存在',
@@ -153,6 +154,19 @@ export const zhCommands = {
   'cmd.panel.centerLink': '命令中心',
   'cmd.panel.newGroup': '新建分组',
   'cmd.panel.importJson': '导入命令 JSON…',
+  'cmd.import.title': '导入常用命令',
+  'cmd.import.modeLabel': '导入方式',
+  'cmd.import.modeMerge': '追加去重',
+  'cmd.import.modeReplace': '覆盖全部',
+  'cmd.import.mergeHint': '保留现有命令，仅追加新命令；名称和命令内容完全相同的条目会自动跳过。',
+  'cmd.import.replaceWarning':
+    '将清空现有的 {count} 条常用命令，并用导入的 JSON 文件整体替换，操作不可撤销。',
+  'cmd.import.replaceWarningEmpty': '当前没有现有命令，将直接导入 JSON 文件中的全部命令。',
+  'cmd.import.pickFile': '选择 JSON 文件…',
+  'cmd.import.confirmTitle': '确认覆盖全部常用命令',
+  'cmd.import.confirmMessage':
+    '这会清空当前已有的 {count} 条常用命令，并替换为所选 JSON 文件中的命令。确定继续吗？',
+  'cmd.import.confirmSubmit': '继续选择文件',
   'cmd.panel.exportJson': '导出命令 JSON…',
   'cmd.panel.groupNameLabel': '分组名称',
   'cmd.panel.newNameLabel': '新名称',
@@ -188,6 +202,7 @@ export const enCommands: Record<keyof typeof zhCommands, string> = {
   'cmd.error.deleteGroup': 'Failed to delete group',
 
   'cmd.toast.importDone': 'Imported: {count} added',
+  'cmd.toast.importReplaced': 'Imported: replaced all commands ({count})',
   'cmd.toast.importSkipped': '{count} duplicates/invalid skipped',
   'cmd.toast.exportDone': 'Exported {count} commands',
   'cmd.toast.groupExists': 'Group "{group}" already exists',
@@ -323,6 +338,21 @@ export const enCommands: Record<keyof typeof zhCommands, string> = {
   'cmd.panel.centerLink': 'Command Center',
   'cmd.panel.newGroup': 'New group',
   'cmd.panel.importJson': 'Import commands JSON…',
+  'cmd.import.title': 'Import commands',
+  'cmd.import.modeLabel': 'Import mode',
+  'cmd.import.modeMerge': 'Append (deduplicate)',
+  'cmd.import.modeReplace': 'Replace all',
+  'cmd.import.mergeHint':
+    'Keep existing commands and append new ones. Entries with identical name and command are skipped.',
+  'cmd.import.replaceWarning':
+    'All {count} existing command(s) will be cleared and replaced by the selected JSON file. This cannot be undone.',
+  'cmd.import.replaceWarningEmpty':
+    'No existing commands to clear; all commands from the JSON file will be imported.',
+  'cmd.import.pickFile': 'Choose JSON file…',
+  'cmd.import.confirmTitle': 'Replace all commands',
+  'cmd.import.confirmMessage':
+    'This will clear all {count} existing command(s) and replace them with the selected JSON file. Continue?',
+  'cmd.import.confirmSubmit': 'Choose file',
   'cmd.panel.exportJson': 'Export commands JSON…',
   'cmd.panel.groupNameLabel': 'Group name',
   'cmd.panel.newNameLabel': 'New name',

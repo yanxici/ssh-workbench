@@ -33,6 +33,7 @@ import type {
   ErrorLogStats,
   ExportCommandsResult,
   ExportHighlightRulesResult,
+  ExternalImportMode,
   ExternalImportPreview,
   ExternalImportResult,
   ExternalImportSource,
@@ -188,7 +189,7 @@ export const api = {
     extImportApply: (
       source: ExternalImportSource,
       paths: string[],
-      mode: ConnImportMode
+      mode: ExternalImportMode
     ): Promise<IpcResult<ExternalImportResult>> =>
       invoke(IPC.CONN_EXT_IMPORT_APPLY, source, paths, mode),
     test: (input: TestConnectionInput): Promise<IpcResult<TestConnectionResult>> =>

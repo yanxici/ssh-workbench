@@ -157,6 +157,10 @@ export async function importCommands(
   }
 
   if (mode === 'replace') {
+    if (normalized.length === 0) {
+      // 防止误选空数组或格式不符的 JSON 把现有命令全部清空
+      throw new Error('导入文件中没有有效命令，已取消覆盖')
+    }
     await cmdStore.write(normalized)
     return { imported: normalized.length, skipped }
   }

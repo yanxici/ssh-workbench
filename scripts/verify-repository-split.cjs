@@ -176,6 +176,25 @@ async function main() {
   const after = (await repo.listCommands()).find((c) => c.id === c1.id).useCount
   check('带 snippetId 的历史联动命令 useCount', after === before + 1, [before, after])
 
+  const rep = await repo.importCommands(
+    [{ name: 'OnlyOne', command: 'uname -a', group: '覆盖组' }],
+    'replace'
+  )
+  const afterRep = await repo.listCommands()
+  check(
+    'replace 导入整体替换现有命令',
+    rep.imported === 1 && afterRep.length === 1 && afterRep[0].name === 'OnlyOne',
+    { rep, count: afterRep.length }
+  )
+
+  let emptyReplaceRejected = false
+  try {
+    await repo.importCommands([{ name: 123 }], 'replace')
+  } catch {
+    emptyReplaceRejected = true
+  }
+  check('replace 拒绝无有效命令的导入且保留原命令', emptyReplaceRejected && (await repo.listCommands()).length === 1)
+
   await repo.clearHistory('conn1')
   check('按连接清空历史', (await repo.listHistory({ connectionId: 'conn1' })).length === 0)
 

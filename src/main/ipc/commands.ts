@@ -30,6 +30,7 @@ export function registerCommandIpc(): void {
   handle(IPC.CMD_TOUCH, (id: string) => touchCommand(id))
 
   handle(IPC.CMD_IMPORT, async (mode: 'merge' | 'replace' = 'merge') => {
+    if (mode !== 'merge' && mode !== 'replace') throw new Error('导入模式无效')
     const res = await showOpenDialog({
       title: '导入常用命令',
       defaultPath: dialogDefaultPath('file'),
@@ -40,7 +41,8 @@ export function registerCommandIpc(): void {
       return { canceled: true, imported: 0, skipped: 0 }
     }
     rememberDialogPick('file', res.filePaths[0], false)
-    const raw = await fs.readFile(res.filePaths[0], 'utf-8')
+    // 去掉 UTF-8 BOM：PowerShell 导出的 JSON 常带 BOM，直接 JSON.parse 会报错
+    const raw = (await fs.readFile(res.filePaths[0], 'utf-8')).replace(/^\uFEFF/, '')
     const parsed = JSON.parse(raw) as unknown
     const list = Array.isArray(parsed) ? parsed : (parsed as { commands?: unknown })?.commands
     const result = await importCommands(list, mode)

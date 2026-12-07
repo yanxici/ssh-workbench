@@ -31,8 +31,16 @@ import type {
 import { SERIAL_MAX_BAUD, SERIAL_MIN_BAUD } from '@shared/serialBaud'
 import { normalizeCharDelayMs, normalizeLineDelayMs } from '@shared/serialTiming'
 import { dataDir } from './jsonStore'
-import { bulkUpsertConnections, listConnections } from './repository'
-import { getSecret, setSecretsBulk, type PlainSecret } from './vault'
+import { bulkUpsertConnections, listConnections, replaceAllConnections } from './repository'
+import {
+  getSecret,
+  replaceAllSecrets,
+  restoreSecrets,
+  setSecretsBulk,
+  snapshotSecrets,
+  type PlainSecret,
+  type SecretSnapshot
+} from './vault'
 import { listSerialPorts } from '../transport/serialPorts'
 import { resolveSerialPath } from '../transport/serialResolve'
 import { inspectPrivateKey } from '../util/privateKey'
@@ -342,6 +350,7 @@ export async function previewImport(file: string, passphrase?: string): Promise<
 /**
  * 导入。名称+地址+端口+用户名相同视为重复：
  * skip = 跳过重复项；overwrite = 用文件内容覆盖（文件里没有的凭据保留原值）。
+ * replace = 清空本机现有连接及凭据，仅以文件内容重建。
  * 同一文件内的重复项只导入第一条。
  */
 export async function applyImport(
@@ -349,8 +358,18 @@ export async function applyImport(
   passphrase: string | undefined,
   mode: ConnImportMode
 ): Promise<ConnImportResult> {
+  if (mode !== 'skip' && mode !== 'overwrite' && mode !== 'replace') {
+    throw new Error('导入模式无效')
+  }
   const p = await openEnvelope(await readEnvelope(file), passphrase)
+  if (mode === 'replace' && p.connections.length === 0) {
+    // 防止误选空文件或全是非法条目的文件把本机已有连接全部清空
+    throw new Error('备份文件中没有可导入的有效连接，已取消覆盖')
+  }
   const now = Date.now()
+  const originalConnections = mode === 'replace' ? await listConnections() : undefined
+  const originalSecrets: SecretSnapshot | undefined =
+    mode === 'replace' ? await snapshotSecrets() : undefined
 
   // 私钥按需写入本机数据目录（被跳过的连接用到的私钥不写），同内容只存一份
   const keysDir = join(dataDir(), 'keys')
@@ -394,7 +413,9 @@ export async function applyImport(
     return dest
   }
 
-  const byKey = new Map((await listConnections()).map((c) => [dupKey(c), c]))
+  // replace 模式下不与本机旧连接匹配，避免沿用旧 id、旧私钥路径或旧凭据，仅保留文件内去重
+  const existingList = mode === 'replace' ? [] : await listConnections()
+  const byKey = new Map(existingList.map((c) => [dupKey(c), c]))
   const refToId = new Map<string, string>()
   const pending = new Map<string, Connection>()
   const secrets = new Map<string, PlainSecret>()
@@ -501,8 +522,31 @@ export async function applyImport(
     if (conn) conn.proxyJump = jumps.length > 0 ? jumps : undefined
   }
 
-  await bulkUpsertConnections([...pending.values()])
-  await setSecretsBulk([...secrets.entries()])
+  if (mode === 'replace') {
+    try {
+      await replaceAllConnections([...pending.values()])
+      await replaceAllSecrets([...secrets.entries()])
+    } catch (error) {
+      const rollbackErrors: unknown[] = []
+      try {
+        await replaceAllConnections(originalConnections ?? [])
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError)
+      }
+      try {
+        if (originalSecrets) await restoreSecrets(originalSecrets)
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError)
+      }
+      if (rollbackErrors.length > 0) {
+        throw new Error('覆盖全部失败，且回滚未完成，请立即检查连接和凭据数据')
+      }
+      throw error
+    }
+  } else {
+    await bulkUpsertConnections([...pending.values()])
+    await setSecretsBulk([...secrets.entries()])
+  }
   return { added, updated, skipped, keysWritten, invalidKeys, invalid: p.invalid, pendingPorts }
 }
 

@@ -41,6 +41,7 @@ import { isCommandDrag } from '@/lib/commandDrag'
 import { searchCommands, type Scope, type SortMode } from '@/lib/commandSearch'
 import { wallColumns, wallStep, wrapIndex } from '@/lib/commandWall'
 import { CommandCard } from './CommandCard'
+import { CommandImportDialog } from './CommandImportDialog'
 import {
   ConfirmDialog,
   ContextMenu,
@@ -93,7 +94,6 @@ export function CommandPanel({
   const reorder = useCommandStore((s) => s.reorder)
   const renameGroup = useCommandStore((s) => s.renameGroup)
   const deleteGroup = useCommandStore((s) => s.deleteGroup)
-  const importJson = useCommandStore((s) => s.importJson)
   const exportJson = useCommandStore((s) => s.exportJson)
   const togglePin = useCommandStore((s) => s.togglePin)
 
@@ -116,6 +116,7 @@ export function CommandPanel({
   const [pendingDeleteGroup, setPendingDeleteGroup] = useState<string | null>(null)
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null)
   const [newGroupDialog, setNewGroupDialog] = useState(false)
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
   /** 面板内筛选范围：虚拟范围（收藏/最近）或某个分组 */
   const [scope, setScope] = useState<Scope>({ kind: 'all' })
   /** 排序：默认智能（命中度 + 热度） */
@@ -853,7 +854,7 @@ export function CommandPanel({
               icon: <FolderPlus size={12} />,
               onClick: () => setNewGroupDialog(true)
             },
-            { label: t('cmd.panel.importJson'), icon: <Upload size={12} />, onClick: () => void importJson('merge') },
+            { label: t('cmd.panel.importJson'), icon: <Upload size={12} />, onClick: () => setImportDialogOpen(true) },
             { label: t('cmd.panel.exportJson'), icon: <Download size={12} />, onClick: () => void exportJson() },
             {
               label: t('cmd.panel.openCenter'),
@@ -886,6 +887,8 @@ export function CommandPanel({
           handleNewGroup(name)
         }}
       />
+
+      {importDialogOpen && <CommandImportDialog onClose={() => setImportDialogOpen(false)} />}
 
       <PromptDialog
         open={renamingGroup !== null}

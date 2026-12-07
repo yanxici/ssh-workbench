@@ -6,6 +6,7 @@ import type {
   ConnExportOptions,
   ConnImportMode,
   ConnectionInput,
+  ExternalImportMode,
   ExternalImportSource
 } from '@shared/types'
 import { showOpenDialog, showSaveDialog } from '../windowRef'
@@ -105,7 +106,9 @@ export function registerConnectionIpc(): void {
     IPC.CONN_IMPORT_APPLY,
     async (path: string, passphrase: string | undefined, mode: ConnImportMode) => {
       assertImportPath(path)
-      if (mode !== 'skip' && mode !== 'overwrite') throw new Error('导入模式无效')
+      if (mode !== 'skip' && mode !== 'overwrite' && mode !== 'replace') {
+        throw new Error('导入模式无效')
+      }
       return applyImport(path, passphrase, mode)
     }
   )
@@ -176,7 +179,7 @@ export function registerConnectionIpc(): void {
 
   handle(
     IPC.CONN_EXT_IMPORT_APPLY,
-    async (source: ExternalImportSource, paths: string[], mode: ConnImportMode) => {
+    async (source: ExternalImportSource, paths: string[], mode: ExternalImportMode) => {
       for (const p of paths) assertExtImportPath(p)
       if (mode !== 'skip' && mode !== 'overwrite') throw new Error('导入模式无效')
       return applyExternalImport(source, paths, mode)

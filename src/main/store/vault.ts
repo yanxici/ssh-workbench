@@ -28,6 +28,11 @@ export interface PlainSecret {
   proxyPassword?: string
 }
 
+export interface SecretSnapshot {
+  stored: Record<string, StoredSecret>
+  memory: Array<[string, PlainSecret]>
+}
+
 const store = new JsonStore<Record<string, StoredSecret>>(
   join(dataDir(), 'secrets.json'),
   () => ({})
@@ -81,6 +86,60 @@ export async function setSecretsBulk(entries: Array<[string, PlainSecret]>): Pro
     }
     return next
   })
+}
+
+/**
+ * 整体替换全部凭据：供连接「覆盖全部」导入使用。
+ *
+ * 不能复用 setSecretsBulk：它会保留旧连接 id 对应的密文，导致被清空的旧连接
+ * 密码永远残留在 secrets.json 里；safeStorage 不可用时也必须清空磁盘上的旧文件，
+ * 避免下次加密服务恢复后旧密文重新生效。
+ */
+export async function replaceAllSecrets(entries: Array<[string, PlainSecret]>): Promise<void> {
+  const cleaned = entries.map(([id, s]): [string, PlainSecret] => [
+    id,
+    {
+      password: s.password || undefined,
+      passphrase: s.passphrase || undefined,
+      proxyPassword: s.proxyPassword || undefined
+    }
+  ])
+
+  if (!safeStorage.isEncryptionAvailable()) {
+    await store.write({})
+    memoryFallback.clear()
+    for (const [id, s] of cleaned) {
+      if (s.password || s.passphrase || s.proxyPassword) memoryFallback.set(id, s)
+    }
+    return
+  }
+
+  const next: Record<string, StoredSecret> = {}
+  for (const [id, s] of cleaned) {
+    const entry: StoredSecret = {}
+    if (s.password) entry.password = encrypt(s.password)
+    if (s.passphrase) entry.passphrase = encrypt(s.passphrase)
+    if (s.proxyPassword) entry.proxyPassword = encrypt(s.proxyPassword)
+    if (Object.keys(entry).length > 0) next[id] = entry
+  }
+  await store.write(next)
+  memoryFallback.clear()
+}
+
+/** 捕获凭据的原始密文和内存降级值，供跨文件替换失败时回滚 */
+export async function snapshotSecrets(): Promise<SecretSnapshot> {
+  const stored = await store.read()
+  return {
+    stored: Object.fromEntries(Object.entries(stored).map(([id, entry]) => [id, { ...entry }])),
+    memory: [...memoryFallback.entries()].map(([id, secret]) => [id, { ...secret }])
+  }
+}
+
+/** 恢复替换前的凭据状态，写盘成功后再更新内存降级缓存 */
+export async function restoreSecrets(snapshot: SecretSnapshot): Promise<void> {
+  await store.write(snapshot.stored)
+  memoryFallback.clear()
+  for (const [id, secret] of snapshot.memory) memoryFallback.set(id, secret)
 }
 
 export async function setSecret(connectionId: string, secret: PlainSecret): Promise<void> {

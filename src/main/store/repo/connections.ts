@@ -209,6 +209,11 @@ export async function bulkUpsertConnections(items: Connection[]): Promise<void> 
   })
 }
 
+/** 用导入列表整体替换全部连接（一次落盘）；供「覆盖全部」导入使用 */
+export async function replaceAllConnections(items: Connection[]): Promise<void> {
+  await connStore.write(items)
+}
+
 export async function deleteConnection(id: string): Promise<void> {
   await connStore.update((list) => list.filter((c) => c.id !== id))
   await deleteSecret(id)

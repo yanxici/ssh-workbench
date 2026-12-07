@@ -1,15 +1,20 @@
 import type * as React from 'react'
 import { useMemo, useState } from 'react'
 import { AlertTriangle, FileDown, FileUp, Loader2 } from 'lucide-react'
-import type { ConnImportMode, ConnImportPreview } from '@shared/types'
+import type {
+  ConnImportMode,
+  ConnImportPreview,
+  ExternalImportMode,
+  ExternalImportPreview,
+  ExternalImportSource
+} from '@shared/types'
 import { groupConnections, useConnectionStore } from '@/stores/connectionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { call } from '@/lib/ipc'
 import { cn } from '@/lib/utils'
-import { Field, Modal, Segmented, Toggle } from '@/components/ui'
+import { ConfirmDialog, Field, Modal, Segmented, Toggle } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
-import type { ExternalImportPreview, ExternalImportSource } from '@shared/types'
 import { useI18n, type I18nKey } from '@/i18n'
 
 const DEFAULT_GROUP = '\u9ed8\u8ba4'
@@ -211,10 +216,14 @@ function ExportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
 function ImportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { t } = useI18n()
   const load = useConnectionStore((s) => s.load)
+  const existingCount = useConnectionStore((s) => s.connections.length)
   const [file, setFile] = useState<{ path: string; encrypted: boolean } | null>(null)
   const [pass, setPass] = useState('')
   const [preview, setPreview] = useState<ConnImportPreview | null>(null)
   const [mode, setMode] = useState<ConnImportMode>('skip')
+  // 外部导入不带密码、仅支持合并，与本工具备份模式分开存，避免切换页签时串入 replace
+  const [extMode, setExtMode] = useState<ExternalImportMode>('skip')
+  const [confirmReplace, setConfirmReplace] = useState(false)
   const [busy, setBusy] = useState(false)
   const [passError, setPassError] = useState<string | null>(null)
   /** 顶部两页：本工具备份 / 其他客户端与 ~/.ssh/config */
@@ -264,7 +273,11 @@ function ImportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
     setBusy(false)
     if (!res) return
     await load()
-    const parts = [t('conn.ui.import.partAdded', { count: res.added })]
+    const parts = [
+      mode === 'replace'
+        ? t('conn.ui.import.partReplaced', { count: res.added })
+        : t('conn.ui.import.partAdded', { count: res.added })
+    ]
     if (res.updated > 0) parts.push(t('conn.ui.import.partUpdated', { count: res.updated }))
     if (res.skipped > 0) parts.push(t('conn.ui.import.partSkipped', { count: res.skipped }))
     if (res.invalid > 0) parts.push(t('conn.ui.import.partInvalid', { count: res.invalid }))
@@ -316,7 +329,7 @@ function ImportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
   const applyExternal = async (): Promise<void> => {
     if (!source || extPaths.length === 0) return
     setExtBusy(true)
-    const res = await call(window.api.conn.extImportApply(source, extPaths, mode), {
+    const res = await call(window.api.conn.extImportApply(source, extPaths, extMode), {
       errorTitle: t('conn.extImport.importFailed')
     })
     setExtBusy(false)
@@ -360,11 +373,16 @@ function ImportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
             ) : (
               <button
                 className="btn btn-primary"
-                disabled={busy || !preview}
-                onClick={() => void apply()}
+                disabled={busy || !preview || preview.count === 0}
+                onClick={() => {
+                  if (mode === 'replace' && existingCount > 0) setConfirmReplace(true)
+                  else void apply()
+                }}
               >
                 {busy ? <Loader2 size={13} className="animate-spin" /> : <FileUp size={13} />}
-                {t('conn.ui.import.submit')}
+                {mode === 'replace'
+                  ? t('conn.ui.import.replaceConfirmSubmit')
+                  : t('conn.ui.import.submit')}
               </button>
             )
           ) : (
@@ -451,20 +469,37 @@ function ImportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
 
             <GroupList label={t('conn.ui.import.groupsLabel')} groups={preview.groups} />
 
-            {preview.duplicates > 0 && (
-              <Field
-                label={t('conn.extImport.duplicatesLabel')}
-                hint={t('conn.extImport.duplicates', { count: preview.duplicates })}
-              >
-                <Segmented
-                  value={mode}
-                  onChange={setMode}
-                  options={[
-                    { value: 'skip', label: t('conn.extImport.duplicatesSkip') },
-                    { value: 'overwrite', label: t('conn.ui.import.duplicatesOverwrite') }
-                  ]}
-                />
-              </Field>
+            <Field
+              label={t('conn.ui.import.modeLabel')}
+              hint={
+                mode !== 'replace' && preview.duplicates > 0
+                  ? t('conn.extImport.duplicates', { count: preview.duplicates })
+                  : undefined
+              }
+            >
+              <Segmented
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: 'skip', label: t('conn.ui.import.modeSkip') },
+                  { value: 'overwrite', label: t('conn.ui.import.modeOverwrite') },
+                  { value: 'replace', label: t('conn.ui.import.modeReplace') }
+                ]}
+              />
+            </Field>
+
+            {mode === 'replace' && (
+              <div className="flex gap-2 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-2xs leading-relaxed text-danger">
+                <AlertTriangle size={13} className="mt-px shrink-0" />
+                <span>
+                  {existingCount > 0
+                    ? t('conn.ui.import.replaceWarning', {
+                        existing: existingCount,
+                        incoming: preview.count
+                      })
+                    : t('conn.ui.import.replaceWarningEmpty', { incoming: preview.count })}
+                </span>
+              </div>
             )}
 
             {preview.invalid > 0 && (
@@ -542,8 +577,8 @@ function ImportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
                       skip: t('conn.extImport.duplicatesSkip'),
                       overwrite: t('conn.extImport.duplicatesOverwrite')
                     }}
-                    mode={mode}
-                    onChange={setMode}
+                    mode={extMode}
+                    onChange={setExtMode}
                   />
                 )}
 
@@ -560,6 +595,21 @@ function ImportDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
           </>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmReplace}
+        title={t('conn.ui.import.replaceConfirmTitle')}
+        danger
+        confirmText={t('conn.ui.import.replaceConfirmSubmit')}
+        message={t('conn.ui.import.replaceConfirmMessage', {
+          existing: existingCount,
+          incoming: preview?.count ?? 0
+        })}
+        onCancel={() => setConfirmReplace(false)}
+        onConfirm={() => {
+          setConfirmReplace(false)
+          void apply()
+        }}
+      />
     </Modal>
   )
 }
@@ -605,8 +655,8 @@ function DupMode({
   onChange
 }: {
   labels: { label: string; hint: string; skip: string; overwrite: string }
-  mode: ConnImportMode
-  onChange: (mode: ConnImportMode) => void
+  mode: ExternalImportMode
+  onChange: (mode: ExternalImportMode) => void
 }): React.JSX.Element {
   return (
     <Field label={labels.label} hint={labels.hint}>

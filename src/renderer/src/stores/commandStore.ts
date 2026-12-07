@@ -47,7 +47,7 @@ interface CommandState {
   /** @returns 是否真的删掉了（false = IPC 失败，调用方不要弹成功提示） */
   remove: (id: string) => Promise<boolean>
   reorder: (orderedIds: string[]) => Promise<void>
-  importJson: (mode: 'merge' | 'replace') => Promise<void>
+  importJson: (mode: 'merge' | 'replace') => Promise<boolean>
   exportJson: () => Promise<void>
   setKeyword: (kw: string) => void
   toggleGroup: (group: string) => void
@@ -104,14 +104,28 @@ export const useCommandStore = create<CommandState>()((set, get) => ({
 
   importJson: async (mode) => {
     const res = await call(window.api.command.import(mode), { errorTitle: tNow('cmd.error.import') })
-    if (!res) return
-    if (res.canceled) return
+    if (!res || res.canceled) return false
     await get().load()
+    if (mode === 'replace') {
+      const validIds = new Set(get().commands.map((command) => command.id))
+      const currentPinned = savedPinned()
+      const nextPinned = currentPinned.filter((id) => validIds.has(id))
+      if (nextPinned.length !== currentPinned.length) {
+        useSettingsStore.setState((s) => ({
+          settings: { ...s.settings, pinnedCommandIds: nextPinned }
+        }))
+        await useSettingsStore.getState().update({ pinnedCommandIds: nextPinned })
+      }
+    }
     useToastStore.getState().push({
       kind: 'success',
-      title: tNow('cmd.toast.importDone', { count: res.imported }),
+      title:
+        mode === 'replace'
+          ? tNow('cmd.toast.importReplaced', { count: res.imported })
+          : tNow('cmd.toast.importDone', { count: res.imported }),
       detail: res.skipped > 0 ? tNow('cmd.toast.importSkipped', { count: res.skipped }) : undefined
     })
+    return true
   },
 
   exportJson: async () => {

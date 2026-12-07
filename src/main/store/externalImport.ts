@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import type {
   AuthType,
-  ConnImportMode,
+  ExternalImportMode,
   Connection,
   ExternalImportPreview,
   ExternalImportResult,
@@ -760,7 +760,7 @@ export async function previewExternalImport(
 export async function applyExternalImport(
   source: ExternalImportSource,
   paths: string[],
-  mode: ConnImportMode
+  mode: ExternalImportMode
 ): Promise<ExternalImportResult> {
   if (mode !== 'skip' && mode !== 'overwrite') throw new Error('导入模式无效')
 

@@ -27,6 +27,7 @@ module.exports = {
   safeStorage: {
     isEncryptionAvailable: () => true,
     encryptString(s) {
+      if (process.env.SW_FAIL_SECRET === '1') throw new Error('secret write failure')
       const iv = crypto.randomBytes(12)
       const c = crypto.createCipheriv('aes-256-gcm', key, iv)
       const d = Buffer.concat([c.update(s, 'utf8'), c.final()])
@@ -216,6 +217,75 @@ async function main() {
   await B.applyImport(fNoSec, undefined, 'overwrite')
   check('无凭据文件覆盖保留原密码', (await B.getSecret(mB.get('网关-1').id)).password === 'pw-c1')
   check('无凭据文件覆盖保留私钥路径', byName(await B.listConnections()).get('节点-1').privateKeyPath === kp)
+
+  /* ---- 覆盖全部（replace）模式 ---- */
+  {
+    const R = machine('R')
+    const oldOnly = await R.saveConnection({
+      name: '仅本机旧连接',
+      host: '10.9.9.9',
+      port: 22,
+      username: 'old',
+      authType: 'password',
+      password: 'old-secret-must-clear',
+      group: 'OldGroup',
+      tags: []
+    })
+    const oldSame = await R.saveConnection({
+      name: '网关-1',
+      host: '10.0.0.1',
+      port: 1001,
+      username: 'root',
+      authType: 'password',
+      password: 'local-pw-should-not-leak',
+      group: 'G1',
+      tags: []
+    })
+
+    // 仅含非法条目的文件不能把现有连接清空
+    const fAllInvalid = path.join(work, 'all-invalid.swconn')
+    fs.writeFileSync(
+      fAllInvalid,
+      JSON.stringify({
+        format: 'ssh-workbench-connections',
+        version: 1,
+        encrypted: false,
+        payload: { connections: [{ name: '坏条目', host: '', port: 0, username: '', authType: 'password' }], keys: {} }
+      })
+    )
+    await rejects('覆盖全部拒绝无有效连接的备份', R.applyImport(fAllInvalid, undefined, 'replace'), /没有可导入的有效连接/)
+    check('被拒绝后原有连接完好', (await R.listConnections()).length === 2)
+
+    // 正常覆盖全部（仅 G1 备份）：旧连接与旧凭据必须清空，仅保留备份内容
+    const rRep = await R.applyImport(fG1, undefined, 'replace')
+    const listR = await R.listConnections()
+    const expectedG1 = listA.filter((c) => c.group === 'G1').length
+    check('覆盖全部返回新增条数且无 updated', rRep.added === expectedG1 && rRep.updated === 0, JSON.stringify(rRep))
+    check('覆盖全部后列表精确等于备份条数', listR.length === expectedG1, `${listR.length}/${expectedG1}`)
+    check('旧连接已被清空', !listR.some((c) => c.name === '仅本机旧连接'))
+    check('旧连接凭据已从保险箱清除', !(await R.getSecret(oldOnly.id)).password)
+    check('同名旧连接 id 不沿用且旧凭据已清除', !listR.some((c) => c.id === oldSame.id) && !(await R.getSecret(oldSame.id)).password)
+    const newGw1 = byName(listR).get('网关-1')
+    check('覆盖全部后新连接密码来自备份', newGw1 && (await R.getSecret(newGw1.id)).password === 'pw-c1')
+
+    // 无凭据文件覆盖全部：不应沿用本机旧密码
+    await R.applyImport(fNoSec, undefined, 'replace')
+    const newGw1NoSec = byName(await R.listConnections()).get('网关-1')
+    check('无凭据文件覆盖全部不保留旧密码', newGw1NoSec && !(await R.getSecret(newGw1NoSec.id)).password)
+
+    // 凭据写入失败时，连接列表与凭据必须一起回到覆盖前状态
+    await R.applyImport(fG1, undefined, 'replace')
+    process.env.SW_FAIL_SECRET = '1'
+    await rejects('凭据写入失败会拒绝覆盖全部', R.applyImport(fG1, undefined, 'replace'), /secret write failure/)
+    delete process.env.SW_FAIL_SECRET
+    const afterFailedReplace = await R.listConnections()
+    check('凭据失败后连接列表回滚', afterFailedReplace.length === listA.filter((c) => c.group === 'G1').length)
+    const failedReplaceGw1 = byName(afterFailedReplace).get('网关-1')
+    check(
+      '凭据失败后新连接密码保持可用',
+      Boolean(failedReplaceGw1) && (await R.getSecret(failedReplaceGw1.id)).password === 'pw-c1'
+    )
+  }
 
   /* ================= 电脑 C：加密文件 ================= */
   const C = machine('C')

@@ -44,6 +44,7 @@ import type {
   ErrorLogStats,
   ExportCommandsResult,
   ExportHighlightRulesResult,
+  ExternalImportMode,
   ExternalImportPreview,
   ExternalImportResult,
   ExternalImportSource,
@@ -231,7 +232,7 @@ export interface IpcInvokeContract {
     result: ExternalImportPreview
   }
   'conn:ext-import-apply': {
-    args: [ExternalImportSource, string[], ConnImportMode]
+    args: [ExternalImportSource, string[], ExternalImportMode]
     result: ExternalImportResult
   }
   'conn:rename-group': { args: [string, string]; result: number }

@@ -29,6 +29,7 @@ export {
   listConnections,
   markSerialPathPending,
   renameConnectionGroup,
+  replaceAllConnections,
   saveConnection,
   updateConnectionsTags,
   touchConnection
