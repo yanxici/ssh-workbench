@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ConnKind } from '@shared/types'
 import { envLabel, normalizeEnvs } from '@shared/commandEnv'
 import { useI18n } from '@/i18n'
@@ -12,12 +12,14 @@ const LONG_COMMAND_MAX_CHARS = 180
  * 命令卡片的悬停浮层。
  *
  * 为什么不用原生 title：
- *   1. 原生提示有 ~1 秒延迟，而这里是「逐个悬停辨认」的高频动作；
+ *   1. 原生提示有 ~1 秒延迟且不可调，而这里是「逐个悬停辨认」的高频动作；
+ *      延迟改由 CommandCard 控制（300ms，滤掉鼠标路过），本组件只管渲染与定位；
  *   2. 原生提示不能排版 —— 命令是全角混排的长串，需要等宽字体 + 自动换行；
  *   3. 原生提示不能高亮搜索命中的字符段。
  *
- * 定位策略同 ContextMenu：先按锚点右下角渲染，量到真实尺寸后向内翻转，
- * 避免贴边时被窗口裁掉。不改变任何全局状态，鼠标移开即卸载。
+ * 定位策略同 ContextMenu：先离屏（-9999）挂载并量到真实尺寸，再按锚点向内翻转，
+ * 避免贴边时被窗口裁掉。用 layout effect 在绘制前完成测量，避免首帧落到屏外多空一帧。
+ * 不改变任何全局状态，anchor 置空即卸载。
  */
 export function CommandCardTip({
   anchor,
@@ -38,7 +40,7 @@ export function CommandCardTip({
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!anchor) {
       setPos(null)
       return

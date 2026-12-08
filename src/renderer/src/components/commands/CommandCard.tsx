@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useState, type DragEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Pencil, Pin } from 'lucide-react'
 import type { Command } from '@shared/types'
@@ -10,13 +10,20 @@ import { Highlight } from './Highlight'
 import { CommandCardTip } from './CommandCardTip'
 
 /**
+ * 悬停满这么久才弹浮层。
+ * 命令墙是密集网格，鼠标从栏外划向终端时会扫过一排卡片；不加延迟每张都闪一下浮层，
+ * 既晃眼又会盖住终端。300ms 足够滤掉「路过」，又不至于让「停下来辨认」感到迟钝。
+ */
+const TIP_DELAY_MS = 300
+
+/**
  * 命令墙里的一张卡片。
  *
  * 与旧实现（内联在 CommandPanel 的 map 里）的区别：
  *   - 卡内不再显示命令行，也不常驻图标方块：名字占满整张卡宽，
  *     最多两行（line-clamp-2），固定 40px 高 —— 行是齐的，扫视时不会忽高忽低。
  *   - 辨识信息挪到左侧 2px 色条（需确认 / 收藏 / 有变量，见 accentTone），
- *     以及悬停浮层（全名 + 完整命令 + 使用次数）。
+ *     以及悬停浮层（全名 + 完整命令 + 使用次数；悬停满 TIP_DELAY_MS 才出现）。
  *   - 搜索只命中命令文本时，临时在底部补一行 10px 命令片段并高亮命中字，
  *     否则「搜到了却看不出为什么」。
  */
@@ -59,23 +66,102 @@ export function CommandCard({
   const { t } = useI18n()
   const tone = accentTone(c, pinned)
   const [anchor, setAnchor] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const timerRef = useRef<number | null>(null)
+  /** 等待/显示期间挂在 window 上的中止监听；null = 当前没挂 */
+  const unbindRef = useRef<(() => void) | null>(null)
+
+  /** 只停定时器、摘监听，不碰 state —— 卸载清理时用，避免对已卸载组件 setState */
+  const cancelTip = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    unbindRef.current?.()
+    unbindRef.current = null
+  }, [])
+
+  const hideTip = useCallback(() => {
+    cancelTip()
+    setAnchor(null)
+  }, [cancelTip])
+
+  const scheduleTip = (): void => {
+    // 先清旧的：mouseenter 重复到达（如脚本派发、重入）时不能叠出两个定时器或两套监听
+    hideTip()
+    /*
+     * 等待期和显示期都要监听这些事件：
+     *   - scroll（捕获阶段，滚动容器的 scroll 不冒泡）：只认卡片自身祖先容器或 document/window
+     *     的滚动；忽略终端区（.xterm-viewport 日志刷屏）等无关兄弟容器的滚动，避免看命令时被误杀。
+     *   - resize：窗口/栏宽变化会让锚点失效。
+     *   - blur：Alt+Tab 切走时不会触发 mouseleave，浮层会残留在窗口上。
+     */
+    const onAbort = (): void => hideTip()
+    const onScroll = (e: Event): void => {
+      const el = btnRef.current
+      const target = e.target
+      if (!el || target === window || target === document || (target instanceof Node && target.contains(el))) {
+        hideTip()
+      }
+    }
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    window.addEventListener('resize', onAbort)
+    window.addEventListener('blur', onAbort)
+    unbindRef.current = () => {
+      window.removeEventListener('scroll', onScroll, { capture: true })
+      window.removeEventListener('resize', onAbort)
+      window.removeEventListener('blur', onAbort)
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      const el = btnRef.current
+      // 到点时再量：等待期间布局可能已变（栏宽拖动、列表重排），进场时的坐标不可信
+      const r = el && el.isConnected ? el.getBoundingClientRect() : null
+      // 任一维度为 0 = 所在面板被 display:none 隐藏或折叠成 0 宽，不弹孤儿浮层
+      if (!r || r.width === 0 || r.height === 0) {
+        hideTip()
+        return
+      }
+      setAnchor({ x: r.left, y: r.top, w: r.width, h: r.height })
+    }, TIP_DELAY_MS)
+  }
+
+  // 卸载（筛选/删除/切面板）时定时器和 window 监听必须一起摘掉，否则到点后对已卸载组件 setState
+  useEffect(() => cancelTip, [cancelTip])
+
+  // 兜底：本卡进入拖拽态时收起（onDragStart 已收，这里防父组件从别处置 dragging），避免浮层挡住落点
+  useEffect(() => {
+    if (dragging) hideTip()
+  }, [dragging, hideTip])
 
   return (
     <>
       <button
+        ref={btnRef}
         type="button"
         draggable
         data-cmd-id={c.id}
         data-tone={tone}
         data-active={active}
-        onClick={onActivate}
-        onContextMenu={onContextMenu}
-        onMouseEnter={(e) => {
-          const r = e.currentTarget.getBoundingClientRect()
-          setAnchor({ x: r.left, y: r.top, w: r.width, h: r.height })
+        onClick={(e) => {
+          hideTip()
+          onActivate(e)
         }}
-        onMouseLeave={() => setAnchor(null)}
-        onDragStart={onDragStart}
+        onContextMenu={(e) => {
+          // 右键菜单与浮层同在卡片下方，会互相遮挡；菜单优先
+          hideTip()
+          onContextMenu(e)
+        }}
+        onMouseEnter={() => {
+          if (!dragging) scheduleTip()
+        }}
+        onMouseLeave={hideTip}
+        // 任意键按下（左键准备点击/拖拽、中键、右键）都表示用户已进入操作而非辨认，收起并取消待弹
+        onMouseDown={hideTip}
+        onDragStart={(e) => {
+          hideTip()
+          onDragStart(e)
+        }}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
@@ -147,7 +233,8 @@ export function CommandCard({
 
       {/*
        * 浮层挂到 body：<button> 里塞 <div> 是非法嵌套，且卡片 overflow-hidden 会裁掉它。
-       * portal 出来的节点不参与卡片的层叠与裁剪，滚动时随 hover 结束自然消失。
+       * portal 出来的节点不参与卡片的层叠与裁剪，所以滚动/缩放/失焦时要主动收起（见 scheduleTip），
+       * 不能指望 hover 结束自然消失。
        */}
       {anchor &&
         createPortal(

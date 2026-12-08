@@ -13,7 +13,9 @@
  *   - 列数：旧实现固定 3 列；这里断言默认宽度下 grid 实际列数 = 4 → 旧实现必红。
  *   - 卡片等高：旧实现卡高 47~51px 且随名字长短跳动；这里断言全部等高且 ≤40 → 旧实现必红。
  *   - 截断数：旧实现 380 宽下 129 条里 93 条变省略号；这里断言 ≤1 → 旧实现必红。
- *   - 浮层：旧实现用原生 title，DOM 里没有 role="tooltip" → 旧实现必红。
+ *   - 浮层：旧实现用原生 title，DOM 里没有 role="tooltip" → 旧实现必红；
+ *     150ms 时已出现 → 去掉 300ms 延迟必红；快速划过仍弹出 → 漏清定时器必红；
+ *     无关容器滚动（模拟终端日志刷屏）把浮层误杀 → 全窗口无过滤捕获 scroll 必红。
  */
 const { app, BrowserWindow } = require('electron')
 const path = require('node:path')
@@ -127,18 +129,68 @@ app.whenReady().then(async () => {
   })()`)
   check('卡片内不再显示命令行', noCmdLine)
 
-  /* ---------- 7. 悬停浮层 ---------- */
+  /* ---------- 7. 悬停浮层（300ms 延迟） ---------- */
+  // React 的 onMouseEnter/Leave 由 mouseover/mouseout + relatedTarget 合成，只派发原生 mouseenter 不生效
   const tip = await run(`(async () => {
     const c = document.querySelector('[data-testid="command-panel"] [data-cmd-id]')
-    if (!c) return { ok: false }
-    c.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-    c.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-    await new Promise((r) => setTimeout(r, 150))
-    const t = document.querySelector('[role="tooltip"]')
-    return { ok: !!t, text: t ? t.textContent : null, hasTitle: c.hasAttribute('title') }
+    const panelEl = document.querySelector('[data-testid="command-panel"]')
+    if (!c || !panelEl) return { ok: false }
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const enter = () => c.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }))
+    const leave = () => c.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }))
+    const has = () => !!document.querySelector('[role="tooltip"]')
+    const sibling = document.createElement('div')
+    document.body.appendChild(sibling)
+    try {
+      // 快速划过：100ms 内移开，等过 300ms 也不该弹出
+      enter()
+      await wait(100)
+      leave()
+      await wait(400)
+      const swipeShown = has()
+      // 正常悬停：150ms 时还不该出现；期间无关容器滚动（模拟终端输出刷屏）不得中断计时
+      enter()
+      await wait(150)
+      const early = has()
+      sibling.dispatchEvent(new Event('scroll'))
+      await wait(300)
+      const t = document.querySelector('[role="tooltip"]')
+      const text = t ? t.textContent : null
+      // 显示后无关容器滚动仍应保持，命令栏自身滚动才收起
+      sibling.dispatchEvent(new Event('scroll'))
+      await wait(30)
+      const siblingKept = has()
+      panelEl.dispatchEvent(new Event('scroll'))
+      await wait(30)
+      const ancestorHid = !has()
+      // 再次进入并移开，验证 mouseleave 立即收起
+      enter()
+      await wait(360)
+      const shownAgain = has()
+      leave()
+      await wait(50)
+      return {
+        ok: !!t,
+        early,
+        swipeShown,
+        siblingKept,
+        ancestorHid,
+        shownAgain,
+        left: has(),
+        text,
+        hasTitle: c.hasAttribute('title')
+      }
+    } finally {
+      sibling.remove()
+    }
   })()`)
-  check('悬停出现自绘浮层（role=tooltip）', tip.ok && !!tip.text)
+  check('悬停 150ms 时浮层尚未出现（300ms 延迟）', tip.early === false)
+  check('快速划过（<300ms 移开）不弹浮层', tip.swipeShown === false)
+  check('悬停满 300ms 出现自绘浮层（role=tooltip）', tip.ok && !!tip.text)
   check('浮层含命令全文', !!tip.text && tip.text.length > 8, (tip.text || '').slice(0, 46) + '…')
+  check('无关容器滚动不误杀浮层（模拟终端日志刷屏）', tip.siblingKept === true)
+  check('命令栏滚动时浮层立即收起', tip.ancestorHid === true)
+  check('移开后浮层收起', tip.shownAgain === true && tip.left === false)
   check('卡片不再用原生 title', tip.hasTitle === false)
 
   /* ---------- 8. 键盘 ↑↓ 步长 = 列数 ---------- */
