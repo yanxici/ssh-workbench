@@ -96,6 +96,8 @@ interface Session {
   /** pumpCommand 连续产出的 fileWrites / readRequest，由同一个串行循环消费 */
   ioQueue: NativeZmodemPumpResult[]
   processing: boolean
+  draining: boolean
+  commandQueue: Promise<void>
   lastEmitAt: number
   lastEmitKey: string
   lastState: ZmodemStateEvent | null
@@ -139,11 +141,11 @@ class ZmodemManager {
    * 未命中握手时完全透明：字节仍由上层按原样写终端；命中后由本类接管，
    * 渲染层再也看不到协议帧。
    */
-  feed(
+  async feed(
     sessionId: string,
     raw: Buffer,
     hooks: ZmodemBridgeHooks
-  ): { active: boolean; handled: boolean; passthrough: Buffer } {
+  ): Promise<{ active: boolean; handled: boolean; passthrough: Buffer }> {
     if (raw.length === 0) {
       return {
         active: this.isActive(sessionId),
@@ -196,30 +198,32 @@ class ZmodemManager {
         rawQueue: [],
         ioQueue: [],
         processing: false,
+        draining: false,
+        commandQueue: Promise.resolve(),
         lastEmitAt: 0,
         lastEmitKey: '',
         lastState: null
       }
       this.sessions.set(sessionId, session)
       this.ensureHeartbeat(session)
-      const passthrough = this.consume(session, combined)
+      const passthrough = await this.consume(session, combined)
       if (!session.detected) this.scheduleSniffCleanup(session)
       return { active: session.detected && !session.done, handled: true, passthrough }
     } else {
       session.hooks = hooks
     }
 
-    if (session.processing || session.rawQueue.length > 0) {
+    if (session.processing || session.draining || session.rawQueue.length > 0) {
       const queued = session.rawQueue.reduce((sum, chunk) => sum + chunk.length, 0)
       if (queued + raw.length > MAX_QUEUED_BYTES) {
-        this.fail(session, 'ZMODEM 接收缓冲超过上限，已中止')
+        void this.fail(session, 'ZMODEM 接收缓冲超过上限，已中止')
         return { active: true, handled: true, passthrough: Buffer.alloc(0) }
       }
       session.rawQueue.push(Buffer.from(raw))
       return { active: session.detected && !session.done, handled: true, passthrough: Buffer.alloc(0) }
     }
 
-    const passthrough = this.consume(session, raw)
+    const passthrough = await this.consume(session, raw)
     if (!session.detected) this.scheduleSniffCleanup(session)
     return { active: session.detected && !session.done, handled: true, passthrough }
   }
@@ -244,7 +248,7 @@ class ZmodemManager {
     if (!session || session.done) return
     session.confirmId = null
     if (!accepted) {
-      this.cancel(session)
+      void this.cancel(session)
       return
     }
     session.confirmed = true
@@ -272,7 +276,7 @@ class ZmodemManager {
   abort(sessionId: string): void {
     const session = this.sessions.get(sessionId)
     if (!session || session.done) return
-    this.cancel(session)
+    void this.cancel(session)
   }
 
   state(sessionId: string): ZmodemStateEvent | null {
@@ -308,13 +312,13 @@ class ZmodemManager {
     this.flushTimers.set(sessionId, timer)
   }
 
-  private consume(session: Session, raw: Buffer): Buffer {
+  private async consume(session: Session, raw: Buffer): Promise<Buffer> {
     if (session.done) return Buffer.alloc(0)
     let result: NativeZmodemPumpResult
     try {
-      result = session.handle.feed(raw)
+      result = await this.queueNative(session, () => session.handle.feed(raw))
     } catch (err) {
-      this.fail(session, this.errorText(err))
+      void this.fail(session, this.errorText(err))
       return Buffer.alloc(0)
     }
     this.handleResult(session, result)
@@ -334,9 +338,12 @@ class ZmodemManager {
       if (session.done || !session.detected || session.processing) return
       if (session.rawQueue.length > 0) return
       try {
-        this.handleResult(session, session.handle.timeout())
+        void this.queueNative(session, () => session.handle.timeout()).then(
+          (result) => this.handleResult(session, result),
+          (err) => this.fail(session, this.errorText(err))
+        )
       } catch (err) {
-        this.fail(session, this.errorText(err))
+        void this.fail(session, this.errorText(err))
       }
     }, HEARTBEAT_MS)
     session.heartbeat.unref?.()
@@ -352,16 +359,16 @@ class ZmodemManager {
     session.idleTimer = setTimeout(() => {
       session.idleTimer = undefined
       if (this.sessions.get(session.id) !== session || session.detected) return
-      try {
-        const pending = Buffer.from(session.handle.flushPending())
-        if (pending.length > 0) {
-          session.hooks.emitBytes?.(pending)
+      void (async () => {
+        try {
+          const pending = await this.queueNative(session, () => session.handle.flushPending())
+          if (pending.length > 0) session.hooks.emitBytes?.(Buffer.from(pending))
+        } catch {
+          /* 句柄可能已关闭 */
         }
-      } catch {
-        /* 句柄可能已关闭 */
-      }
-      this.cleanupSession(session)
-      this.sessions.delete(session.id)
+        this.cleanupSession(session)
+        this.sessions.delete(session.id)
+      })()
     }, HEARTBEAT_MS)
     session.idleTimer.unref?.()
   }
@@ -424,13 +431,13 @@ class ZmodemManager {
       } else if (event.kind === 'session_completed') {
         this.requestComplete(session, true)
       } else if (event.kind === 'aborted') {
-        this.cancel(session)
+        void this.cancel(session)
       } else if (event.kind === 'error') {
-        this.fail(session, event.message ?? 'ZMODEM 协议错误')
+        void this.fail(session, event.message ?? 'ZMODEM 协议错误')
       }
     }
 
-    if (result.error) this.fail(session, result.error)
+    if (result.error) void this.fail(session, result.error)
     if (result.done) this.requestComplete(session, false)
 
   }
@@ -443,7 +450,7 @@ class ZmodemManager {
     if (!dir) {
       dir = (await session.hooks.pickSaveDirectory()) ?? null
       if (!dir) {
-        this.cancel(session)
+        void this.cancel(session)
         return
       }
       session.dir = dir
@@ -470,7 +477,7 @@ class ZmodemManager {
         localPath: plan.finalPath,
         messageKey: 'term.zmodem.fileSkippedSingle'
       }, true)
-      this.pumpCommand(session, () => session.handle.skipReceive())
+      void this.pumpCommand(session, () => session.handle.skipReceive())
       return
     }
 
@@ -478,7 +485,7 @@ class ZmodemManager {
     try {
       fd = await openReceiveFile(plan)
     } catch (err) {
-      this.fail(session, `无法创建接收文件：${this.errorText(err)}`)
+      void this.fail(session, `无法创建接收文件：${this.errorText(err)}`)
       return
     }
     const recordId = `zm-${randomUUID()}`
@@ -518,7 +525,7 @@ class ZmodemManager {
       transferId: recordId,
       localPath: plan.finalPath
     }, true)
-    this.pumpCommand(session, () => session.handle.acceptReceive(plan.offset))
+    void this.pumpCommand(session, () => session.handle.acceptReceive(plan.offset))
   }
 
   /**
@@ -559,7 +566,7 @@ class ZmodemManager {
   ): Promise<void> {
     const receive = session.receive
     if (!receive) {
-      this.fail(session, '收到文件数据但还没有接收目标')
+      void this.fail(session, '收到文件数据但还没有接收目标')
       return
     }
     let written = 0
@@ -581,9 +588,9 @@ class ZmodemManager {
         transferId: receive.recordId,
         localPath: receive.plan.finalPath
       })
-      this.pumpCommand(session, () => session.handle.fileWritten(written))
+      await this.pumpCommand(session, () => session.handle.fileWritten(written))
     } catch (err) {
-      this.fail(session, `写入接收文件失败：${this.errorText(err)}`)
+      void this.fail(session, `写入接收文件失败：${this.errorText(err)}`)
     }
   }
 
@@ -636,7 +643,7 @@ class ZmodemManager {
       if (session.receive === receive) session.receive = null
       await receive.fd.close().catch(() => undefined)
       discardReceiveFile(receive.plan, this.claimed)
-      this.fail(session, `收尾接收文件失败：${this.errorText(err)}`)
+      void this.fail(session, `收尾接收文件失败：${this.errorText(err)}`)
     }
   }
 
@@ -644,7 +651,7 @@ class ZmodemManager {
     if (session.sendFiles.length > 0 || session.done) return
     const paths = await session.hooks.pickSendFiles()
     if (!paths || paths.length === 0) {
-      this.cancel(session)
+      void this.cancel(session)
       return
     }
     const files: SendFile[] = []
@@ -664,7 +671,7 @@ class ZmodemManager {
       }
     }
     if (files.length === 0) {
-      this.cancel(session)
+      void this.cancel(session)
       return
     }
     session.sendFiles = files
@@ -675,7 +682,7 @@ class ZmodemManager {
       mtime: file.mtime ?? undefined,
       mode: 0o100_644
     }))
-    this.pumpCommand(session, () => session.handle.startSend(infos))
+    void this.pumpCommand(session, () => session.handle.startSend(infos))
   }
 
   private async readOutgoingOnce(
@@ -685,7 +692,7 @@ class ZmodemManager {
   ): Promise<void> {
     const file = session.sendFiles[session.sendIndex]
     if (!file) {
-      this.fail(session, '没有可发送的文件')
+      void this.fail(session, '没有可发送的文件')
       return
     }
     try {
@@ -732,9 +739,9 @@ class ZmodemManager {
         transferId: file.recordId,
         localPath: file.path
       })
-      this.pumpCommand(session, () => session.handle.submitFile(buf))
+      void this.pumpCommand(session, () => session.handle.submitFile(buf))
     } catch (err) {
-      this.fail(session, `读取发送文件失败：${this.errorText(err)}`)
+      void this.fail(session, `读取发送文件失败：${this.errorText(err)}`)
     }
   }
 
@@ -774,39 +781,60 @@ class ZmodemManager {
     session.sendRecord = null
   }
 
-  private pumpCommand(
+  private async pumpCommand(
     session: Session,
-    run: () => NativeZmodemPumpResult
-  ): void {
+    run: () => Promise<NativeZmodemPumpResult>
+  ): Promise<void> {
     try {
-      this.handleResult(session, run())
+      // fail() 内部也会走 queueNative(abort)，所以只把 run() 放进串行队列，避免异常路径重入死锁
+      const result = await this.queueNative(session, run)
+      this.handleResult(session, result)
     } catch (err) {
-      this.fail(session, this.errorText(err))
+      await this.fail(session, this.errorText(err))
     }
+  }
+
+  private queueNative<T>(session: Session, run: () => Promise<T>): Promise<T> {
+    const current = session.commandQueue.catch(() => undefined).then(run)
+    session.commandQueue = current.then(
+      () => undefined,
+      () => undefined
+    )
+    return current
   }
 
   private drainQueue(session: Session): void {
-    while (!session.processing && !session.done && session.rawQueue.length > 0) {
-      const next = session.rawQueue.shift()
-      if (!next) return
-      this.consume(session, next)
-      /*
-       * consume 产出了 fileWrites / readRequest 时 runIo 已把 processing
-       * 置为 true，剩下的原始字节交给 runIo 的 finally 再排；若这一帧只是
-       * ZEOF/控制帧、没有文件 I/O，则必须继续喂下一帧，否则队列会停在这里。
-       */
-    }
-  }
-
-  private cancel(session: Session): void {
-    if (session.done) return
-    const result = (() => {
+    if (session.draining || session.processing || session.done) return
+    session.draining = true
+    void (async () => {
       try {
-        return session.handle.abort()
-      } catch {
-        return null
+        while (!session.processing && !session.done && session.rawQueue.length > 0) {
+          const next = session.rawQueue.shift()
+          if (!next) return
+          /*
+           * 必须 await consume：若这一帧产出了 fileWrites / readRequest，
+           * handleResult -> runIo 会把 processing 置为 true，循环立即停下，
+           * 剩下的原始字节留给 runIo 的 finally 继续排；若只是 ZEOF/控制帧则顺势消费下一帧。
+           */
+          await this.consume(session, next)
+        }
+      } finally {
+        session.draining = false
+        if (!session.processing && !session.done && session.rawQueue.length > 0) {
+          this.drainQueue(session)
+        }
       }
     })()
+  }
+
+  private async cancel(session: Session): Promise<void> {
+    if (session.done) return
+    let result: NativeZmodemPumpResult | null = null
+    try {
+      result = await this.queueNative(session, () => session.handle.abort())
+    } catch {
+      /* 句柄可能已关闭 */
+    }
     if (result?.toServer?.length) session.hooks.sendToServer(Buffer.from(result.toServer))
     const prev = session.lastState
     this.cleanupSession(session)
@@ -824,10 +852,10 @@ class ZmodemManager {
     this.scheduleCleanup(session)
   }
 
-  private fail(session: Session, message: string): void {
+  private async fail(session: Session, message: string): Promise<void> {
     if (session.done) return
     try {
-      const result = session.handle.abort()
+      const result = await this.queueNative(session, () => session.handle.abort())
       if (result.toServer.length > 0) session.hooks.sendToServer(Buffer.from(result.toServer))
     } catch {
       /* 句柄可能已关闭 */
@@ -918,7 +946,7 @@ class ZmodemManager {
       },
       (err) => {
         if (session.finishPromise === promise) session.finishPromise = null
-        this.fail(session, `收尾接收文件失败：${this.errorText(err)}`)
+        void this.fail(session, `收尾接收文件失败：${this.errorText(err)}`)
       }
     )
   }

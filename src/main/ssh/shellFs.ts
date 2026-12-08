@@ -482,7 +482,8 @@ function splitWithOffsets(line: string): Array<{ text: string; start: number }> 
 }
 
 function parseLsLine(line: string, dir: string): RemoteFile | null {
-  const raw = splitWithOffsets(line.replace(/\s+$/, ''))
+  const trimmed = line.replace(/\s+$/, '')
+  const raw = splitWithOffsets(trimmed)
   const tokens = raw.map((t) => t.text)
   if (tokens.length < 8) return null
 
@@ -507,7 +508,7 @@ function parseLsLine(line: string, dir: string): RemoteFile | null {
   if (!stamp) return null
 
   // 名字取原行剩下的整段，别用 tokens 重拼（连续空格会被吃掉）
-  let name = stamp.next < raw.length ? line.replace(/\s+$/, '').slice(raw[stamp.next].start) : ''
+  let name = stamp.next < raw.length ? trimmed.slice(raw[stamp.next].start) : ''
   if (!name) return null
 
   const kind = perms[0]
@@ -550,12 +551,18 @@ function compareEntries(a: RemoteFile, b: RemoteFile): number {
 export function parseLsOutput(dir: string, stdout: string): RemoteFile[] {
   const base = normalizeDisplayDir(dir)
   const out: RemoteFile[] = []
-  for (const rawLine of String(stdout ?? '').split('\n')) {
+  const source = String(stdout ?? '')
+  let start = 0
+  while (start <= source.length) {
+    const end = source.indexOf('\n', start)
+    const rawLine = end >= 0 ? source.slice(start, end) : source.slice(start)
     const line = rawLine.replace(/\r$/, '')
-    if (!line.trim()) continue
-    if (/^total\s/.test(line)) continue
-    const parsed = parseLsLine(line, base)
-    if (parsed) out.push(parsed)
+    if (line.trim() && !/^total\s/.test(line)) {
+      const parsed = parseLsLine(line, base)
+      if (parsed) out.push(parsed)
+    }
+    if (end < 0) break
+    start = end + 1
   }
   out.sort(compareEntries)
   return out

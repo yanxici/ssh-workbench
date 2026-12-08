@@ -53,6 +53,94 @@ pub fn encoding_stream_encoding(first: Buffer) -> Result<NativeStreamEncoding> {
     }
 }
 
+/* -------------------------- text range / TFTP ------------------------- */
+
+#[napi(object)]
+pub struct NativeGbPendingResult {
+    pub pending: Option<u8>,
+    pub states: Buffer,
+}
+
+fn map_gb_pending(result: Option<u8>, states: [u8; 4]) -> NativeGbPendingResult {
+    NativeGbPendingResult {
+        pending: result,
+        states: Buffer::from(states.to_vec()),
+    }
+}
+
+#[napi]
+pub fn gb_pending_bytes(buf: Buffer, begin: u32) -> NativeGbPendingResult {
+    let mut pending = portix_core::text_range::GbPending::new();
+    let end = (begin as usize).min(buf.len());
+    let result = pending.push_block_backward(&buf[..end]);
+    map_gb_pending(result, pending.states())
+}
+
+#[napi]
+pub fn gb_pending_block(
+    states: Buffer,
+    block: Buffer,
+    _file_start: Option<bool>,
+) -> Result<NativeGbPendingResult> {
+    if states.len() != 4 {
+        return Err(Error::from_reason("GB18030 状态必须包含 4 个字节"));
+    }
+    let initial = [states[0], states[1], states[2], states[3]];
+    let mut pending = portix_core::text_range::GbPending::from_states(initial);
+    let result = pending.push_block_backward(block.as_ref());
+    Ok(map_gb_pending(result, pending.states()))
+}
+
+#[napi(object)]
+pub struct NativeTftpOption {
+    pub key: String,
+    pub value: String,
+}
+
+#[napi(object)]
+pub struct NativeTftpRrq {
+    pub filename: String,
+    pub mode: String,
+    pub options: Vec<NativeTftpOption>,
+}
+
+#[napi]
+pub fn tftp_parse_rrq(payload: Buffer) -> Option<NativeTftpRrq> {
+    portix_core::tftp::parse_rrq(payload.as_ref()).map(|request| NativeTftpRrq {
+        filename: request.filename,
+        mode: request.mode,
+        options: request
+            .options
+            .into_iter()
+            .map(|(key, value)| NativeTftpOption { key, value })
+            .collect(),
+    })
+}
+
+#[napi]
+pub fn tftp_clamp_block_size(raw: Option<String>) -> u16 {
+    portix_core::tftp::clamp_block_size(raw.as_deref())
+}
+
+#[napi]
+pub fn tftp_error_packet(code: u16, message: String) -> Buffer {
+    portix_core::tftp::error_packet(code, &message).into()
+}
+
+#[napi]
+pub fn tftp_data_packet(block: u16, payload: Buffer) -> Buffer {
+    portix_core::tftp::data_packet(block, payload.as_ref()).into()
+}
+
+#[napi]
+pub fn tftp_oack_packet(options: Vec<NativeTftpOption>) -> Buffer {
+    let options = options
+        .into_iter()
+        .map(|option| (option.key, option.value))
+        .collect::<Vec<_>>();
+    portix_core::tftp::oack_packet(&options).into()
+}
+
 /* ----------------------------- gzip stream ---------------------------- */
 
 #[napi]
@@ -1201,7 +1289,7 @@ impl From<portix_core::zmodem::ZmodemFeedResult> for NativeZmodemPumpResult {
 
 #[napi]
 pub struct NativeZmodemSession {
-    inner: Mutex<Option<portix_core::zmodem::ZmodemSession>>,
+    inner: Arc<Mutex<Option<portix_core::zmodem::ZmodemSession>>>,
 }
 
 impl Default for NativeZmodemSession {
@@ -1220,13 +1308,27 @@ impl Drop for NativeZmodemSession {
     }
 }
 
-impl NativeZmodemSession {
-    fn with_session<T>(
-        &self,
-        run: impl FnOnce(
-            &mut portix_core::zmodem::ZmodemSession,
-        ) -> std::result::Result<T, String>,
-    ) -> Result<T> {
+enum ZmodemTaskOp {
+    Feed(Vec<u8>),
+    AcceptReceive(u32),
+    SkipReceive,
+    StartSend(Vec<portix_core::zmodem::ZmodemFileInfo>),
+    SubmitFile(Vec<u8>),
+    FileWritten(u32),
+    Abort,
+    Timeout,
+}
+
+pub struct ZmodemPumpTask {
+    inner: Arc<Mutex<Option<portix_core::zmodem::ZmodemSession>>>,
+    op: ZmodemTaskOp,
+}
+
+impl Task for ZmodemPumpTask {
+    type Output = portix_core::zmodem::ZmodemFeedResult;
+    type JsValue = NativeZmodemPumpResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
         let mut guard = self
             .inner
             .lock()
@@ -1234,7 +1336,45 @@ impl NativeZmodemSession {
         let session = guard
             .as_mut()
             .ok_or_else(|| Error::from_reason("ZMODEM 会话已关闭"))?;
-        run(session).map_err(Error::from_reason)
+        let result = match &self.op {
+            ZmodemTaskOp::Feed(bytes) => Ok(session.feed(bytes)),
+            ZmodemTaskOp::AcceptReceive(offset) => session.accept_receive(*offset),
+            ZmodemTaskOp::SkipReceive => session.skip_receive(),
+            ZmodemTaskOp::StartSend(files) => session.start_send(files.clone()),
+            ZmodemTaskOp::SubmitFile(bytes) => session.submit_file(bytes),
+            ZmodemTaskOp::FileWritten(bytes) => session.file_written(*bytes as usize),
+            ZmodemTaskOp::Abort => Ok(session.abort()),
+            ZmodemTaskOp::Timeout => Ok(session.timeout()),
+        };
+        result.map_err(Error::from_reason)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output.into())
+    }
+}
+
+pub struct ZmodemFlushTask {
+    inner: Arc<Mutex<Option<portix_core::zmodem::ZmodemSession>>>,
+}
+
+impl Task for ZmodemFlushTask {
+    type Output = Vec<u8>;
+    type JsValue = Buffer;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| Error::from_reason("ZMODEM 句柄已失效"))?;
+        let session = guard
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("ZMODEM 会话已关闭"))?;
+        Ok(session.flush_pending())
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(Buffer::from(output))
     }
 }
 
@@ -1243,32 +1383,47 @@ impl NativeZmodemSession {
     #[napi(constructor)]
     pub fn new() -> Self {
         Self {
-            inner: Mutex::new(Some(portix_core::zmodem::ZmodemSession::new(true))),
+            inner: Arc::new(Mutex::new(Some(portix_core::zmodem::ZmodemSession::new(true)))),
         }
     }
 
     #[napi]
-    pub fn feed(&self, bytes: Buffer) -> Result<NativeZmodemPumpResult> {
-        self.with_session(|session| Ok(session.feed(bytes.as_ref()).into()))
+    pub fn feed(&self, bytes: Buffer) -> Result<AsyncTask<ZmodemPumpTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::Feed(bytes.to_vec()),
+        }))
     }
 
     #[napi]
-    pub fn flush_pending(&self) -> Result<Buffer> {
-        self.with_session(|session| Ok(session.flush_pending().into()))
+    pub fn flush_pending(&self) -> Result<AsyncTask<ZmodemFlushTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemFlushTask {
+            inner: Arc::clone(&self.inner),
+        }))
     }
 
     #[napi(js_name = "acceptReceive")]
-    pub fn accept_receive(&self, offset: u32) -> Result<NativeZmodemPumpResult> {
-        self.with_session(|session| session.accept_receive(offset).map(Into::into))
+    pub fn accept_receive(&self, offset: u32) -> Result<AsyncTask<ZmodemPumpTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::AcceptReceive(offset),
+        }))
     }
 
     #[napi(js_name = "skipReceive")]
-    pub fn skip_receive(&self) -> Result<NativeZmodemPumpResult> {
-        self.with_session(|session| session.skip_receive().map(Into::into))
+    pub fn skip_receive(&self) -> Result<AsyncTask<ZmodemPumpTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::SkipReceive,
+        }))
     }
 
     #[napi(js_name = "startSend")]
-    pub fn start_send(&self, files: Vec<NativeZmodemFileInfo>) -> Result<NativeZmodemPumpResult> {
+    pub fn start_send(&self, files: Vec<NativeZmodemFileInfo>) -> Result<AsyncTask<ZmodemPumpTask>> {
         let files = files
             .into_iter()
             .map(|file| portix_core::zmodem::ZmodemFileInfo {
@@ -1278,31 +1433,47 @@ impl NativeZmodemSession {
                 mode: file.mode,
             })
             .collect();
-        self.with_session(|session| session.start_send(files).map(Into::into))
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::StartSend(files),
+        }))
     }
 
     #[napi(js_name = "submitFile")]
-    pub fn submit_file(&self, bytes: Buffer) -> Result<NativeZmodemPumpResult> {
-        self.with_session(|session| session.submit_file(bytes.as_ref()).map(Into::into))
+    pub fn submit_file(&self, bytes: Buffer) -> Result<AsyncTask<ZmodemPumpTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::SubmitFile(bytes.to_vec()),
+        }))
     }
 
     #[napi(js_name = "fileWritten")]
-    pub fn file_written(&self, bytes: u32) -> Result<NativeZmodemPumpResult> {
-        self.with_session(|session| {
-            session
-                .file_written(bytes as usize)
-                .map(Into::into)
-        })
+    pub fn file_written(&self, bytes: u32) -> Result<AsyncTask<ZmodemPumpTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::FileWritten(bytes),
+        }))
     }
 
     #[napi]
-    pub fn abort(&self) -> Result<NativeZmodemPumpResult> {
-        self.with_session(|session| Ok(session.abort().into()))
+    pub fn abort(&self) -> Result<AsyncTask<ZmodemPumpTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::Abort,
+        }))
     }
 
     #[napi]
-    pub fn timeout(&self) -> Result<NativeZmodemPumpResult> {
-        self.with_session(|session| Ok(session.timeout().into()))
+    pub fn timeout(&self) -> Result<AsyncTask<ZmodemPumpTask>> {
+        self.ensure_open()?;
+        Ok(AsyncTask::new(ZmodemPumpTask {
+            inner: Arc::clone(&self.inner),
+            op: ZmodemTaskOp::Timeout,
+        }))
     }
 
     #[napi]
@@ -1312,6 +1483,19 @@ impl NativeZmodemSession {
                 session.close();
             }
         }
+    }
+}
+
+impl NativeZmodemSession {
+    fn ensure_open(&self) -> Result<()> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| Error::from_reason("ZMODEM 句柄已失效"))?;
+        if guard.is_none() {
+            return Err(Error::from_reason("ZMODEM 会话已关闭"));
+        }
+        Ok(())
     }
 }
 

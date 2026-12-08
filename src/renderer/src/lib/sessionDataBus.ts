@@ -31,6 +31,8 @@ interface QueuedFrame extends SessionDataFrame {
 
 interface ChannelState {
   queue: QueuedFrame[]
+  /** 队首游标：用游标代替 shift()，避免每次出队 O(n) 搬移整个数组 */
+  head: number
   bytes: number
   ready: boolean
 }
@@ -41,16 +43,33 @@ let sink: SessionDataSink | null = null
 function ensureChannel(sessionId: string): ChannelState {
   let channel = channels.get(sessionId)
   if (!channel) {
-    channel = { queue: [], bytes: 0, ready: false }
+    channel = { queue: [], head: 0, bytes: 0, ready: false }
     channels.set(sessionId, channel)
   }
   return channel
 }
 
-function frameBytes(frame: SessionDataFrame): number {
+function frameBytes(data: string): number {
   // 不逐帧 new TextEncoder：输出高峰每秒几百帧，这里估算的是常驻内存而非
   // 线路字节。UTF-16 下字符串 2 字节/字符。
-  return frame.data.length * 2
+  return data.length * 2
+}
+
+/*
+ * 游标走过一半或累计 64 帧才真正 splice：单次搬移的代价被摊薄，
+ * 同时已出队的帧不会长期挂在数组里占内存。
+ */
+function compact(channel: ChannelState): void {
+  const { queue } = channel
+  if (channel.head >= queue.length) {
+    queue.length = 0
+    channel.head = 0
+    return
+  }
+  if (channel.head >= 64 || channel.head * 2 >= queue.length) {
+    queue.splice(0, channel.head)
+    channel.head = 0
+  }
 }
 
 /**
@@ -59,12 +78,15 @@ function frameBytes(frame: SessionDataFrame): number {
  */
 function drain(sessionId: string, channel: ChannelState): void {
   if (!sink) return
-  while (channel.queue.length > 0) {
-    const frame = channel.queue.shift()
-    channel.bytes -= frame?.bytes ?? 0
-    if (!frame) break
+  const { queue } = channel
+  // 每轮重读 length：sink 若重入 push，新帧排在末尾，仍按序派发（与原 shift 循环一致）
+  while (channel.head < queue.length) {
+    const frame = queue[channel.head++]
+    channel.bytes -= frame.bytes
     sink(sessionId, { data: frame.data })
   }
+  queue.length = 0
+  channel.head = 0
   channel.bytes = 0
 }
 
@@ -94,23 +116,27 @@ export function pushSessionData(
   sessionId: string,
   frame: { data: string }
 ): void {
-  const normalized: SessionDataFrame = { data: frame.data }
   const channel = ensureChannel(sessionId)
   if (channel.ready && sink) {
-    sink(sessionId, normalized)
+    // 快路径直接透传：调用方的 frame 形状已满足 SessionDataFrame，不再每帧多分配一个对象
+    sink(sessionId, frame)
     return
   }
-  const queued: QueuedFrame = { ...normalized, bytes: frameBytes(normalized) }
+  const data = frame.data
+  const queued: QueuedFrame = { data, bytes: frameBytes(data) }
   channel.queue.push(queued)
   channel.bytes += queued.bytes
   /*
    * 淘汰从头部开始：终端长时间不就绪时（例如 chunk 一直没下载完），
    * 保留最近的输出比保留最早的更有用；回滚缓冲本来也只保留近期内容。
    */
-  while (channel.bytes > SESSION_DATA_MAX_BYTES && channel.queue.length > 0) {
-    const dropped = channel.queue.shift()
-    channel.bytes -= dropped?.bytes ?? 0
+  const { queue } = channel
+  let evicted = false
+  while (channel.bytes > SESSION_DATA_MAX_BYTES && channel.head < queue.length) {
+    channel.bytes -= queue[channel.head++].bytes
+    evicted = true
   }
+  if (evicted) compact(channel)
 }
 
 /** 会话关闭 / 终端卸载：清空状态，防止 id 复用后重放旧字节。 */

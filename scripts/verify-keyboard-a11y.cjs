@@ -40,7 +40,7 @@ function main() {
 
   check('FileExplorer 里有 tabIndex', /tabIndex=\{0\}/.test(explorer))
   check('FileExplorer 行有 focus-visible 样式', /focus-visible:bg-hover/.test(explorer))
-  check('FileExplorer 行绑定了 onKeyDown', /onKeyDown=\{\(e\) => \{[\s\S]{0,900}?e\.key === 'Enter'/.test(explorer))
+  check('FileExplorer 行绑定了 onKeyDown', /onKeyDown=\{\(e\) => \{[\s\S]{0,2400}?e\.key === 'Enter'/.test(explorer))
   check('Enter 在目录上走 toggleDir', /if \(isDir\) toggleDir\(file\.path\)/.test(explorer))
   check('Enter 在文件上走 openEditor', /else void openEditor\(sessionId, file\.path\)/.test(explorer))
   check('Delete 打开消除确认（不直接删）', /setPendingDelete\(file\)/.test(explorer))
@@ -51,7 +51,7 @@ function main() {
    */
   const rowBlock = explorer.slice(
     explorer.indexOf('data-file-path={file.path}'),
-    explorer.indexOf('data-file-path={file.path}') + 1400
+    explorer.indexOf('data-file-path={file.path}') + 2200
   )
   check('同一行元素内既有 tabIndex 又有 onKeyDown',
     rowBlock.includes('tabIndex={0}') && rowBlock.includes('onKeyDown'), 

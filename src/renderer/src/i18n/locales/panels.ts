@@ -24,6 +24,7 @@ export const zhPanels = {
   // LogPlayerDialog
   'panel.logPlayer.readError': '读取日志失败',
   'panel.logPlayer.parseError': '日志格式无法解析，文件可能损坏',
+  'panel.logPlayer.legacyTooLarge': '旧格式日志过大（超过 64MB），建议使用 .cast 格式记录会话',
   'panel.logPlayer.restart': '从头重播',
   'panel.logPlayer.pause': '暂停',
   'panel.logPlayer.play': '播放',
@@ -677,6 +678,7 @@ export const enPanels: Record<keyof typeof zhPanels, string> = {
   // LogPlayerDialog
   'panel.logPlayer.readError': 'Failed to read log',
   'panel.logPlayer.parseError': 'Unable to parse log format; the file may be corrupted',
+  'panel.logPlayer.legacyTooLarge': 'Legacy log too large (>64MB); recommend using .cast format for session recording',
   'panel.logPlayer.restart': 'Replay from start',
   'panel.logPlayer.pause': 'Pause',
   'panel.logPlayer.play': 'Play',

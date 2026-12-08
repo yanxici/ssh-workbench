@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer'
 import type { RemoteText } from '@shared/types'
-import { detectTextEncoding } from '../native'
+import { detectTextEncoding, gbPendingBlockNative, gbPendingBytesNative } from '../native'
 import { loadIconv } from '../util/iconvLoader'
 
 type ReadBytes = (offset: number, length: number) => Promise<Buffer>
@@ -20,7 +20,7 @@ function validUtf8Sample(bytes: Buffer, offset: number, eof: boolean): boolean {
   }
 }
 
-function nextGbState(pending: number, byte: number): number {
+export function nextGbState(pending: number, byte: number): number {
   const high = byte >= 0x81 && byte <= 0xfe
   const digit = byte >= 0x30 && byte <= 0x39
   switch (pending) {
@@ -36,20 +36,30 @@ function nextGbState(pending: number, byte: number): number {
  * 从页首向左推算：假设一个位置处于四种可能状态之一，分别会在页首留下多少个待解码字节。
  * 四种结果相同（通常遇到空格/换行即可）便已同步，否则分块回溯。到文件头时只可能从字符边界开始。
  */
-async function gbPendingBytes(bytes: Buffer, begin: number, base: number, read: ReadBytes): Promise<number> {
+export async function gbPendingBytes(bytes: Buffer, begin: number, base: number, read: ReadBytes): Promise<number> {
   let states = [0, 1, 2, 3]
   let previous = [0, 0, 0, 0]
   let block = bytes.subarray(0, begin)
   let triedSuffix = false
+  let first = true
   for (;;) {
-    for (let index = block.length - 1; index >= 0; index--) {
-      for (let pending = 0; pending < 4; pending++) {
-        previous[pending] = states[Math.max(0, nextGbState(pending, block[index]))]
+    const nativeRes = first
+      ? gbPendingBytesNative(bytes, begin)
+      : gbPendingBlockNative(Buffer.from(states), block)
+    first = false
+    if (nativeRes) {
+      states = [...nativeRes.states]
+      if (nativeRes.pending != null) return nativeRes.pending
+    } else {
+      for (let index = block.length - 1; index >= 0; index--) {
+        for (let pending = 0; pending < 4; pending++) {
+          previous[pending] = states[Math.max(0, nextGbState(pending, block[index]))]
+        }
+        const swap = states
+        states = previous
+        previous = swap
+        if (states[0] === states[1] && states[0] === states[2] && states[0] === states[3]) return states[0]
       }
-      const swap = states
-      states = previous
-      previous = swap
-      if (states[0] === states[1] && states[0] === states[2] && states[0] === states[3]) return states[0]
     }
     if (base === 0) return states[0]
     if (!triedSuffix) {

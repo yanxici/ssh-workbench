@@ -165,16 +165,32 @@ export interface NativeZmodemPumpResult {
   error?: string | null
 }
 
+export interface NativeGbPendingResult {
+  pending: number | null
+  states: Buffer
+}
+
+export interface NativeTftpOption {
+  key: string
+  value: string
+}
+
+export interface NativeTftpRrq {
+  filename: string
+  mode: string
+  options: NativeTftpOption[]
+}
+
 export interface NativeZmodemSessionHandle {
-  feed: (bytes: Buffer) => NativeZmodemPumpResult
-  flushPending: () => Buffer
-  acceptReceive: (offset: number) => NativeZmodemPumpResult
-  skipReceive: () => NativeZmodemPumpResult
-  startSend: (files: NativeZmodemFileInfo[]) => NativeZmodemPumpResult
-  submitFile: (bytes: Buffer) => NativeZmodemPumpResult
-  fileWritten: (bytes: number) => NativeZmodemPumpResult
-  abort: () => NativeZmodemPumpResult
-  timeout: () => NativeZmodemPumpResult
+  feed: (bytes: Buffer) => Promise<NativeZmodemPumpResult>
+  flushPending: () => Promise<Buffer>
+  acceptReceive: (offset: number) => Promise<NativeZmodemPumpResult>
+  skipReceive: () => Promise<NativeZmodemPumpResult>
+  startSend: (files: NativeZmodemFileInfo[]) => Promise<NativeZmodemPumpResult>
+  submitFile: (bytes: Buffer) => Promise<NativeZmodemPumpResult>
+  fileWritten: (bytes: number) => Promise<NativeZmodemPumpResult>
+  abort: () => Promise<NativeZmodemPumpResult>
+  timeout: () => Promise<NativeZmodemPumpResult>
   close: () => void
 }
 
@@ -224,5 +240,12 @@ export interface NativeModule {
   ) => Promise<NativeSerialPortHandle>
   NativeSerialWatcher: new () => NativeSerialWatcher
   NativeZmodemSession: new () => NativeZmodemSessionHandle
+  gbPendingBytes?: (buf: Buffer, begin: number) => NativeGbPendingResult
+  gbPendingBlock?: (states: Buffer, block: Buffer, fileStart?: boolean) => NativeGbPendingResult
+  tftpParseRrq?: (payload: Buffer) => NativeTftpRrq | null
+  tftpClampBlockSize?: (raw?: string | null) => number
+  tftpErrorPacket?: (code: number, message: string) => Buffer
+  tftpDataPacket?: (block: number, payload: Buffer) => Buffer
+  tftpOackPacket?: (options: NativeTftpOption[]) => Buffer
 }
 

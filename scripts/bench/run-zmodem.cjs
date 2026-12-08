@@ -131,9 +131,9 @@ async function runTransfer(native, ioLib, source, dest, mode) {
   const reader = new ioLib.BufferedFileReader(sourceFd, { mode })
   const writer = new ioLib.BufferedFileWriter(destFd, { mode })
   const nativeTime = { ms: 0, calls: 0 }
-  const timedNative = (fn) => {
+  const timedNative = async (fn) => {
     const started = hr()
-    const value = fn()
+    const value = await fn()
     nativeTime.ms += msSince(started)
     nativeTime.calls += 1
     return value
@@ -157,7 +157,7 @@ async function runTransfer(native, ioLib, source, dest, mode) {
       if (result.done) receiveDone = true
       for (const event of result.events) {
         if (event.kind === 'offer') {
-          receiverQueue.push(timedNative(() => receiver.acceptReceive(0)))
+          receiverQueue.push(await timedNative(() => receiver.acceptReceive(0)))
         }
         if (event.kind === 'session_completed') receiveDone = true
       }
@@ -169,7 +169,7 @@ async function runTransfer(native, ioLib, source, dest, mode) {
           received += appended
           written += appended
         }
-        receiverQueue.push(timedNative(() => receiver.fileWritten(written)))
+        receiverQueue.push(await timedNative(() => receiver.fileWritten(written)))
       }
     }
   }
@@ -186,23 +186,23 @@ async function runTransfer(native, ioLib, source, dest, mode) {
         if (want === 0) continue
         const data = await reader.read(offset, want)
         if (data.length < want) throw new Error('读取源文件提前结束')
-        senderQueue.push(timedNative(() => sender.submitFile(data)))
+        senderQueue.push(await timedNative(() => sender.submitFile(data)))
       }
     }
   }
 
   try {
     await processReceiver(
-      timedNative(() =>
+      await timedNative(() =>
         receiver.feed(Buffer.from(Zmodem.Header.build('ZRQINIT', [0, 0, 0, 0]).to_hex()))
       )
     )
     const zrinit = toSender.shift()
     if (!zrinit) throw new Error('接收端未返回 ZRINIT')
-    senderQueue.push(timedNative(() => sender.feed(zrinit)))
+    senderQueue.push(await timedNative(() => sender.feed(zrinit)))
     await processSender()
     senderQueue.push(
-      timedNative(() =>
+      await timedNative(() =>
         sender.startSend([
           {
             name: path.basename(source),
@@ -223,12 +223,12 @@ async function runTransfer(native, ioLib, source, dest, mode) {
       let moved = false
       const inbound = toReceiver.shift()
       if (inbound) {
-        await processReceiver(timedNative(() => receiver.feed(inbound)))
+        await processReceiver(await timedNative(() => receiver.feed(inbound)))
         moved = true
       }
       const outbound = toSender.shift()
       if (outbound) {
-        senderQueue.push(timedNative(() => sender.feed(outbound)))
+        senderQueue.push(await timedNative(() => sender.feed(outbound)))
         await processSender()
         moved = true
       }
@@ -237,9 +237,9 @@ async function runTransfer(native, ioLib, source, dest, mode) {
       if (!moved) {
         idle += 1
         if (idle > 3) {
-          senderQueue.push(timedNative(() => sender.timeout()))
+          senderQueue.push(await timedNative(() => sender.timeout()))
           await processSender()
-          await processReceiver(timedNative(() => receiver.timeout()))
+          await processReceiver(await timedNative(() => receiver.timeout()))
         }
         if (idle > 60) {
           error = error || 'ZMODEM 回环空闲超时'

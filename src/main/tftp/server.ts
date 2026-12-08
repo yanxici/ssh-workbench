@@ -3,6 +3,13 @@ import { promises as fs } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { basename, dirname, resolve } from 'node:path'
 import type { TftpLogEvent, TftpServerState } from '@shared/types'
+import {
+  tftpClampBlockSizeNative,
+  tftpDataPacketNative,
+  tftpErrorPacketNative,
+  tftpOackPacketNative,
+  tftpParseRrqNative
+} from '../native'
 
 /**
  * 内置 TFTP 服务端（RFC 1350，只读，单文件）。
@@ -108,7 +115,15 @@ interface Transfer {
 }
 
 /** 解析 RRQ：filename\0mode\0(key\0value\0)* */
-function parseRrq(payload: Buffer): RrqRequest | null {
+export function parseRrq(payload: Buffer): RrqRequest | null {
+  const native = tftpParseRrqNative(payload)
+  if (native) {
+    return {
+      filename: native.filename,
+      mode: native.mode,
+      options: new Map(native.options.map(({ key, value }) => [key, value]))
+    }
+  }
   const parts = payload.toString('latin1').split('\0')
   // 末尾一定有一个空串（结尾的 \0），所以至少 3 段
   if (parts.length < 3) return null
@@ -124,7 +139,9 @@ function parseRrq(payload: Buffer): RrqRequest | null {
   return { filename, mode, options }
 }
 
-function errorPacket(code: number, message: string): Buffer {
+export function errorPacket(code: number, message: string): Buffer {
+  const native = tftpErrorPacketNative(code, message)
+  if (native) return native
   const msg = Buffer.from(message, 'latin1')
   const buf = Buffer.alloc(4 + msg.length + 1)
   buf.writeUInt16BE(OP_ERROR, 0)
@@ -133,7 +150,9 @@ function errorPacket(code: number, message: string): Buffer {
   return buf
 }
 
-function dataPacket(block: number, payload: Buffer): Buffer {
+export function dataPacket(block: number, payload: Buffer): Buffer {
+  const native = tftpDataPacketNative(block, payload)
+  if (native) return native
   const buf = Buffer.alloc(4 + payload.length)
   buf.writeUInt16BE(OP_DATA, 0)
   buf.writeUInt16BE(block & 0xffff, 2)
@@ -141,7 +160,9 @@ function dataPacket(block: number, payload: Buffer): Buffer {
   return buf
 }
 
-function oackPacket(options: Array<[string, string]>): Buffer {
+export function oackPacket(options: Array<[string, string]>): Buffer {
+  const native = tftpOackPacketNative(options)
+  if (native) return native
   const body = options.map(([k, v]) => `${k}\0${v}\0`).join('')
   const head = Buffer.alloc(2)
   head.writeUInt16BE(OP_OACK, 0)
@@ -174,7 +195,9 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
-function clampBlockSize(raw: string | undefined): number {
+export function clampBlockSize(raw: string | undefined): number {
+  const native = tftpClampBlockSizeNative(raw)
+  if (native !== null) return native
   if (!raw) return DEFAULT_BLOCK_SIZE
   const n = Number.parseInt(raw, 10)
   if (!Number.isFinite(n)) return DEFAULT_BLOCK_SIZE

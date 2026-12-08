@@ -13,6 +13,7 @@ pub mod net_scan;
 pub mod recorder;
 pub mod serial;
 pub mod tftp;
+pub mod text_range;
 pub mod zip_ops;
 pub mod zmodem;
 pub(crate) mod zmodem_rx;

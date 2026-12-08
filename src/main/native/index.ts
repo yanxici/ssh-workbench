@@ -20,6 +20,7 @@ import {
 import { getNative, nativeForceAll } from './loader'
 import type {
   NativeGzipDecoderHandle,
+  NativeGbPendingResult,
   NativeLogIndex,
   NativeNetScanTask,
   NativeSearchHits,
@@ -83,6 +84,73 @@ function withExperimentalNative<T>(
 /** 验证脚本用：确认默认模式确实没有把编码/Diff 路由到原生。 */
 export function nativeRoute(): 'native' | 'js' {
   return experimentalNative() ? 'native' : 'js'
+}
+
+export function gbPendingBytesNative(bytes: Buffer, begin: number): NativeGbPendingResult | null {
+  return withNative(
+    (native) =>
+      typeof native.gbPendingBytes === 'function' ? native.gbPendingBytes(bytes, begin) : null,
+    () => null
+  )
+}
+
+export function gbPendingBlockNative(
+  states: Buffer,
+  block: Buffer,
+  fileStart = false
+): NativeGbPendingResult | null {
+  return withNative(
+    (native) =>
+      typeof native.gbPendingBlock === 'function'
+        ? native.gbPendingBlock(states, block, fileStart)
+        : null,
+    () => null
+  )
+}
+
+export function tftpParseRrqNative(payload: Buffer) {
+  return withNative(
+    (native) => (typeof native.tftpParseRrq === 'function' ? native.tftpParseRrq(payload) : null),
+    () => null
+  )
+}
+
+export function tftpClampBlockSizeNative(raw: string | undefined): number | null {
+  return withNative(
+    (native) =>
+      typeof native.tftpClampBlockSize === 'function'
+        ? native.tftpClampBlockSize(raw)
+        : null,
+    () => null
+  )
+}
+
+export function tftpErrorPacketNative(code: number, message: string): Buffer | null {
+  return withNative(
+    (native) =>
+      typeof native.tftpErrorPacket === 'function' ? native.tftpErrorPacket(code, message) : null,
+    () => null
+  )
+}
+
+export function tftpDataPacketNative(block: number, payload: Buffer): Buffer | null {
+  return withNative(
+    (native) =>
+      typeof native.tftpDataPacket === 'function'
+        ? native.tftpDataPacket(block & 0xffff, payload)
+        : null,
+    () => null
+  )
+}
+
+export function tftpOackPacketNative(options: Array<[string, string]>): Buffer | null {
+  return withNative(
+    (native) =>
+      typeof native.tftpOackPacket === 'function'
+        ? native.tftpOackPacket(options.map(([key, value]) => ({ key, value })))
+        : null,
+    () => null
+  )
 }
 
 function normalizeEncoding(value: string): TextEncoding {

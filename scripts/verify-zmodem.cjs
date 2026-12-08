@@ -50,9 +50,9 @@ function zrinitHex() {
 }
 
 /* ---------- 1. 嗅探 ---------- */
-;(function sniffing() {
+;(async function sniffing() {
   const session = new native.NativeZmodemSession()
-  const plain = session.feed(Buffer.from('hello world\r\n'))
+  const plain = await session.feed(Buffer.from('hello world\r\n'))
   check('普通文本不触发 ZMODEM', !plain.direction)
   check(
     '普通文本完整直通（桥接层已不再用原文兜底）',
@@ -60,20 +60,20 @@ function zrinitHex() {
   )
 
   const star = new native.NativeZmodemSession()
-  star.feed(Buffer.from('100 * 2'))
-  const tail = star.feed(Buffer.from('\r\n'))
+  await star.feed(Buffer.from('100 * 2'))
+  const tail = await star.feed(Buffer.from('\r\n'))
   check('普通乘法星号不误判', !tail.direction)
 
   const split = new native.NativeZmodemSession()
   const header = Buffer.from(zrqinitHex())
-  const first = split.feed(header.subarray(0, 4))
+  const first = await split.feed(header.subarray(0, 4))
   check('半截帧头暂不接管', !first.direction)
-  const second = split.feed(header.subarray(4))
+  const second = await split.feed(header.subarray(4))
   check('跨帧 ZRQINIT 命中为 receive', second.direction === 'receive')
   check('检测后交出 ZRINIT', second.toServer.length > 0)
 
   const send = new native.NativeZmodemSession()
-  const zrinit = send.feed(Buffer.from(zrinitHex()))
+  const zrinit = await send.feed(Buffer.from(zrinitHex()))
   check('ZRINIT 命中为 send（方向不取反）', zrinit.direction === 'send')
 
   session.close()
@@ -83,10 +83,10 @@ function zrinitHex() {
 })()
 
 /* ---------- 2. 中止序列 ---------- */
-;(function abortSequence() {
+;(async function abortSequence() {
   const session = new native.NativeZmodemSession()
-  session.feed(Buffer.from(zrqinitHex()))
-  const result = session.abort()
+  await session.feed(Buffer.from(zrqinitHex()))
+  const result = await session.abort()
   const wire = Buffer.from(result.toServer)
   const abortSeq = Buffer.concat([Buffer.alloc(10, 0x18), Buffer.alloc(10, 0x08)])
   check('中止发出 10×CAN + 10×BS', wire.includes(abortSeq), wire.toString('hex'))

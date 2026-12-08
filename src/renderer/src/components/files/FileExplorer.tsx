@@ -1,5 +1,6 @@
 import type * as React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import {
   ChevronRight,
   Download,
@@ -71,10 +72,26 @@ import {
 const PREFETCH_DIRS = 6
 
 /**
- * 单次渲染的行数上限，与会话树 SessionFileTree.tsx:434 的 LIMIT 保持一致。
- * 两侧展示的是同一棵远端树，限额不一致会出现「同一目录在两处表现不同」。
+ * 虚拟列表的行高估值。行本身是 h-6（24px），标准密度下 CSS 把它拉到 28px；
+ * 实际高度由 measureElement 实测，估值只影响首帧滚动条长度。
  */
-const ROW_LIMIT = 300
+const ROW_EST = 24
+/** 列表上下留白：原来是滚动容器的 py-1，虚拟化后交给虚拟器计算，scrollToIndex 才不会差 4px */
+const LIST_PAD = 4
+
+/** 虚拟行 key：展开失败的占位行与目录行同 path，必须区分 */
+function rowKey(row: TreeNode): string {
+  return row.error ? `${row.file.path}\u0000err` : row.file.path
+}
+
+/**
+ * 虚拟化会卸载视口外的行。若焦点行被滚出去卸载，DOM 焦点会掉回 body，
+ * 之后的方向键/Enter/Delete 全部失效。所以焦点行无论在不在视口都额外渲染。
+ */
+function keepFocused(base: number[], idx: number | undefined): number[] {
+  if (idx === undefined || base.includes(idx)) return base
+  return [...base, idx].sort((a, b) => a - b)
+}
 
 const WORKSPACE_SPOTS: Array<{ labelKey: I18nKey; get: (home: string) => string; icon: React.JSX.Element }> =
   [
@@ -106,14 +123,6 @@ export function FileExplorer({
   const [currentDir, setCurrentDir] = useState<string>('')
   const [openDirs, setOpenDirs] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<string | null>(null)
-  /*
-   * 大目录截断开关。
-   * 侧栏文件树和会话树展示的是同一棵远端树，但会话树有 LIMIT=300 的保护
-   * （SessionFileTree.tsx:434），这里原本 rows.map 全量渲染 —— 展开 var-log
-   * 这类几千项的目录会把主线程卡住。两处保持一致，避免「同一个目录在侧栏卡、
-   * 在会话树流畅」的割裂。
-   */
-  const [showAllRows, setShowAllRows] = useState(false)
   const [filter, setFilter] = useState('')
   const [loading, setLoading] = useState(false)
   const version = useSftpStore((s) => s.treeVersion)
@@ -225,7 +234,6 @@ export function FileExplorer({
      */
     setRoots(null)
     setRootError(null)
-    setShowAllRows(false)
     // 过滤词属于上一台主机/上一个目录的语境，换会话不清会让人误以为新目录是空的
     setFilter('')
     closeMenu()
@@ -607,6 +615,64 @@ export function FileExplorer({
     if (!needle) return rows
     return rows.filter((row) => row.file.name.toLowerCase().includes(needle))
   }, [rows, filter])
+
+  /*
+   * 虚拟滚动。原来截断到 300 行再给「展开更多」按钮：几千项的目录要么看不全，
+   * 要么点了之后一次性铺满卡主线程。窗口化后 DOM 里只有视口附近几十行。
+   *
+   * 行高用 measureElement 实测而不是写死：标准密度会把 file-row-cv 拉到 28px，
+   * 写死 24 会让行互相压住。必须放在下面「未连接」的早退之前（hooks 顺序）。
+   */
+  const scrollRef = useRef<HTMLDivElement>(null)
+  /** 已挂载的可聚焦行：键盘导航时按 key 找 DOM，避免对任意路径做 CSS 转义 */
+  const rowEls = useRef(new Map<string, HTMLElement>())
+  /** 当前持有键盘焦点的行 key（见 keepFocused） */
+  const focusKeyRef = useRef<string | null>(null)
+  /** 键盘导航的目标行尚未挂载时记在这里，挂载那一刻再 focus */
+  const pendingFocusRef = useRef<string | null>(null)
+  const listRows = useMemo(() => filteredRows ?? [], [filteredRows])
+  const rowIndex = useMemo(() => {
+    const m = new Map<string, number>()
+    listRows.forEach((r, i) => m.set(rowKey(r), i))
+    return m
+  }, [listRows])
+  const vrow = useVirtualizer({
+    count: listRows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_EST,
+    getItemKey: (i) => (listRows[i] ? rowKey(listRows[i]) : i),
+    paddingStart: LIST_PAD,
+    paddingEnd: LIST_PAD,
+    overscan: 8,
+    rangeExtractor: (range) =>
+      keepFocused(defaultRangeExtractor(range), rowIndex.get(focusKeyRef.current ?? ''))
+  })
+
+  /** 键盘移焦：虚拟列表可能未挂载目标行，先 scrollToIndex 并记 pendingFocusRef，挂载后立即补焦 */
+  const focusRowAt = (idx: number): void => {
+    const target = listRows[idx]
+    if (!target || target.error) return
+    const targetKey = rowKey(target)
+    focusKeyRef.current = targetKey
+    setSelected(target.file.path)
+    vrow.scrollToIndex(idx, { align: 'auto' })
+    const el = rowEls.current.get(targetKey)
+    if (el) {
+      pendingFocusRef.current = null
+      el.focus({ preventScroll: true })
+    } else {
+      pendingFocusRef.current = targetKey
+    }
+  }
+
+  const moveFocus = (fromIdx: number, delta: 1 | -1): void => {
+    for (let i = fromIdx + delta; i >= 0 && i < listRows.length; i += delta) {
+      if (!listRows[i].error) {
+        focusRowAt(i)
+        return
+      }
+    }
+  }
 
   const error = rootError
 
@@ -1036,8 +1102,10 @@ export function FileExplorer({
         />
       )}
       <div
+        ref={scrollRef}
         className={cn(
-          'scroll-thin min-h-0 flex-1 overflow-auto py-1',
+          // 上下留白交给虚拟器的 paddingStart/End（LIST_PAD），这里不能再加 py-1
+          'scroll-thin min-h-0 flex-1 overflow-auto',
           // 传输入口占同一块版面，树留着但收起来：卸载它会连展开状态一起丢
           tab === 'transfer' && 'hidden'
         )}
@@ -1062,19 +1130,28 @@ export function FileExplorer({
             </div>
           </div>
         ) : (
-          <>
-            {(showAllRows
-              ? (filteredRows ?? [])
-              : (filteredRows ?? []).slice(0, ROW_LIMIT)
-            ).map(
-              ({ file, depth, error: rowError }) => {
+          <div className="relative w-full" style={{ height: vrow.getTotalSize() }}>
+            {vrow.getVirtualItems().map((vi) => {
+              const row = listRows[vi.index]
+              if (!row) return null
+              const { file, depth, error: rowError } = row
+              const key = rowKey(row)
+              const pos = {
+                position: 'absolute' as const,
+                top: 0,
+                left: 0,
+                width: '100%',
+                transform: `translateY(${vi.start}px)`
+              }
             /* 展开失败的行：不渲染成可操作的条目，避免用户对着点却没反应 */
             if (rowError) {
               return (
                 <div
-                  key={`${file.path}\u0000err`}
+                  key={key}
+                  data-index={vi.index}
+                  ref={vrow.measureElement}
                   className="flex h-6 items-center gap-1 pr-2 text-2xs text-danger"
-                  style={{ paddingLeft: 6 + depth * 12 }}
+                  style={{ ...pos, paddingLeft: 6 + depth * 12 }}
                   title={rowError}
                 >
                   <span className="min-w-0 flex-1 truncate">
@@ -1096,8 +1173,25 @@ export function FileExplorer({
             const rowLocked = isOpening || isBusy
             return (
               <div
-                key={file.path}
+                key={key}
+                data-index={vi.index}
                 data-file-path={file.path}
+                ref={(el) => {
+                  vrow.measureElement(el)
+                  if (el) {
+                    rowEls.current.set(key, el)
+                    // 键盘导航的目标行刚被虚拟器挂上：此刻补 focus
+                    if (pendingFocusRef.current === key) {
+                      pendingFocusRef.current = null
+                      el.focus()
+                    }
+                  } else {
+                    rowEls.current.delete(key)
+                  }
+                }}
+                onFocus={() => {
+                  focusKeyRef.current = key
+                }}
                 /*
                  * 键盘可达性。
                  * 行原本是无 tabIndex 的 div，Tab 键永远落不到它上面 ——
@@ -1113,9 +1207,56 @@ export function FileExplorer({
                   isSel ? 'bg-select text-ink' : 'text-ink-2 hover:bg-hover',
                   rowLocked && 'opacity-60'
                 )}
-                style={{ paddingLeft: 6 + depth * 12 }}
+                style={{ ...pos, paddingLeft: 6 + depth * 12 }}
                 onClick={() => setSelected(file.path)}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    moveFocus(vi.index, 1)
+                    return
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    moveFocus(vi.index, -1)
+                    return
+                  }
+                  if (e.key === 'Home') {
+                    e.preventDefault()
+                    const first = listRows.findIndex((r) => !r.error)
+                    if (first >= 0) focusRowAt(first)
+                    return
+                  }
+                  if (e.key === 'End') {
+                    e.preventDefault()
+                    for (let i = listRows.length - 1; i >= 0; i -= 1) {
+                      if (!listRows[i].error) {
+                        focusRowAt(i)
+                        break
+                      }
+                    }
+                    return
+                  }
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault()
+                    if (isDir && !isOpen) {
+                      if (!rowLocked) toggleDir(file.path)
+                    } else if (isDir && isOpen) {
+                      moveFocus(vi.index, 1)
+                    }
+                    return
+                  }
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault()
+                    if (isDir && isOpen) {
+                      if (!rowLocked) toggleDir(file.path)
+                    } else {
+                      const parent = remoteDirname(file.path)
+                      const pIdx = listRows.findIndex((r) => !r.error && r.file.path === parent)
+                      if (pIdx >= 0) focusRowAt(pIdx)
+                    }
+                    return
+                  }
                   if (rowLocked) return
                   /*
                    * Enter：目录则展开/收起，文件则打开编辑器。
@@ -1193,20 +1334,8 @@ export function FileExplorer({
                 <span className="min-w-0 flex-1 truncate">{file.name}</span>
               </div>
             )
-              }
-            )}
-            {/*
-             * 超出行数上限时给一个显式展开入口，与会话树的交互一致
-             */}
-            {!showAllRows && (filteredRows?.length ?? 0) > ROW_LIMIT && (
-              <button
-                className="w-full py-1 pl-2 text-left text-2xs text-ink-3 hover:text-ink"
-                onClick={() => setShowAllRows(true)}
-              >
-                {t('files.ui.expandMore', { count: (filteredRows?.length ?? 0) - ROW_LIMIT })}
-              </button>
-            )}
-          </>
+            })}
+          </div>
         )}
       </div>
 

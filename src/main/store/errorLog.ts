@@ -103,7 +103,8 @@ function redact(text: string): string {
 
 function clip(text: string, max: number): string {
   if (text.length <= max) return text
-  return text.slice(0, max) + `…（截断，共 ${text.length} 字符）`
+  const suffix = `…（截断，共 ${text.length} 字符）`
+  return text.slice(0, Math.max(0, max - suffix.length)) + suffix
 }
 
 export interface RecordErrorInput {
@@ -129,7 +130,9 @@ export async function recordError(input: RecordErrorInput): Promise<ErrorEntry |
      * （那一行里同样可能带着 password=xxx），只洗 detail 等于白洗。
      */
     const title = redact(String(input.title))
-    const detail = input.detail ? clip(redact(String(input.detail)), MAX_DETAIL) : undefined
+    const detail = input.detail
+      ? clip(redact(clip(String(input.detail), MAX_DETAIL)), MAX_DETAIL)
+      : undefined
     const level = input.level ?? 'error'
     let saved: ErrorEntry | null = null
 

@@ -1,5 +1,6 @@
 import type * as React from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { loadDir, peekDir } from '@/lib/dirCache'
 import { requestDirs } from '@/lib/dirLoader'
 import {
@@ -47,6 +48,8 @@ import {
  * - 双击：目录展开/收起并让终端同步 cd 到该目录，文件打开远程编辑器
  * - 右键：编辑 / 上传到此处 / 新建文件夹 / 下载 / 重命名 / 权限 / 删除
  * - 刷新机制：操作后 bump 全局 treeVersion，各级目录重新拉取（展开结构保留）
+ * - 虚拟化：递归层级拍平成一维行数组后虚拟滚动。旧实现靠 LIMIT=300 截断 +「展开全部」
+ *   换流畅度，node_modules / /proc 点开全部后照样卡死；拍平后 DOM 只有视口内几十行。
  */
 
 /** 由 home 路径推导需要自动展开的目录链：/home/share → ['/home', '/home/share'] */
@@ -73,6 +76,53 @@ function shellQuote(p: string): string {
 function isUnsafeForTerminal(p: string): boolean {
   // eslint-disable-next-line no-control-regex
   return /[\x00-\x1f\x7f]/.test(p)
+}
+
+/** 虚拟列表的行高估值（实际由 measureElement 实测，估值只影响首帧滚动条长度） */
+const ROW_EST = 24
+/** 列表上下留白：原来是滚动容器的 py-1，交给虚拟器算 scrollToIndex 才不会差 4px */
+const LIST_PAD = 4
+
+/**
+ * 拍平后的行：文件/目录 | 未加载占位 | 读取失败 | 后台同步提示 | 过滤无匹配
+ * 非 file 行不可聚焦，方向键导航会跳过它们。
+ */
+type FlatRow =
+  | { kind: 'file'; file: RemoteFile; depth: number }
+  | { kind: 'loading'; dir: string; depth: number }
+  | { kind: 'error'; dir: string; depth: number; message: string }
+  | { kind: 'syncing'; dir: string; depth: number }
+  | { kind: 'noMatch' }
+
+/** 虚拟行 key：占位/失败/同步行与目录行同 path，必须区分（\0 不可能出现在路径里） */
+function rowKey(row: FlatRow): string {
+  switch (row.kind) {
+    case 'file':
+      return row.file.path
+    case 'noMatch':
+      return '\u0000noMatch'
+    default:
+      return `${row.dir}\u0000${row.kind}`
+  }
+}
+
+/**
+ * 虚拟化会卸载视口外的行。焦点行被滚出去卸载后 DOM 焦点会掉回 body，
+ * 方向键/Enter/Delete 全部失效；而且行内挂着右键菜单与重命名/删除确认框，
+ * 卸载会把打开的对话框一起带走。所以焦点行无论在不在视口都额外渲染。
+ */
+function keepFocused(base: number[], idx: number): number[] {
+  if (idx < 0 || base.includes(idx)) return base
+  return [...base, idx].sort((a, b) => a - b)
+}
+
+/** 按名字过滤；已展开的目录即使名字不匹配也保留，否则它下面已加载的匹配项会一起消失 */
+function filterFiles(files: RemoteFile[], needle: string, openDirs: Set<string>): RemoteFile[] {
+  if (!needle) return files
+  return files.filter(
+    (f) =>
+      f.name.toLowerCase().includes(needle) || (f.type === 'directory' && openDirs.has(f.path))
+  )
 }
 
 export function SessionFileTree({
@@ -106,33 +156,52 @@ export function SessionFileTree({
   }, [sessionId, sessionStatus, syncMode])
 
   const [ready, setReady] = useState(false)
-  const [autoExpand, setAutoExpand] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<RemoteFile | null>(null)
   const [filter, setFilter] = useState('')
-  const [filterCount, setFilterCount] = useState<number | null>(null)
   /** 手动重试计数（失败后点「重试」触发） */
   const [attempt, setAttempt] = useState(0)
   /** 正在读目录的层级数：>0 时工具栏的刷新图标转起来（点击有反馈） */
   const [loadingLevels, setLoadingLevels] = useState(0)
   /** 当前目录（顶部路径栏显示；双击目录时更新并同步终端 cd） */
   const [currentDir, setCurrentDir] = useState<string | null>(null)
-  /** 上传前的目标目录确认框 */
 
+  /* ---------- 拍平后的树状态：原来分散在每个 TreeLevel 里，现在统一收在这一层 ---------- */
+  const [openDirs, setOpenDirs] = useState<Set<string>>(() => new Set())
+  const [dirFiles, setDirFiles] = useState<Map<string, RemoteFile[]>>(() => new Map())
+  const [dirErrors, setDirErrors] = useState<Map<string, string>>(() => new Map())
+  /** 有缓存、后台静默刷新中的目录（只在其子项末尾挂一行「同步中」） */
+  const [syncingDirs, setSyncingDirs] = useState<Set<string>>(() => new Set())
+  /** 键盘焦点行（按 path 记，行数组变化后索引会漂，path 不会） */
+  const [focusPath, setFocusPath] = useState<string | null>(null)
+
+  /** 每个目录上次加载对应的 treeVersion：version 前进 = 写操作后强制绕过缓存 */
+  const loadedVerRef = useRef(new Map<string, number>())
+  /** 会话/重试代际：旧代请求晚返回时直接丢弃，不覆盖新会话的树 */
+  const genRef = useRef(0)
+  const dirFilesRef = useRef(dirFiles)
+  dirFilesRef.current = dirFiles
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   // 初始化：根为 /，取 home 用于自动展开到主目录。
   // 只有会话 connected 后才发起请求（修复「连接瞬间打开文件树」的竞态失败）
   useEffect(() => {
     if (sessionStatus !== 'connected') return
     let cancelled = false
+    genRef.current += 1
+    loadedVerRef.current.clear()
     setError(null)
     setReady(false)
-    setAutoExpand([])
     setSelected(null)
+    setFocusPath(null)
+    setOpenDirs(new Set())
+    setDirFiles(new Map())
+    setDirErrors(new Map())
+    setSyncingDirs(new Set())
     void window.api.sftp.home(sessionId).then((res) => {
       if (cancelled) return
       if (res.ok) {
-        setAutoExpand(expandChain(res.data))
+        setOpenDirs(new Set(expandChain(res.data)))
         // home 取不到时不要假装当前目录是 '/'：那会让上传默认目标变成根目录
         setCurrentDir(normalizeRemoteDir(res.data))
       } else {
@@ -148,6 +217,226 @@ export function SessionFileTree({
   /** 层级上报的加载状态：计数而不是布尔，多层并发时不会被先返回的那层清掉 */
   const bumpBusy = useCallback((busy: boolean): void => {
     setLoadingLevels((n) => Math.max(0, n + (busy ? 1 : -1)))
+  }, [])
+
+  const setSyncing = useCallback((dir: string, on: boolean): void => {
+    setSyncingDirs((prev) => {
+      if (prev.has(dir) === on) return prev
+      const next = new Set(prev)
+      if (on) next.add(dir)
+      else next.delete(dir)
+      return next
+    })
+  }, [])
+
+  /** 真正发请求；busy 计数无论代际都要回落，否则旧代请求会让刷新图标永远转 */
+  const fetchDir = useCallback(
+    (dir: string, force: boolean): void => {
+      const gen = genRef.current
+      bumpBusy(true)
+      setSyncing(dir, true)
+      void loadDir(
+        sessionId,
+        dir,
+        /*
+         * 走合批器而不是直接 list：一次刷新会把「根 + 所有已展开层级」
+         * 同时点着，requestDirs 在同一帧内把它们压成一条 listMany。
+         */
+        () => requestDirs(sessionId, [dir]).then((r) => r.dirs[dir] ?? null),
+        force
+      )
+        .then((list) => {
+          if (gen !== genRef.current) return
+          if (list) {
+            setDirFiles((m) => new Map(m).set(dir, list))
+            setDirErrors((m) => {
+              if (!m.has(dir)) return m
+              const next = new Map(m)
+              next.delete(dir)
+              return next
+            })
+          } else if (!dirFilesRef.current.has(dir)) {
+            // 无缓存又没拿到：给失败行 + 重试，别让骨架屏永远转下去
+            setDirErrors((m) => new Map(m).set(dir, ''))
+          }
+        })
+        .catch((e: unknown) => {
+          if (gen !== genRef.current) return
+          if (!dirFilesRef.current.has(dir)) {
+            setDirErrors((m) => new Map(m).set(dir, e instanceof Error ? e.message : String(e)))
+          }
+        })
+        .finally(() => {
+          bumpBusy(false)
+          if (gen === genRef.current) setSyncing(dir, false)
+        })
+    },
+    [sessionId, bumpBusy, setSyncing]
+  )
+
+  /** 需要加载的目录：根 + 祖先链全部展开的已展开目录（被折叠祖先挡住的不拉） */
+  const neededDirs = useMemo(() => {
+    const out = ['/']
+    for (const p of openDirs) {
+      let ok = true
+      for (let d = remoteDirname(p); d !== '/' && d !== ''; d = remoteDirname(d)) {
+        if (!openDirs.has(d)) {
+          ok = false
+          break
+        }
+      }
+      if (ok) out.push(p)
+    }
+    return out
+  }, [openDirs])
+
+  useEffect(() => {
+    if (!ready || error) return
+    for (const dir of neededDirs) {
+      const prev = loadedVerRef.current.get(dir)
+      if (prev === version) continue
+      /*
+       * 首次展开吃缓存；已加载过而 version 前进 = 写操作后的强制刷新，必须无视新鲜期
+       * （否则刚展开的目录点刷新什么都不做，用户看到的就是「按钮按不下去」）。
+       */
+      const force = prev !== undefined
+      loadedVerRef.current.set(dir, version)
+      const { cached, fresh } = peekDir(sessionId, dir)
+      if (cached) {
+        setDirFiles((m) => new Map(m).set(dir, cached.files))
+        if (fresh && !force) continue
+      }
+      fetchDir(dir, force)
+    }
+  }, [ready, error, sessionId, version, neededDirs, fetchDir])
+
+  const toggleDir = useCallback((p: string): void => {
+    setOpenDirs((prev) => {
+      const next = new Set(prev)
+      if (next.has(p)) {
+        next.delete(p)
+        // 与旧实现「折叠即卸载层级」一致：再展开按首次展开处理（吃缓存，不强刷）
+        loadedVerRef.current.delete(p)
+      } else next.add(p)
+      return next
+    })
+  }, [])
+
+  const retryDir = useCallback(
+    (dir: string): void => {
+      setDirErrors((m) => {
+        const next = new Map(m)
+        next.delete(dir)
+        return next
+      })
+      loadedVerRef.current.set(dir, version)
+      fetchDir(dir, true)
+    },
+    [version, fetchDir]
+  )
+
+  /* ---------- 拍平 ---------- */
+  const filterNeedle = filter.trim().toLowerCase()
+  const { rows, rootCount } = useMemo(() => {
+    const out: FlatRow[] = []
+    let rootShown = 0
+    const walk = (dir: string, depth: number): void => {
+      const files = dirFiles.get(dir)
+      if (!files) {
+        const err = dirErrors.get(dir)
+        if (err !== undefined) out.push({ kind: 'error', dir, depth, message: err })
+        else out.push({ kind: 'loading', dir, depth })
+        return
+      }
+      const shown = filterFiles(files, filterNeedle, openDirs)
+      if (depth === 0) rootShown = shown.length
+      for (const f of shown) {
+        out.push({ kind: 'file', file: f, depth })
+        if (f.type === 'directory' && openDirs.has(f.path)) walk(f.path, depth + 1)
+      }
+      if (syncingDirs.has(dir)) out.push({ kind: 'syncing', dir, depth })
+    }
+    walk('/', 0)
+    if (filterNeedle && dirFiles.has('/') && rootShown === 0) out.push({ kind: 'noMatch' })
+    return { rows: out, rootCount: rootShown }
+  }, [dirFiles, dirErrors, syncingDirs, openDirs, filterNeedle])
+
+  const filterCount = filterNeedle ? rootCount : null
+
+  const focusIdx = useMemo(
+    () =>
+      focusPath === null
+        ? -1
+        : rows.findIndex((r) => r.kind === 'file' && r.file.path === focusPath),
+    [rows, focusPath]
+  )
+  const focusIdxRef = useRef(focusIdx)
+  focusIdxRef.current = focusIdx
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_EST,
+    getItemKey: (i) => rowKey(rows[i]),
+    overscan: 12,
+    paddingStart: LIST_PAD,
+    paddingEnd: LIST_PAD,
+    rangeExtractor: (range) => keepFocused(defaultRangeExtractor(range), focusIdxRef.current)
+  })
+
+  /**
+   * 键盘移焦：先让焦点行进入渲染集合（keepFocused 兜底），滚到可见，
+   * 再在下一帧把 DOM 焦点交给该行。按 path 二次校验，防止这一帧里行数组变了焦点落错行。
+   */
+  const focusRow = useCallback(
+    (idx: number): void => {
+      const row = rows[idx]
+      if (!row || row.kind !== 'file') return
+      const path = row.file.path
+      setFocusPath(path)
+      setSelected(row.file)
+      virtualizer.scrollToIndex(idx, { align: 'auto' })
+      requestAnimationFrame(() => {
+        const el = scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${idx}"]`)
+        if (el && el.dataset.path === path) el.focus({ preventScroll: true })
+      })
+    },
+    [rows, virtualizer]
+  )
+
+  const navigate = useCallback(
+    (idx: number, key: string): void => {
+      const row = rows[idx]
+      if (!row || row.kind !== 'file') return
+      const step = (dir: 1 | -1): void => {
+        for (let i = idx + dir; i >= 0 && i < rows.length; i += dir) {
+          if (rows[i].kind === 'file') {
+            focusRow(i)
+            return
+          }
+        }
+      }
+      const isDir = row.file.type === 'directory'
+      const open = isDir && openDirs.has(row.file.path)
+      if (key === 'ArrowDown') step(1)
+      else if (key === 'ArrowUp') step(-1)
+      else if (key === 'ArrowRight') {
+        if (isDir && !open) toggleDir(row.file.path)
+        else if (open) step(1)
+      } else if (key === 'ArrowLeft') {
+        if (open) toggleDir(row.file.path)
+        else {
+          const parent = remoteDirname(row.file.path)
+          const pIdx = rows.findIndex((r) => r.kind === 'file' && r.file.path === parent)
+          if (pIdx >= 0) focusRow(pIdx)
+        }
+      }
+    },
+    [rows, openDirs, toggleDir, focusRow]
+  )
+
+  const onFocusRow = useCallback((f: RemoteFile): void => {
+    setFocusPath(f.path)
   }, [])
 
   /** 刷新：未就绪/出错时重跑初始化，否则整体重列目录 */
@@ -207,6 +496,98 @@ export function SessionFileTree({
   const handleDownload = (): void => {
     if (!selected) return
     void downloadTo(sessionId, [selected.path])
+  }
+
+  const openFile = (f: RemoteFile): void => {
+    void openEditor(sessionId, f.path)
+  }
+  const uploadTo = (dir: string): void => {
+    void beginUpload(dir)
+  }
+
+  const renderRow = (row: FlatRow, idx: number): React.JSX.Element => {
+    switch (row.kind) {
+      case 'file':
+        return (
+          <TreeRow
+            file={row.file}
+            depth={row.depth}
+            index={idx}
+            expanded={openDirs.has(row.file.path)}
+            selected={selected?.path === row.file.path}
+            sessionId={sessionId}
+            onToggle={toggleDir}
+            onSelect={setSelected}
+            onFocusRow={onFocusRow}
+            onNavigate={navigate}
+            onOpenFile={openFile}
+            onEnterDir={enterDir}
+            onRefresh={bumpTree}
+            onUploadTo={uploadTo}
+          />
+        )
+      case 'loading':
+        /*
+         * 无缓存时的占位：几行灰色骨架条，既提示正在加载，又提前占住高度，
+         * 数据到达后不会整块跳动。
+         */
+        return (
+          <div style={{ paddingLeft: 10 + row.depth * 12 }}>
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex items-center gap-1.5 py-0.5 pr-2">
+                <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-sm bg-edge-soft" />
+                <span
+                  className="h-2 animate-pulse rounded-sm bg-edge-soft"
+                  style={{ width: 60 + i * 22, animationDelay: `${i * 120}ms` }}
+                />
+              </div>
+            ))}
+            <div className="flex items-center gap-1 pl-0.5 pt-0.5 text-3xs text-ink-3">
+              <Loader2 size={9} className="animate-spin" />
+              {t('files.ui.reading')}
+            </div>
+          </div>
+        )
+      case 'error':
+        return (
+          <div
+            className="flex items-center gap-1.5 py-0.5 pr-2 text-3xs text-ink-3"
+            style={{ paddingLeft: 10 + row.depth * 12 }}
+          >
+            {row.message && (
+              <span className="min-w-0 flex-1 truncate" title={row.message}>
+                {row.message}
+              </span>
+            )}
+            <button
+              className="flex shrink-0 items-center gap-1 rounded-sm border border-edge px-1.5 text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+              onClick={(e) => {
+                e.stopPropagation()
+                retryDir(row.dir)
+              }}
+            >
+              <RefreshCw size={9} />
+              {t('files.ui.retry')}
+            </button>
+          </div>
+        )
+      case 'syncing':
+        return (
+          <div
+            className="flex items-center gap-1 py-0.5 text-3xs text-ink-3/70"
+            style={{ paddingLeft: 10 + row.depth * 12 }}
+          >
+            <Loader2 size={8} className="animate-spin" />
+            {t('files.ui.syncing')}
+          </div>
+        )
+      case 'noMatch':
+        return (
+          <div className="px-3 py-4 text-center text-2xs text-ink-3">
+            {t('files.ui.filterNoMatch')}
+          </div>
+        )
+    }
   }
 
   return (
@@ -286,7 +667,11 @@ export function SessionFileTree({
         </span>
       </div>
 
-      <div className="scroll-thin min-h-0 flex-1 overflow-auto py-1" onClick={() => setSelected(null)}>
+      <div
+        ref={scrollRef}
+        className="scroll-thin min-h-0 flex-1 overflow-auto"
+        onClick={() => setSelected(null)}
+      >
         {sessionStatus === 'connecting' ? (
           <div className="flex items-center justify-center gap-2 py-6 text-2xs text-ink-3">
             <Loader2 size={12} className="animate-spin" />
@@ -303,7 +688,7 @@ export function SessionFileTree({
           <div className="flex flex-col items-start gap-2 px-3 py-4">
             <div className="text-2xs leading-relaxed text-ink-3">{error}</div>
             <button
-              className="flex items-center gap-1 rounded border border-edge px-2 py-1 text-2xs text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+              className="flex items-center gap-1 rounded-sm border border-edge px-2 py-1 text-2xs text-ink-2 transition-colors hover:bg-hover hover:text-ink"
               onClick={() => setAttempt((n) => n + 1)}
             >
               <RefreshCw size={11} />
@@ -311,23 +696,19 @@ export function SessionFileTree({
             </button>
           </div>
         ) : ready ? (
-          <TreeLevel
-            key={autoExpand.join('|')}
-            sessionId={sessionId}
-            path="/"
-            depth={0}
-            version={version}
-            autoExpand={autoExpand}
-            selectedPath={selected?.path ?? null}
-            onSelect={setSelected}
-            onOpenFile={(f) => void openEditor(sessionId, f.path)}
-            onEnterDir={enterDir}
-            onRefresh={bumpTree}
-            onBusy={bumpBusy}
-            onUploadTo={(dir) => void beginUpload(dir)}
-            filter={filter}
-            onFilterCount={setFilterCount}
-          />
+          <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((v) => (
+              <div
+                key={v.key}
+                ref={virtualizer.measureElement}
+                data-index={v.index}
+                className="absolute left-0 top-0 w-full"
+                style={{ transform: `translateY(${v.start}px)` }}
+              >
+                {renderRow(rows[v.index], v.index)}
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="flex items-center justify-center gap-2 py-6 text-2xs text-ink-3">
             <Loader2 size={12} className="animate-spin" />
@@ -345,271 +726,20 @@ export function SessionFileTree({
 }
 
 /* ------------------------------------------------------------------ *
- *  目录层级（递归，懒加载）
- * ------------------------------------------------------------------ */
-
-function TreeLevel({
-  sessionId,
-  path,
-  depth,
-  version,
-  autoExpand,
-  selectedPath,
-  onSelect,
-  onOpenFile,
-  onEnterDir,
-  onRefresh,
-  onBusy,
-  onUploadTo,
-  filter,
-  onFilterCount
-}: {
-  sessionId: string
-  path: string
-  depth: number
-  version: number
-  /** 需要自动展开的目录链（仅初始化时生效） */
-  autoExpand: string[]
-  selectedPath: string | null
-  onSelect: (f: RemoteFile) => void
-  onOpenFile: (f: RemoteFile) => void
-  onEnterDir: (dir: string) => void
-  onRefresh: () => void
-  /** 本层是否正在读目录（上层据此决定刷新图标转不转） */
-  onBusy: (busy: boolean) => void
-  /** 打开上传目标目录确认框（dir 为该行的落点） */
-  onUploadTo: (dir: string) => void
-  filter: string
-  onFilterCount?: (count: number | null) => void
-}): React.JSX.Element {
-  const { t } = useI18n()
-  const [files, setFiles] = useState<RemoteFile[] | null>(null)
-  /** 大目录默认只渲染前 300 项，用户点「展开全部」后才铺满 */
-  const [showAll, setShowAll] = useState(false)
-  /** 后台静默刷新中：有缓存时界面不空，只在角落提示一下 */
-  const [refreshing, setRefreshing] = useState(false)
-  /*
-   * version 变化表示「外部要求强制刷新」（上传/删除/新建等写操作之后）。
-   * 用它和「普通挂载」区分：普通挂载吃缓存，写操作后必须绕过缓存。
-   */
-  const lastVersionRef = useRef(version)
-  /* 走 ref 而不是放进依赖：onBusy 每次渲染都是新函数，进依赖会让 effect 反复重跑 */
-  const onBusyRef = useRef(onBusy)
-  onBusyRef.current = onBusy
-  // 初始展开状态：自动展开链中属于本层子目录的项
-  const [openDirs, setOpenDirs] = useState<Set<string>>(
-    () => new Set(autoExpand.filter((p) => remoteDirname(p) === path))
-  )
-
-  useEffect(() => {
-    let cancelled = false
-
-    /*
-     * version 前进 = 外部要求强制刷新（上传/删除/新建等写操作之后）。
-     * 在 effect 内部推导而不是渲染期算：它完全是 version 的函数，
-     * 放在外面会让 hooks lint 看不出依赖关系（而 version 本身已在依赖数组里）。
-     */
-    const forceRefresh = version !== lastVersionRef.current
-    if (forceRefresh) lastVersionRef.current = version
-
-    /*
-     * 先看缓存：命中就直接上屏，避免折叠再展开、切走再切回都重新等一次往返。
-     * 过期缓存也先用，随后后台静默刷新（stale-while-revalidate）。
-     */
-    const { cached, fresh } = peekDir(sessionId, path)
-    if (cached) {
-      setFiles(cached.files)
-      /*
-       * forceRefresh 必须无视新鲜期。
-       * 新鲜期是 30 秒，之前这里只看 fresh：刚展开过的目录点刷新，
-       * effect 什么都不做就 return —— 用户看到的就是「按钮按不下去」。
-       */
-      if (fresh && !forceRefresh) {
-        setRefreshing(false)
-        return
-      }
-      setRefreshing(true)
-    } else {
-      setRefreshing(true)
-    }
-
-    // 让工具栏的刷新图标转起来：把本层的加载状态回报给上层
-    onBusyRef.current(true)
-    void loadDir(
-      sessionId,
-      path,
-      /*
-       * 走合批器而不是直接 list：一次刷新会把「根 + 所有已展开层级」
-       * 同时点着，各层直接 list 就是 N 条独立 IPC、N 次调度往返；
-       * requestDirs 在同一帧内把它们压成一条 listMany（主进程内并发 8 路）。
-       */
-      () =>
-        requestDirs(sessionId, [path]).then((r) => r.dirs[path] ?? null),
-      // version 变化 = 外部要求强制刷新（上传、删除等写操作后）
-      forceRefresh
-    )
-      .then((list) => {
-        if (cancelled) return
-        if (list) setFiles(list)
-      })
-      .finally(() => {
-        onBusyRef.current(false)
-        if (!cancelled) setRefreshing(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [sessionId, path, version])
-
-  const filterNeedle = filter.trim().toLowerCase()
-  const filtered = files
-    ? filterNeedle
-      ? files.filter(
-          (f) =>
-            f.name.toLowerCase().includes(filterNeedle) ||
-            /*
-             * 已展开的目录即使自身名字不含关键字也保留：它下面已经加载出来的
-             * 匹配项靠递归层级渲染，若在这里按名字把它整棵剪掉，匹配子节点
-             * 会一起消失（与文件面板拍平后过滤的行为不一致）。
-             */
-            (f.type === 'directory' && openDirs.has(f.path))
-        )
-      : files
-    : []
-
-  useEffect(() => {
-    if (depth === 0) onFilterCount?.(filterNeedle ? filtered.length : null)
-  }, [depth, filterNeedle, filtered.length, onFilterCount])
-
-  const toggleDir = (p: string): void => {
-    setOpenDirs((prev) => {
-      const next = new Set(prev)
-      if (next.has(p)) next.delete(p)
-      else next.add(p)
-      return next
-    })
-  }
-
-  /*
-   * 无缓存时的占位（方案 C）。
-   *
-   * 旧实现只画一个转圈图标，在慢链路上看起来就像「点了没反应」。
-   * 改成几行灰色骨架条：既提示正在加载，又提前占住高度，
-   * 数据到达后不会整块跳动。
-   */
-  if (!files) {
-    return (
-      <div style={{ paddingLeft: 10 + depth * 12 }}>
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-1.5 py-0.5 pr-2">
-            <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-sm bg-edge-soft" />
-            <span
-              className="h-2 animate-pulse rounded bg-edge-soft"
-              style={{ width: 60 + i * 22, animationDelay: i * 120 + "ms" }}
-            />
-          </div>
-        ))}
-        <div className="flex items-center gap-1 pl-0.5 pt-0.5 text-3xs text-ink-3">
-          <Loader2 size={9} className="animate-spin" />
-          {t('files.ui.reading')}
-        </div>
-      </div>
-    )
-  }
-
-  /*
-   * 大目录截断。
-   *
-   * 远端 var-log、家目录这类目录动辄几千项，一次性全渲染会让展开瞬间卡死。
-   * 这里只渲染前 LIMIT 项，剩下的给一个按钮 —— 用「用户主动要求」换流畅度，
-   * 比直接上虚拟列表改动小得多（层级递归的虚拟化很容易出错）。
-   */
-  const LIMIT = 300
-  const shown = filtered.length > LIMIT ? filtered.slice(0, showAll ? filtered.length : LIMIT) : filtered
-  const hidden = filtered.length - shown.length
-
-  return (
-    <>
-      {shown.map((f) => (
-        <div key={f.path}>
-          <TreeRow
-            file={f}
-            depth={depth}
-            expanded={openDirs.has(f.path)}
-            selected={selectedPath === f.path}
-            sessionId={sessionId}
-            onToggle={() => toggleDir(f.path)}
-            onSelect={onSelect}
-            onOpenFile={onOpenFile}
-            onEnterDir={onEnterDir}
-            onRefresh={onRefresh}
-            onUploadTo={onUploadTo}
-          />
-          {f.type === 'directory' && openDirs.has(f.path) && (
-            <TreeLevel
-              sessionId={sessionId}
-              path={f.path}
-              depth={depth + 1}
-              version={version}
-              autoExpand={autoExpand}
-              selectedPath={selectedPath}
-              onSelect={onSelect}
-              onOpenFile={onOpenFile}
-              onEnterDir={onEnterDir}
-              onRefresh={onRefresh}
-              onBusy={onBusy}
-              onUploadTo={onUploadTo}
-              filter={filter}
-            />
-          )}
-        </div>
-      ))}
-
-      {depth === 0 && filterNeedle && filtered.length === 0 && (
-        <div className="px-3 py-4 text-center text-2xs text-ink-3">
-          {t('files.ui.filterNoMatch')}
-        </div>
-      )}
-
-      {hidden > 0 && (
-        <button
-          className="w-full py-1 text-left text-2xs text-ink-3 hover:text-ink"
-          style={{ paddingLeft: 10 + depth * 12 }}
-          onClick={() => setShowAll(true)}
-        >
-          {t('files.ui.expandMore', { count: hidden })}
-        </button>
-      )}
-
-      {/*
-       * 有缓存时后台静默刷新：不遮挡内容，只在末尾挂一个极轻的提示
-       */}
-      {refreshing && files !== null && (
-        <div
-          className="flex items-center gap-1 py-0.5 text-3xs text-ink-3/70"
-          style={{ paddingLeft: 10 + depth * 12 }}
-        >
-          <Loader2 size={8} className="animate-spin" />
-          {t('files.ui.syncing')}
-        </div>
-      )}
-    </>
-  )
-}
-
-/* ------------------------------------------------------------------ *
- *  单行（含右键菜单）
+ *  单行（含右键菜单与行内对话框）
  * ------------------------------------------------------------------ */
 
 function TreeRow({
   file,
   depth,
+  index,
   expanded,
   selected,
   sessionId,
   onToggle,
   onSelect,
+  onFocusRow,
+  onNavigate,
   onOpenFile,
   onEnterDir,
   onRefresh,
@@ -617,11 +747,15 @@ function TreeRow({
 }: {
   file: RemoteFile
   depth: number
+  /** 在拍平行数组里的位置：键盘导航与移焦按它找行 */
+  index: number
   expanded: boolean
   selected: boolean
   sessionId: string
-  onToggle: () => void
+  onToggle: (path: string) => void
   onSelect: (f: RemoteFile) => void
+  onFocusRow: (f: RemoteFile) => void
+  onNavigate: (index: number, key: string) => void
   onOpenFile: (f: RemoteFile) => void
   onEnterDir: (dir: string) => void
   onRefresh: () => void
@@ -642,6 +776,7 @@ function TreeRow({
   const isOpening =
     openingEditor?.sessionId === sessionId && openingEditor?.path === file.path
   const rowLocked = isBusy || isOpening
+  const toggle = (): void => onToggle(file.path)
 
   /* ---------- 操作 ---------- */
 
@@ -722,10 +857,38 @@ function TreeRow({
     await downloadTo(sessionId, [file.path])
   }
 
+  /**
+   * 行级键盘：只处理落在行本身上的按键（e.target === currentTarget），
+   * 行内按钮、冒泡上来的对话框输入框回车都不接；IME 组合态也放过。
+   */
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return
+    switch (e.key) {
+      case 'ArrowUp':
+      case 'ArrowDown':
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        e.preventDefault()
+        onNavigate(index, e.key)
+        return
+      case 'Enter':
+        e.preventDefault()
+        if (rowLocked) return
+        onSelect(file)
+        if (isDir) toggle()
+        else onOpenFile(file)
+        return
+      case 'Delete':
+        e.preventDefault()
+        if (!rowLocked) setPendingDelete(true)
+        return
+    }
+  }
+
   const menuItems = (): MenuEntry[] => [
     ...(isDir
       ? [
-          { label: expanded ? t('files.ui.tree.collapse') : t('files.ui.tree.expand'), onClick: onToggle },
+          { label: expanded ? t('files.ui.tree.collapse') : t('files.ui.tree.expand'), onClick: toggle },
           { label: t('files.ui.tree.cdHere'), onClick: () => onEnterDir(file.path) },
           {
             label: t('files.ui.explorer.uploadFileHere'),
@@ -786,12 +949,19 @@ function TreeRow({
   return (
     <>
       <div
+        tabIndex={0}
+        data-row-index={index}
+        data-path={file.path}
         className={cn(
-          'density-file-row flex cursor-default items-center gap-1.5 rounded-sm py-[2px] pr-1.5 text-xs',
+          'density-file-row flex cursor-default items-center gap-1.5 rounded-sm py-[2px] pr-1.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-accent/50',
           selected ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60',
           rowLocked && 'opacity-60'
         )}
         style={{ paddingLeft: 6 + depth * 12 }}
+        onFocus={(e) => {
+          if (e.target === e.currentTarget) onFocusRow(file)
+        }}
+        onKeyDown={onKeyDown}
         onClick={(e) => {
           e.stopPropagation()
           onSelect(file)
@@ -799,7 +969,7 @@ function TreeRow({
         onDoubleClick={() => {
           if (rowLocked) return
           if (isDir) {
-            onToggle()
+            toggle()
             onEnterDir(file.path)
           } else onOpenFile(file)
         }}
@@ -808,17 +978,20 @@ function TreeRow({
             e.preventDefault()
             return
           }
+          // 右键也记为焦点行：菜单/对话框挂在本行里，滚出视口时不能被虚拟器卸载
+          onFocusRow(file)
           openMenu(e, file.path)
         }}
         title={file.path}
       >
         {isDir ? (
           <button
+            tabIndex={-1}
             className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-ink-3"
             disabled={rowLocked}
             onClick={(e) => {
               e.stopPropagation()
-              onToggle()
+              toggle()
             }}
           >
             <ChevronRight size={11} className={cn('chev-rot shrink-0', expanded && 'rotate-90')} />

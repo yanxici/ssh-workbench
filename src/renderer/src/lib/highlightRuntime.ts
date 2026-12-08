@@ -104,12 +104,15 @@ function disposeDecoration(d: IDecoration): void {
   }
 }
 
-/** 丢掉超量的旧装饰（从最老的开始） */
+/**
+ * 丢掉超量的旧装饰（从最老的开始）。
+ * 一次 splice 批量摘除：逐个 shift() 每次都要整体搬移数组，超量较多时退化成 O(n²)。
+ */
 function trim(s: SessionHighlight): void {
-  while (s.decorations.length > MAX_DECORATIONS) {
-    const old = s.decorations.shift()
-    if (old) disposeDecoration(old)
-  }
+  const excess = s.decorations.length - MAX_DECORATIONS
+  if (excess <= 0) return
+  const dropped = s.decorations.splice(0, excess)
+  for (const old of dropped) disposeDecoration(old)
 }
 
 /**

@@ -130,6 +130,8 @@ interface SessionRecord {
   pendingRaw: Buffer[]
   flushState: AdaptiveFlushState
   flushTimer?: NodeJS.Timeout
+  /** 串行化异步 flush，防止 ZMODEM AsyncTask 挂起期间后续输出超车乱序 */
+  flushing?: boolean
   /**
    * 最近一段输出尾巴（截断保留），专供跨帧握手识别。
    * 握手串可能被 TCP 分片切成两帧，只看单帧永远匹配不到；
@@ -1296,7 +1298,7 @@ class SessionManager {
     // 否则重连复用同一 sessionId 后，旧记录的迟到事件会误删新会话
     if (record.closed) return
     record.closed = true
-    this.flush(record)
+    void this.flush(record)
     // 断开即丢弃过滤器：远端那边的 trz/tsz 也跟着会话一起没了，
     // 留着只会在下一轮握手时用旧的 columns / 旧的目录记忆
     trzszManager.drop(record.id)
@@ -1746,17 +1748,29 @@ class SessionManager {
         clearTimeout(record.flushTimer)
         record.flushTimer = undefined
       }
-      this.flush(record)
+      void this.flush(record)
       return
     }
     if (record.flushTimer) return
     record.flushTimer = setTimeout(() => {
       record.flushTimer = undefined
-      this.flush(record)
+      void this.flush(record)
     }, decision.delayMs)
   }
 
-  private flush(record: SessionRecord): void {
+  private async flush(record: SessionRecord): Promise<void> {
+    if (record.flushing || record.pendingRaw.length === 0) return
+    record.flushing = true
+    try {
+      while (record.pendingRaw.length > 0) {
+        await this.flushOnce(record)
+      }
+    } finally {
+      record.flushing = false
+    }
+  }
+
+  private async flushOnce(record: SessionRecord): Promise<void> {
     if (record.pendingRaw.length === 0) return
     // 原始字节：ZMODEM 等二进制协议必须基于未解码的字节流解析，
     // 因此除文本外再把合并后的原始缓冲一并交给上层。
@@ -1773,7 +1787,7 @@ class SessionManager {
      * 二进制帧里的非 UTF-8 字节早被替换成 U+FFFD，再交给协议只会错帧。
      */
     if (record.kind === 'ssh' && zmodemManager.isActive(record.id)) {
-      const zm = zmodemManager.feed(record.id, raw, this.zmodemHooks(record))
+      const zm = await zmodemManager.feed(record.id, raw, this.zmodemHooks(record))
       if (zm.passthrough.length > 0) {
         const shown = zm.passthrough.toString('utf8')
         this.handlers?.onData(record.id, shown)
@@ -1842,7 +1856,7 @@ class SessionManager {
      * 只会在帧头真正成形的那一帧接管；命中后本帧不再下发文本。
      */
     if (record.kind === 'ssh' && raw.length > 0) {
-      const zm = zmodemManager.feed(record.id, raw, this.zmodemHooks(record))
+      const zm = await zmodemManager.feed(record.id, raw, this.zmodemHooks(record))
       /*
        * handled=true 表示这一帧的输出已经由桥接层裁好（命中、跨帧扣留，
        * 或疑似帧头但尚未确认）。此时绝不能再把原始 text 整帧吐出去 ——

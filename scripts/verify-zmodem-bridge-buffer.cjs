@@ -156,7 +156,7 @@ async function main() {
     }
 
     try {
-      zmodemManager.feed(
+      await zmodemManager.feed(
         'bridge-rx',
         Buffer.from(Zmodem.Header.build('ZRQINIT', [0, 0, 0, 0]).to_hex()),
         hooks
@@ -204,7 +204,7 @@ async function main() {
       for (let spin = 0; spin < 20_000; spin += 1) {
         let moved = false
         while (toBridge.length > 0) {
-          zmodemManager.feed('bridge-rx', toBridge.shift(), hooks)
+          await zmodemManager.feed('bridge-rx', toBridge.shift(), hooks)
           moved = true
         }
         while (sent.length > 0) {

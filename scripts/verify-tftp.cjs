@@ -33,7 +33,10 @@ const bundle = path.join(OUT_DIR, 'tftp-bundle.cjs')
 esbuild.buildSync({
   stdin: {
     contents: `
-      export { TftpServer, localAddresses } from './src/main/tftp/server'
+      export {
+        TftpServer, localAddresses, parseRrq, clampBlockSize, errorPacket, dataPacket, oackPacket
+      } from './src/main/tftp/server'
+      export { resetNativeForTests } from './src/main/native'
     `,
     resolveDir: ROOT,
     loader: 'ts'
@@ -47,7 +50,8 @@ esbuild.buildSync({
     '@shared': path.join(ROOT, 'src/shared')
   }
 })
-const { TftpServer, localAddresses } = require(bundle)
+const tftp = require(bundle)
+const { TftpServer, localAddresses } = tftp
 
 /* ---------- 测试框架 ---------- */
 let pass = 0
@@ -194,6 +198,50 @@ function tftpGet(filename, options, timeoutMs = 4000) {
 
 /* ---------- 用例 ---------- */
 async function main() {
+  /* ---- 0.5 协议纯函数 JS / Rust 对拍 ---- */
+  const normalizeRrq = (value) => value && {
+    filename: value.filename,
+    mode: value.mode,
+    options: (Array.isArray(value.options)
+      ? value.options.map(({ key, value: optionValue }) => [key, optionValue])
+      : [...value.options.entries()]).sort()
+  }
+  const rrqPayload = (parts) => Buffer.from(parts.join('\0') + '\0', 'latin1')
+  const rrqCases = [
+    ['basic', rrqPayload(['firmware.bin', 'octet'])],
+    ['options', rrqPayload(['fw', 'octet', 'blksize', '1024', 'tsize', '0', 'timeout', '5'])],
+    ['latin1', rrqPayload(['fw-\x80.bin', 'OCTET', 'name\x80', 'v\x81'])],
+    ['malformed', Buffer.from('fw\0octet', 'latin1')],
+    ['empty filename', rrqPayload(['', 'octet'])]
+  ]
+  const useNative = (enabled) => {
+    process.env.PORTIX_NATIVE = enabled ? '1' : '0'
+    tftp.resetNativeForTests()
+  }
+  const compare = (name, run) => {
+    useNative(true)
+    const native = run()
+    useNative(false)
+    const js = run()
+    const equal = Buffer.isBuffer(native) ? native.equals(js) : JSON.stringify(native) === JSON.stringify(js)
+    check(`Rust / JS ${name} 字节或字段一致`, equal, JSON.stringify({ native, js }))
+  }
+  for (const [name, payload] of rrqCases) {
+    compare(`RRQ ${name}`, () => normalizeRrq(tftp.parseRrq(payload)))
+  }
+  for (const raw of [undefined, '', 'bad', '4', '8', '512', '1468', '9000']) {
+    compare(`clampBlockSize ${String(raw)}`, () => tftp.clampBlockSize(raw))
+  }
+  for (const [code, message] of [[1, 'File not found'], [2, '错误\x80'], [4, 'Illegal']]) {
+    compare(`errorPacket ${code}`, () => tftp.errorPacket(code, message))
+  }
+  for (const [block, payload] of [[0, Buffer.alloc(0)], [1, Buffer.alloc(512, 0x41)], [65536, Buffer.alloc(1468, 0x80)]]) {
+    compare(`dataPacket ${block}/${payload.length}`, () => tftp.dataPacket(block, payload))
+  }
+  for (const options of [[], [['blksize', '512']], [['blksize', '1468'], ['tsize', '123'], ['timeout', '5']]]) {
+    compare(`oackPacket ${options.length}`, () => tftp.oackPacket(options))
+  }
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-tftp-'))
   // 1.3 MB 左右、非 512 整数倍：保证最后一块是短块，且多块都走到
   const payload = crypto.randomBytes(1024 * 1024 + 12345)

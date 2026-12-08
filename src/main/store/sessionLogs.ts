@@ -79,7 +79,14 @@ export function resolveSessionLogPath(filePath: string): string {
 
 /** 读取一个录制文件（只允许日志目录内的路径） */
 export async function readSessionLog(filePath: string): Promise<string> {
-  return fs.readFile(assertInside(filePath), 'utf-8')
+  const target = assertInside(filePath)
+  const stat = await fs.stat(target)
+  if (stat.size > 64 * 1024 * 1024) {
+    throw new Error(
+      'LEGACY_LOG_TOO_LARGE: Legacy log exceeds 64MB limit; please use .cast format for large recordings.'
+    )
+  }
+  return fs.readFile(target, 'utf-8')
 }
 
 /**

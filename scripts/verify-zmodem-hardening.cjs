@@ -89,7 +89,7 @@ function hasAbortSequence(buf) {
   return maxCan >= 10 && maxBs >= 10
 }
 
-function driveSender(session, first, toReceiver, state, file) {
+async function driveSender(session, first, toReceiver, state, file) {
   const pending = [first]
   while (pending.length > 0) {
     const result = pending.shift()
@@ -107,12 +107,12 @@ function driveSender(session, first, toReceiver, state, file) {
       state.sawRead = true
       state.readOffsets.push(offset)
       const end = Math.min(offset + request.maxLen, file.data.length)
-      pending.push(session.submitFile(Buffer.from(file.data.subarray(offset, end))))
+      pending.push(await session.submitFile(Buffer.from(file.data.subarray(offset, end))))
     }
   }
 }
 
-function driveReceiver(session, first, toSender, state) {
+async function driveReceiver(session, first, toSender, state) {
   const pending = [first]
   while (pending.length > 0) {
     const result = pending.shift()
@@ -121,12 +121,12 @@ function driveReceiver(session, first, toSender, state) {
     if (result.done) state.receiveDone = true
     for (const write of result.fileWrites) {
       state.received.push(Buffer.from(write.data))
-      pending.push(session.fileWritten(write.data.length))
+      pending.push(await session.fileWritten(write.data.length))
     }
     state.receiveEvents.push(...result.events)
     for (const event of result.events) {
       if (event.kind === 'offer' && state.autoAccept) {
-        pending.push(session.acceptReceive(0))
+        pending.push(await session.acceptReceive(0))
       }
     }
     if (result.events.some((event) => event.kind === 'session_completed')) {
@@ -172,16 +172,16 @@ async function nativeTransfer({ file, corrupt = false }) {
     autoAccept: true
   }
 
-  driveReceiver(receiver, receiver.feed(zrqinit()), toSender, state)
+  await driveReceiver(receiver, await receiver.feed(zrqinit()), toSender, state)
   const zrinit = toSender.take()
   if (!zrinit) throw new Error('原生接收端未返回 ZRINIT')
-  const detected = sender.feed(zrinit)
+  const detected = await sender.feed(zrinit)
   if (detected.direction !== 'send') {
     throw new Error(`原生发送端方向错误：${detected.direction}`)
   }
-  driveSender(
+  await driveSender(
     sender,
-    sender.startSend([
+    await sender.startSend([
       {
         name: file.name,
         size: file.data.length,
@@ -216,13 +216,13 @@ async function nativeTransfer({ file, corrupt = false }) {
           state.corruptedAt = damaged.index
         }
       }
-      driveReceiver(receiver, receiver.feed(input), toSender, state)
+      await driveReceiver(receiver, await receiver.feed(input), toSender, state)
       moved = true
     }
 
     const outbound = toSender.take()
     if (outbound) {
-      driveSender(sender, sender.feed(outbound), toReceiver, state, file)
+      await driveSender(sender, await sender.feed(outbound), toReceiver, state, file)
       moved = true
     }
 
@@ -239,8 +239,8 @@ async function nativeTransfer({ file, corrupt = false }) {
     if (!moved) {
       idle++
       if (idle > 3) {
-        driveSender(sender, sender.timeout(), toReceiver, state, file)
-        driveReceiver(receiver, receiver.timeout(), toSender, state)
+        await driveSender(sender, await sender.timeout(), toReceiver, state, file)
+        await driveReceiver(receiver, await receiver.timeout(), toSender, state)
         idle = 0
         if (toReceiver.length > 0 || toSender.length > 0) continue
       }
@@ -273,7 +273,7 @@ async function snifferSuite() {
   const plain = Buffer.from('hello * world, still shell text\n')
   {
     const session = new native.NativeZmodemSession()
-    const result = session.feed(plain)
+    const result = await session.feed(plain)
     check('纯文本含 * 不误接管', result.direction == null, String(result.direction))
     check(
       '纯文本未命中时完整透传（桥接层只在疑似帧头时才喂原生）',
@@ -285,13 +285,13 @@ async function snifferSuite() {
   {
     const session = new native.NativeZmodemSession()
     const stars = Buffer.from('*'.repeat(100))
-    const first = session.feed(stars)
+    const first = await session.feed(stars)
     check(
       '100 个连续 * 只扣留末尾 2 个',
       Buffer.from(first.passthrough).equals(Buffer.from('*'.repeat(98))),
       String(first.passthrough.length)
     )
-    const second = session.feed(Buffer.from('plain\r\n'))
+    const second = await session.feed(Buffer.from('plain\r\n'))
     check(
       '长星号分隔线跨帧时剩余的 2 个仍会透传，不吞普通输出',
       Buffer.from(second.passthrough).equals(Buffer.from('**plain\r\n')),
@@ -301,9 +301,9 @@ async function snifferSuite() {
   }
   {
     const session = new native.NativeZmodemSession()
-    const first = session.feed(Buffer.from('tail*'))
+    const first = await session.feed(Buffer.from('tail*'))
     check('疑似帧头前的正文先透传', Buffer.from(first.passthrough).equals(Buffer.from('tail')))
-    const second = session.feed(Buffer.from(' not a header'))
+    const second = await session.feed(Buffer.from(' not a header'))
     check(
       '未命中帧头时跨帧尾部拼回',
       Buffer.from(second.passthrough).equals(Buffer.from('* not a header')),
@@ -322,7 +322,7 @@ async function snifferSuite() {
     let shown = Buffer.alloc(0)
     let result = null
     for (const part of split) {
-      result = session.feed(part)
+      result = await session.feed(part)
       shown = Buffer.concat([shown, Buffer.from(result.passthrough)])
     }
     check('ZRQINIT 逐字节跨帧仍识别为接收', result.direction === 'receive', String(result.direction))
@@ -335,8 +335,8 @@ async function snifferSuite() {
   }
   {
     const session = new native.NativeZmodemSession()
-    const first = session.feed(zrqinit())
-    const second = session.feed(zrqinit())
+    const first = await session.feed(zrqinit())
+    const second = await session.feed(zrqinit())
     check('重复 ZRQINIT 不报协议错误', !second.error, String(second.error))
     check('重复 ZRQINIT 仍保持接收方向', second.direction === 'receive', String(second.direction))
     check('重复 ZRQINIT 会重新应答 ZRINIT', second.toServer.length > 0)
@@ -377,8 +377,8 @@ async function abortSuite() {
   console.log('\n== 中止链路 ==')
   const native = require(NATIVE_BIN)
   const session = new native.NativeZmodemSession()
-  session.feed(zrqinit())
-  const result = session.abort()
+  await session.feed(zrqinit())
+  const result = await session.abort()
   check('abort 立即返回中止序列', result.toServer.length > 0)
   check('中止序列含 10×CAN + 10×BS', hasAbortSequence(Buffer.from(result.toServer)))
   check('中止后会话标记结束', result.done === true)
@@ -471,9 +471,16 @@ async function bridgeSuite() {
     }
   }
 
+  const waitUntil = async (cond, ms = 1000) => {
+    const end = Date.now() + ms
+    while (!cond() && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+  }
+
   {
     const { state, hooks } = makeHooks()
-    const result = zmodemManager.feed('plain', Buffer.from('abc\n'), hooks)
+    const result = await zmodemManager.feed('plain', Buffer.from('abc\n'), hooks)
     check('桥接层普通文本不接管', result.active === false)
     check('桥接层普通文本不额外复制', result.passthrough.length === 0)
     check('桥接层普通文本 handled=false（不进入 N-API 路径）', result.handled === false)
@@ -484,14 +491,14 @@ async function bridgeSuite() {
 
   {
     const { hooks } = makeHooks()
-    const first = zmodemManager.feed('star', Buffer.from('line*'), hooks)
+    const first = await zmodemManager.feed('star', Buffer.from('line*'), hooks)
     check(
       '跨帧星号尾部由桥接层扣留且本帧其余文本照常下发',
       first.handled === true && Buffer.from(first.passthrough).equals(Buffer.from('line')),
       JSON.stringify(Buffer.from(first.passthrough).toString('latin1'))
     )
     check('仅帧尾星号时仍不创建原生会话', zmodemManager.sessions.size === 0)
-    const second = zmodemManager.feed('star', Buffer.from('x'), hooks)
+    const second = await zmodemManager.feed('star', Buffer.from('x'), hooks)
     check(
       '上一帧星号 + 普通文本最终完整还原',
       second.handled === true && Buffer.from(second.passthrough).equals(Buffer.from('*x')),
@@ -502,12 +509,12 @@ async function bridgeSuite() {
 
   {
     const { state, hooks } = makeHooks()
-    const first = zmodemManager.feed('recv', zrqinit(), hooks)
+    const first = await zmodemManager.feed('recv', zrqinit(), hooks)
     check('桥接层握手后接管输出', first.active === true)
     check('桥接层发出一次确认请求', state.confirms.length === 1, String(state.confirms.length))
     check('确认方向为 receive', state.confirms[0]?.direction === 'receive')
     check('桥接层立即回 ZRINIT', state.sent.length > 0)
-    zmodemManager.feed('recv', zrqinit(), hooks)
+    await zmodemManager.feed('recv', zrqinit(), hooks)
     check('重复握手不重复弹确认', state.confirms.length === 1, String(state.confirms.length))
     check(
       '拦截普通按键但不中止',
@@ -515,6 +522,7 @@ async function bridgeSuite() {
         state.states.every((s) => s.phase !== 'canceled')
     )
     zmodemManager.interceptInput('recv', '\x03')
+    await waitUntil(() => state.states.some((s) => s.phase === 'canceled'))
     check('Ctrl-C 触发中止状态', state.states.some((s) => s.phase === 'canceled'))
     check(
       'Ctrl-C 向远端发出 10×CAN + 10×BS',
@@ -526,9 +534,10 @@ async function bridgeSuite() {
 
   {
     const { state, hooks } = makeHooks()
-    zmodemManager.feed('cancel', zrqinit(), hooks)
+    await zmodemManager.feed('cancel', zrqinit(), hooks)
     const request = state.confirms[0]
     zmodemManager.confirm(request.requestId, false)
+    await waitUntil(() => state.states.some((s) => s.phase === 'canceled'))
     check('拒绝确认后进入取消态', state.states.some((s) => s.phase === 'canceled'))
     check('拒绝确认同样发送中止序列', state.sent.some((buf) => hasAbortSequence(buf)))
     zmodemManager.drop('cancel')

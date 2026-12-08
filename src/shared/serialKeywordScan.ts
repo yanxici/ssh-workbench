@@ -8,7 +8,14 @@ export function scanKeywordChunk(
   const hits: Record<string, number> = {}
   for (const keyword of keywords) {
     const from = Math.max(0, tail.length - (keyword.length - 1))
-    const count = combined.slice(from).split(keyword).length - 1
+    let count = 0
+    if (keyword.length > 0) {
+      let at = combined.indexOf(keyword, from)
+      while (at >= 0) {
+        count++
+        at = combined.indexOf(keyword, at + keyword.length)
+      }
+    }
     if (count > 0) hits[keyword] = count
   }
   const keep = Math.max(0, Math.max(0, ...keywords.map((k) => k.length)) - 1)

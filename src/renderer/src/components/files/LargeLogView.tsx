@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -9,9 +9,14 @@ import {
   Play,
   X
 } from 'lucide-react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { useSftpStore } from '@/stores/sftpStore'
 import { formatBytes } from '@/lib/utils'
 import { useI18n } from '@/i18n'
+
+/** 与 leading-5 一致的固定行高；whitespace-pre 不折行，行高恒定，虚拟滚动不会抖 */
+const ROW_H = 20
+const EMPTY: string[] = []
 
 /** 超 32MB 远端文件的只读大日志窗口：只持有 1MB 活动窗口。 */
 export function LargeLogView(): React.JSX.Element | null {
@@ -22,6 +27,18 @@ export function LargeLogView(): React.JSX.Element | null {
   const close = useSftpStore((s) => s.closeLargeLog)
   const download = useSftpStore((s) => s.downloadTo)
 
+  const scrollRef = useRef<HTMLDivElement>(null)
+  /** 用户是否停在底部：追尾只在贴底时跟随，往上翻时不抢滚动条 */
+  const atBottomRef = useRef(true)
+  const lines = log?.lines ?? EMPTY
+
+  const vrow = useVirtualizer({
+    count: lines.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_H,
+    overscan: 20
+  })
+
   useEffect(() => {
     if (!log?.following) return
     const timer = window.setInterval(() => {
@@ -30,8 +47,28 @@ export function LargeLogView(): React.JSX.Element | null {
     return () => window.clearInterval(timer)
   }, [log?.following])
 
+  /*
+   * 滚动锚定放在 layout 阶段：总高度已按新行数渲染、尚未绘制，
+   * 向上加载时按插入行数补偿 scrollTop，阅读位置不跳。
+   */
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || !log) return
+    if (log.lastOp === 'up') {
+      el.scrollTop += log.added * ROW_H
+    } else if (log.lastOp === 'head') {
+      el.scrollTop = 0
+    } else if (log.lastOp === 'open' || log.lastOp === 'tail' || atBottomRef.current) {
+      el.scrollTop = el.scrollHeight
+      atBottomRef.current = true
+    }
+    // 只在内容版本变化时锚定
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [log?.rev])
+
   if (!log) return null
   const name = log.path.slice(log.path.lastIndexOf('/') + 1) || log.path
+  const items = vrow.getVirtualItems()
   return (
     <div className="flex h-full w-full flex-col bg-app" data-large-log-view="">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-edge bg-panel px-3 text-xs">
@@ -47,7 +84,7 @@ export function LargeLogView(): React.JSX.Element | null {
         <button
           type="button"
           className="btn h-6 px-2 text-2xs"
-          disabled={log.loading}
+          disabled={log.loading || log.offset === 0}
           onClick={() => void load('up')}
         >
           <ArrowUpToLine size={11} />
@@ -94,9 +131,29 @@ export function LargeLogView(): React.JSX.Element | null {
           <X size={12} />
         </button>
       </div>
-      <pre className="scroll-thin min-h-0 flex-1 selectable overflow-auto whitespace-pre-wrap break-all bg-app p-3 font-mono text-2xs leading-relaxed text-ink">
-        {log.content}
-      </pre>
+      <div
+        ref={scrollRef}
+        className="scroll-thin selectable min-h-0 flex-1 overflow-auto bg-app py-2 font-mono text-2xs leading-5 text-ink"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < ROW_H * 2
+        }}
+      >
+        <div className="relative min-w-full" style={{ height: vrow.getTotalSize() }}>
+          {items.map((it) => {
+            const line = lines[it.index] ?? ''
+            return (
+              <div
+                key={it.key}
+                className="absolute left-0 top-0 min-w-full whitespace-pre px-3"
+                style={{ height: ROW_H, transform: `translateY(${it.start}px)` }}
+              >
+                {line.endsWith('\r') ? line.slice(0, -1) : line}
+              </div>
+            )
+          })}
+        </div>
+      </div>
     </div>
   )
 }

@@ -27,6 +27,8 @@
     "src/main/native/editorCache.ts",
     "src/main/native/loader.ts",
     "src/main/native/types.ts",
+    "src/main/ssh/textRange.ts",
+    "src/main/tftp/server.ts",
     "src/main/transport/serialPorts.ts",
     "src/main/ssh/textEncoding.ts",
     "src/main/util/proxySockets.ts",

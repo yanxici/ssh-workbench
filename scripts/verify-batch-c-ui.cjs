@@ -45,8 +45,8 @@ checkAbsent(
 check('src/renderer/src/stores/sftpStore.ts', 'LARGE_LOG_WINDOW = 1024 * 1024', '1MB 窗口')
 check(
   'src/renderer/src/stores/sftpStore.ts',
-  '.slice(0, LARGE_LOG_BUFFER_MAX)',
-  '向上加载保留顶部窗口'
+  'while (chars > LARGE_LOG_BUFFER_MAX && n > 1)',
+  '向上加载保留顶部窗口（超上限从尾部裁行）'
 )
 checkAbsent(
   'src/renderer/src/stores/sftpStore.ts',

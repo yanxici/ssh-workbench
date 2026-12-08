@@ -64,6 +64,19 @@ const LARGE_LOG_LIMIT = 32 * 1024 * 1024
 const LARGE_LOG_WINDOW = 1024 * 1024
 const LARGE_LOG_BUFFER_MAX = 8 * 1024 * 1024
 let largeLogTailBusy = false
+let largeLogRev = 0
+
+/*
+ * 向前拼接：窗口边界可能切在行中间，新块的最后一段与旧首行属于同一行。
+ * 只拷贝行指针数组，不再拼出并 slice 数 MB 的连续字符串。
+ */
+function prependLines(head: string[], tail: string[]): string[] {
+  if (tail.length === 0) return head
+  const out = head.slice(0, -1)
+  out.push((head[head.length - 1] ?? '') + tail[0])
+  for (let k = 1; k < tail.length; k += 1) out.push(tail[k])
+  return out
+}
 
 export interface EditorTabMeta {
   sessionId: string
@@ -243,13 +256,24 @@ interface SftpState {
   largeLog: {
     sessionId: string
     path: string
-    content: string
+    /** 按 '\n' 切开的行；末元素可能是不完整的尾行（或空串） */
+    lines: string[]
+    /** 缓冲区字符数（近似字节，用于 8MB 上限） */
+    chars: number
     encoding: TextEncoding
+    /** 窗口起点字节偏移 */
     offset: number
+    /** 窗口终点字节偏移；-1 表示因截断尾部而未知（不再增量追尾） */
+    end: number
     size: number
     mtime: number
     loading: boolean
     following: boolean
+    /** 每次内容变化递增：视图据此做滚动锚定，追尾晚归据此丢弃过期结果 */
+    rev: number
+    lastOp: 'open' | 'head' | 'tail' | 'up' | 'append'
+    /** lastOp 为 up 时插入到原首行之前的行数 */
+    added: number
   } | null
   /** 编辑器文件标签是否在前台；切回终端时编辑器保持挂载，未保存内容不丢 */
   editorTabActive: boolean
@@ -1102,13 +1126,18 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       largeLog: {
         sessionId,
         path,
-        content: range.content,
+        lines: range.content.split('\n'),
+        chars: range.content.length,
         encoding: range.encoding,
         offset: range.offset,
+        end: range.size,
         size: range.size,
         mtime: range.mtime,
         loading: false,
-        following: false
+        following: false,
+        rev: ++largeLogRev,
+        lastOp: 'open',
+        added: 0
       },
       open: false
     })
@@ -1141,25 +1170,54 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
       )
       return
     }
-    set((s) =>
-      s.largeLog &&
-      s.largeLog.sessionId === current.sessionId &&
-      s.largeLog.path === current.path
-        ? {
-            largeLog: {
-              ...s.largeLog,
-              content:
-                mode === 'up'
-                  ? (range.content + s.largeLog.content).slice(0, LARGE_LOG_BUFFER_MAX)
-                  : range.content,
-              offset: range.offset,
-              size: range.size,
-              mtime: range.mtime,
-              loading: false
-            }
+    set((s) => {
+      const cur = s.largeLog
+      if (!cur || cur.sessionId !== current.sessionId || cur.path !== current.path) return s
+      const incoming = range.content.split('\n')
+      if (mode === 'up') {
+        const merged = prependLines(incoming, cur.lines)
+        let chars = range.content.length + cur.chars
+        let end = cur.end
+        let n = merged.length
+        // 超上限从尾部丢行：读者正在往上翻，尾部离视口最远
+        while (chars > LARGE_LOG_BUFFER_MAX && n > 1) {
+          n -= 1
+          chars -= merged[n].length + 1
+          end = -1
+        }
+        if (n < merged.length) merged.length = n
+        return {
+          largeLog: {
+            ...cur,
+            lines: merged,
+            chars,
+            end,
+            offset: range.offset,
+            size: range.size,
+            mtime: range.mtime,
+            loading: false,
+            rev: ++largeLogRev,
+            lastOp: 'up',
+            added: Math.max(0, incoming.length - 1)
           }
-        : s
-    )
+        }
+      }
+      return {
+        largeLog: {
+          ...cur,
+          lines: incoming,
+          chars: range.content.length,
+          end: Math.min(range.size, offset + length),
+          offset: range.offset,
+          size: range.size,
+          mtime: range.mtime,
+          loading: false,
+          rev: ++largeLogRev,
+          lastOp: mode,
+          added: 0
+        }
+      }
+    })
   },
 
   appendLargeLogTail: async () => {
@@ -1171,27 +1229,67 @@ export const useSftpStore = create<SftpState>()((set, get) => ({
         silent: true
       })
       if (!st || (st.size === current.size && st.mtime === current.mtime)) return
-      const start = Math.max(0, st.size - LARGE_LOG_WINDOW)
+      /*
+       * 增量追尾：窗口已贴着 EOF 且文件只是变长时，只读新增字节并接到尾行上，
+       * 不再每 1.5s 重读 1MB 再整体替换。截断/改写/增量过大/逼近上限时退回整窗重读。
+       */
+      const grow = st.size - current.size
+      const incremental =
+        current.end === current.size &&
+        grow > 0 &&
+        grow <= LARGE_LOG_WINDOW &&
+        current.chars + grow <= LARGE_LOG_BUFFER_MAX
+      const start = incremental ? current.size : Math.max(0, st.size - LARGE_LOG_WINDOW)
+      const length = incremental ? grow : LARGE_LOG_WINDOW
       const range = await call(
-        window.api.sftp.readRange(current.sessionId, current.path, start, LARGE_LOG_WINDOW),
+        window.api.sftp.readRange(current.sessionId, current.path, start, length),
         { silent: true }
       )
       if (!range) return
-      set((s) =>
-        s.largeLog &&
-        s.largeLog.sessionId === current.sessionId &&
-        s.largeLog.path === current.path
-          ? {
-              largeLog: {
-                ...s.largeLog,
-                content: range.content,
-                offset: range.offset,
-                size: range.size,
-                mtime: range.mtime
-              }
+      set((s) => {
+        const cur = s.largeLog
+        // 期间用户跳了头部/向上加载：rev 变了，这次追尾结果作废
+        if (
+          !cur ||
+          cur.sessionId !== current.sessionId ||
+          cur.path !== current.path ||
+          cur.rev !== current.rev ||
+          cur.loading
+        ) {
+          return s
+        }
+        const end = Math.min(range.size, start + length)
+        if (incremental) {
+          if (!range.content) return { largeLog: { ...cur, size: range.size, mtime: range.mtime } }
+          return {
+            largeLog: {
+              ...cur,
+              lines: prependLines(cur.lines, range.content.split('\n')),
+              chars: cur.chars + range.content.length,
+              end,
+              size: range.size,
+              mtime: range.mtime,
+              rev: ++largeLogRev,
+              lastOp: 'append',
+              added: 0
             }
-          : s
-      )
+          }
+        }
+        return {
+          largeLog: {
+            ...cur,
+            lines: range.content.split('\n'),
+            chars: range.content.length,
+            offset: range.offset,
+            end,
+            size: range.size,
+            mtime: range.mtime,
+            rev: ++largeLogRev,
+            lastOp: 'append',
+            added: 0
+          }
+        }
+      })
     } finally {
       largeLogTailBusy = false
     }

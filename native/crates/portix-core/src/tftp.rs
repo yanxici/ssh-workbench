@@ -1,8 +1,4 @@
-//! TFTP 数据面：先落纯 Rust 协议核心，napi 绑定在后续阶段接入。
-//!
-//! 本阶段 Tier 2 的 TFTP 仍走原 JS 实现（见交付报告），这里保留
-//! 编解码与块大小协商的纯函数，方便下一阶段接入 `tokio::net::UdpSocket`
-//! 时直接复用，不用再从 TS 里反推协议细节。
+//! TFTP 协议包的纯函数。
 
 pub const OP_RRQ: u16 = 1;
 pub const OP_WRQ: u16 = 2;
@@ -17,28 +13,39 @@ pub const MIN_BLOCK_SIZE: u16 = 8;
 
 pub struct Rrq {
     pub filename: String,
+    pub mode: String,
     pub options: Vec<(String, String)>,
 }
 
+fn latin1_encode(text: &str) -> Vec<u8> {
+    // Node 的 Buffer latin1 编码保留低 8 位。现场 Rommon / U-Boot 依赖
+    // 现有 TFTP 的逐字节语义，所以这里不能改成 UTF-8。
+    text.chars().map(|ch| (ch as u32 & 0xff) as u8).collect()
+}
+
+fn latin1_decode(bytes: &[u8]) -> String {
+    bytes.iter().map(|&byte| byte as char).collect()
+}
+
 pub fn parse_rrq(payload: &[u8]) -> Option<Rrq> {
-    let text = String::from_utf8_lossy(payload);
+    let text = latin1_decode(payload);
     let mut parts = text.split('\0');
     let filename = parts.next()?.to_string();
-    let mode = parts.next()?.to_ascii_lowercase();
-    if filename.is_empty() || mode.is_empty() {
+    let mode = parts.next()?.to_lowercase();
+    if parts.clone().next().is_none() || filename.is_empty() {
         return None;
     }
     let rest: Vec<&str> = parts.collect();
     let mut options = Vec::new();
     let mut idx = 0usize;
     while idx + 1 < rest.len() {
-        let key = rest[idx].to_ascii_lowercase();
+        let key = rest[idx].to_lowercase();
         if !key.is_empty() {
             options.push((key, rest[idx + 1].to_string()));
         }
         idx += 2;
     }
-    Some(Rrq { filename, options })
+    Some(Rrq { filename, mode, options })
 }
 
 pub fn clamp_block_size(raw: Option<&str>) -> u16 {
@@ -51,7 +58,7 @@ pub fn error_packet(code: u16, message: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + message.len());
     out.extend_from_slice(&OP_ERROR.to_be_bytes());
     out.extend_from_slice(&code.to_be_bytes());
-    out.extend_from_slice(message.as_bytes());
+    out.extend_from_slice(&latin1_encode(message));
     out.push(0);
     out
 }
@@ -68,9 +75,9 @@ pub fn oack_packet(options: &[(String, String)]) -> Vec<u8> {
     let mut out = Vec::with_capacity(2 + options.len() * 16);
     out.extend_from_slice(&OP_OACK.to_be_bytes());
     for (key, value) in options {
-        out.extend_from_slice(key.as_bytes());
+        out.extend_from_slice(&latin1_encode(key));
         out.push(0);
-        out.extend_from_slice(value.as_bytes());
+        out.extend_from_slice(&latin1_encode(value));
         out.push(0);
     }
     out

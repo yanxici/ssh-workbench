@@ -262,6 +262,21 @@ async function main() {
     check('cast 不受 log 截断影响', /after-log-limit/.test(castText2), JSON.stringify(castText2.slice(-120)))
   }
 
+  /* 10. 老格式回放拒绝超过 64MB 的文件 */
+  {
+    const large = path.join(M.sessionLogDir(), 'J区-超大.log')
+    fs.mkdirSync(M.sessionLogDir(), { recursive: true })
+    fs.writeFileSync(large, '')
+    fs.truncateSync(large, 64 * 1024 * 1024 + 1)
+    let message = ''
+    try {
+      await M.readSessionLog(large)
+    } catch (err) {
+      message = err.message
+    }
+    check('超过 64MB 的老日志返回专用错误', message.includes('LEGACY_LOG_TOO_LARGE'), message)
+  }
+
   fs.rmSync(userData, { recursive: true, force: true })
   fs.rmSync(bundle, { force: true })
   fs.rmSync(stub, { force: true })

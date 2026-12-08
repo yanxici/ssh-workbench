@@ -162,7 +162,8 @@ const NEEDS_TSC = new Set([
   'verify-parse.cjs',
   'verify-proxy.cjs',
   'verify-report.cjs',
-  'verify-socks5.cjs'
+  'verify-socks5.cjs',
+  'verify-text-range.cjs'
 ])
 
 /** --changed 模式下始终必跑的超快核心静态守卫（总耗时 < 1.5s） */

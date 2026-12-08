@@ -38,8 +38,8 @@ function main() {
 
   /* ---- 1. 强制刷新必须绕过 30s 新鲜期 ---- */
   check(
-    'TreeLevel 命中新鲜缓存时仍区分 forceRefresh',
-    /if \(fresh && !forceRefresh\)/.test(tree)
+    'SessionFileTree 命中新鲜缓存时仍区分强制刷新',
+    /if \(fresh && !(?:forceRefresh|force)\)/.test(tree)
   )
   check(
     '不再有无条件 \'if (fresh) return\' 的早退',
@@ -50,7 +50,11 @@ function main() {
   check('SessionFileTree 刷新按钮会转', /RefreshCw size=\{12\} className=\{cn\(loadingLevels > 0 && 'animate-spin'\)\}/.test(tree))
   check('SessionFileTree 刷新按钮加载中禁用', /disabled=\{loadingLevels > 0\}/.test(tree))
   check('SessionFileTree 用计数而非布尔跟踪在途层级', /setLoadingLevels\(\(n\) => Math\.max\(0, n \+ \(busy \? 1 : -1\)\)\)/.test(tree))
-  check('TreeLevel 把 busy 回报给上层', /onBusyRef\.current\(true\)/.test(tree) && /onBusyRef\.current\(false\)/.test(tree))
+  check(
+    'SessionFileTree 加载起止对称维护 busy 计数',
+    /(?:onBusyRef\.current|bumpBusy)\(true\)/.test(tree) &&
+      /(?:onBusyRef\.current|bumpBusy)\(false\)/.test(tree)
+  )
 
   check('FileExplorer 刷新按钮会转', /RefreshCw size=\{13\} className=\{cn\(loading && 'animate-spin'\)\}/.test(explorer))
   check('FileExplorer 刷新按钮加载中禁用', /title=\{loading \? (?:t\('files\.ui\.refreshing'\)|'正在刷新…') : (?:t\('files\.ui\.refreshDir'\)|'刷新当前目录')\}[\s\S]{0,80}disabled=\{loading\}/.test(explorer))

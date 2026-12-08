@@ -73,20 +73,81 @@ export function shouldMarkUnread(input: UnreadInput): boolean {
 }
 
 /*
- * 剥掉 CSI / OSC / 两字节 ESC 序列与字符集切换，再看还剩不剩可见字符。
- * 这里的正则**必须**写进控制字符本身 —— 要匹配的就是 ESC / BEL，
- * 写成字符类简写就认不出它们了。
+ * 单遍扫描：跳过 CSI / OSC / DCS / PM / APC / 两三字节 ESC 序列，遇到第一个可见字符立即返回。
+ * 为什么不用正则链：后台标签每帧都要过一次，原来 5 次 replace 每次都复制整段字符串，
+ * TUI 全屏重绘时几十 KB 的帧会被白白拷贝 5 遍；这里零分配，且多数输出在前几个字符就命中。
+ * 未收尾的序列（ESC [ 到串尾、孤立的尾部 ESC）视为控制符：分片切在序列中间很常见，
+ * 把半截参数当成可见文本会造成误报。
  */
-/* eslint-disable no-control-regex -- 见上：要匹配的就是 ESC(0x1B) 与 BEL(0x07) */
 function hasVisibleText(data: string): boolean {
-  if (!data) return false
-  const stripped = data
-    // OSC：ESC ] ...（BEL 或 ST 收尾）
-    .replace(/\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g, '')
-    // CSI：ESC [ 参数 中间字节 终止字节
-    .replace(/\u001B\[[0-9;?]*[ -/]*[@-~]/g, '')
-    // 其余两字节转义（含 ESC ( B 这类字符集指定）
-    .replace(/\u001B[()#][0-9A-Za-z]/g, '')
-    .replace(/\u001B[@-Z\\-_]/g, '')
-  return stripped.replace(/[\s\u0000-\u001F\u007F]/g, '').length > 0
+  const n = data.length
+  let i = 0
+  while (i < n) {
+    const c = data.charCodeAt(i)
+    if (c !== 0x1b) {
+      if (c > 0x20 && c !== 0x7f && !isUnicodeSpace(c)) return true
+      i++
+      continue
+    }
+    if (i + 1 >= n) return false
+    const k = data.charCodeAt(i + 1)
+    if (k === 0x5b) {
+      // CSI：参数/中间字节直到 0x40..0x7e 终止字节
+      i += 2
+      while (i < n) {
+        const t = data.charCodeAt(i++)
+        if (t >= 0x40 && t <= 0x7e) break
+      }
+      continue
+    }
+    if (k === 0x5d || k === 0x50 || k === 0x5e || k === 0x5f) {
+      // OSC / DCS / PM / APC：BEL 或 ST(ESC \) 收尾
+      i += 2
+      while (i < n) {
+        const t = data.charCodeAt(i)
+        if (t === 0x07) {
+          i++
+          break
+        }
+        if (t === 0x1b && i + 1 < n && data.charCodeAt(i + 1) === 0x5c) {
+          i += 2
+          break
+        }
+        i++
+      }
+      continue
+    }
+    // ESC + 中间字节 + 末字节，例如 ESC ( B 字符集指定
+    if (k >= 0x20 && k <= 0x2f) {
+      i += 3
+      continue
+    }
+    // 两字节转义：ESC 7 / ESC M / ESC = 等
+    if (k >= 0x30 && k <= 0x7e) {
+      i += 2
+      continue
+    }
+    // 非法转义：只丢掉 ESC，后面的字符照常判定（与旧正则剥掉控制符后的语义一致）
+    i++
+  }
+  return false
+}
+
+/*
+ * 旧实现用 \s 剥空白，包含 NBSP / 全角空格 / BOM 等。只在 >= 0x80 时才查，
+ * ASCII 快路径不受影响，同时不放宽「纯空白不点亮」的语义。
+ */
+function isUnicodeSpace(c: number): boolean {
+  if (c < 0x80) return false
+  return (
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000 ||
+    c === 0xfeff
+  )
 }

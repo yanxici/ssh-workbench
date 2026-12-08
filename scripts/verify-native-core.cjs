@@ -2218,7 +2218,7 @@ async function zmodemNativeTransfer(size, onSample) {
   let sendDone = false
   let error = null
 
-  const drainReceiver = (first) => {
+  const drainReceiver = async (first) => {
     const pending = [first]
     while (pending.length > 0) {
       const result = pending.shift()
@@ -2227,16 +2227,16 @@ async function zmodemNativeTransfer(size, onSample) {
       if (result.done) receiveDone = true
       for (const write of result.fileWrites) {
         received.push(Buffer.from(write.data))
-        pending.push(receiver.fileWritten(write.data.length))
+        pending.push(await receiver.fileWritten(write.data.length))
       }
       for (const event of result.events) {
-        if (event.kind === 'offer') pending.push(receiver.acceptReceive(0))
+        if (event.kind === 'offer') pending.push(await receiver.acceptReceive(0))
         if (event.kind === 'session_completed') receiveDone = true
       }
     }
   }
 
-  const drainSender = (first) => {
+  const drainSender = async (first) => {
     const pending = [first]
     while (pending.length > 0) {
       const result = pending.shift()
@@ -2246,19 +2246,19 @@ async function zmodemNativeTransfer(size, onSample) {
       if (result.readRequest) {
         const offset = result.readRequest.offset
         const end = Math.min(offset + result.readRequest.maxLen, data.length)
-        pending.push(sender.submitFile(Buffer.from(data.subarray(offset, end))))
+        pending.push(await sender.submitFile(Buffer.from(data.subarray(offset, end))))
       }
     }
   }
 
-  drainReceiver(
-    receiver.feed(Buffer.from(Zmodem.Header.build('ZRQINIT', [0, 0, 0, 0]).to_hex()))
+  await drainReceiver(
+    await receiver.feed(Buffer.from(Zmodem.Header.build('ZRQINIT', [0, 0, 0, 0]).to_hex()))
   )
   const zrinit = toSender.shift()
   if (!zrinit) throw new Error('ZMODEM 基准：接收端未返回 ZRINIT')
-  drainSender(sender.feed(zrinit))
-  drainSender(
-    sender.startSend([
+  await drainSender(await sender.feed(zrinit))
+  await drainSender(
+    await sender.startSend([
       { name: 'bench-20mb.bin', size, mtime: 1_700_000_000, mode: 0o100_644 }
     ])
   )
@@ -2270,12 +2270,12 @@ async function zmodemNativeTransfer(size, onSample) {
     let moved = false
     const inbound = toReceiver.shift()
     if (inbound) {
-      drainReceiver(receiver.feed(inbound))
+      await drainReceiver(await receiver.feed(inbound))
       moved = true
     }
     const outbound = toSender.shift()
     if (outbound) {
-      drainSender(sender.feed(outbound))
+      await drainSender(await sender.feed(outbound))
       moved = true
     }
     if (error) break
@@ -2283,8 +2283,8 @@ async function zmodemNativeTransfer(size, onSample) {
     if (!moved) {
       idle += 1
       if (idle > 3) {
-        drainSender(sender.timeout())
-        drainReceiver(receiver.timeout())
+        await drainSender(await sender.timeout())
+        await drainReceiver(await receiver.timeout())
       }
       if (idle > 40) {
         error = error || 'ZMODEM 基准：空闲后仍未结束'

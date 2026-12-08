@@ -86,7 +86,7 @@ async function receiveFromPeer({
   }
 
   const zrq = Zmodem.Header.build('ZRQINIT', [0, 0, 0, 0])
-  const first = session.feed(Buffer.from(zrq.to_hex()))
+  const first = await session.feed(Buffer.from(zrq.to_hex()))
   if (first.direction !== 'receive') throw new Error(`expected receive, got ${first.direction}`)
   const zrinit = Zmodem.Header.parse_hex(Array.from(first.toServer))
 
@@ -140,19 +140,19 @@ async function receiveFromPeer({
       })
   }
 
-  const handleEvents = (events) => {
+  const handleEvents = async (events) => {
     for (const event of events) {
       state.events.push(event)
       if (event.kind === 'offer') {
         state.offers.push(event.file)
         if (!accept) {
-          const skip = session.skipReceive()
+          const skip = await session.skipReceive()
           if (skip.toServer.length > 0) toPeer.push(skip.toServer)
           continue
         }
         const offset = onOffer ? onOffer(event.file, offerIndex) : 0
         state.currentOffset = offset
-        const accepted = session.acceptReceive(offset)
+        const accepted = await session.acceptReceive(offset)
         if (accepted.toServer.length > 0) toPeer.push(accepted.toServer)
         debug('accepted offer', event.file.name, 'offset', offset, 'wire', accepted.toServer.length)
         state.writeIndex = offerIndex
@@ -171,7 +171,7 @@ async function receiveFromPeer({
       if (process.env.ZM_DEBUG === '2') {
         debug('rust.hex', Buffer.from(input.slice(0, 24)).toString('hex'))
       }
-      const result = session.feed(Buffer.from(input))
+      const result = await session.feed(Buffer.from(input))
       debug('rust.result', result.direction, result.events.map((event) => event.kind), 'wire', result.toServer.length)
       moved = true
       if (result.direction) state.direction = result.direction
@@ -181,11 +181,11 @@ async function receiveFromPeer({
       while (pending.length > 0) {
         const current = pending.shift()
         if (current.toServer.length > 0) toPeer.push(current.toServer)
-        handleEvents(current.events)
+        await handleEvents(current.events)
         for (const write of current.fileWrites) {
           state.writeOffsets.push(write.offset)
           received[state.writeIndex].push(Buffer.from(write.data))
-          pending.push(session.fileWritten(write.data.length))
+          pending.push(await session.fileWritten(write.data.length))
         }
         if (current.done) state.done = true
       }
@@ -263,7 +263,7 @@ async function sendToPeer({ files, chunk = 1024, native = loadNative() }) {
   }
 
   const zrinit = Zmodem.Header.build('ZRINIT', ['CANFDX', 'CANOVIO', 'CANBRK', 'CANFC32'])
-  const first = session.feed(Buffer.from(zrinit.to_hex()))
+  const first = await session.feed(Buffer.from(zrinit.to_hex()))
   if (first.direction !== 'send') throw new Error(`expected send, got ${first.direction}`)
   if (first.toServer.length > 0) toPeer.push(first.toServer)
 
@@ -297,7 +297,7 @@ async function sendToPeer({ files, chunk = 1024, native = loadNative() }) {
     return file.data.subarray(offset, end)
   }
 
-  const start = session.startSend(
+  const start = await session.startSend(
     files.map((file) => ({
       name: file.name,
       size: file.data.length,
@@ -307,18 +307,18 @@ async function sendToPeer({ files, chunk = 1024, native = loadNative() }) {
   )
   if (start.toServer.length > 0) toPeer.push(start.toServer)
   let result = start
-  const drainRead = (from) => {
+  const drainRead = async (from) => {
     result = from
     while (result.readRequest) {
       const request = result.readRequest
       debug('read request', request.offset, request.maxLen, 'peerFile', peerFile)
-      const next = session.submitFile(takeData(request.offset, request.maxLen))
+      const next = await session.submitFile(takeData(request.offset, request.maxLen))
       if (next.toServer.length > 0) toPeer.push(next.toServer)
       state.events.push(...next.events)
       result = next
     }
   }
-  drainRead(start)
+  await drainRead(start)
 
   let guard = 0
   let idle = 0
@@ -336,12 +336,12 @@ async function sendToPeer({ files, chunk = 1024, native = loadNative() }) {
     }
     if (toRust.length > 0) {
       const input = toRust.take()
-      const fres = session.feed(Buffer.from(input))
+      const fres = await session.feed(Buffer.from(input))
       state.direction = fres.direction ?? state.direction
       if (fres.error) state.error = fres.error
       state.events.push(...fres.events)
       if (fres.toServer.length > 0) toPeer.push(fres.toServer)
-      drainRead({ ...fres })
+      await drainRead({ ...fres })
       if (fres.done) state.done = true
       moved = true
     }
@@ -350,7 +350,7 @@ async function sendToPeer({ files, chunk = 1024, native = loadNative() }) {
       idle += 1
       // 对端（zmodem.js）收到末尾 ZCRCW 不回 ACK，按桥接层看门狗的方式推进。
       if (idle > 1 && !state.done) {
-        const tick = session.timeout()
+        const tick = await session.timeout()
         if (tick.toServer.length > 0) {
           toPeer.push(tick.toServer)
           state.timeouts = (state.timeouts ?? 0) + 1
