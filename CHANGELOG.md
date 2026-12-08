@@ -5,6 +5,19 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.4] - 2026-12-08
+
+<!-- release-notes:start -->
+- **导入连接与常用命令新增「覆盖全部」模式。** 过去导入备份只能追加或合并，换电脑同步或想把旧列表整体替换掉时，还得手动清空再导入。现在导入连接备份和常用命令时都可以按需选择「合并」或「覆盖全部」；选择全量覆盖前会明确提示将清空多少条现有记录并要求二次确认，连接覆盖会同步清理旧凭据，写入中途失败也会自动保留原有数据，避免误删或半途损坏。
+- **常用命令悬停预览增加 300 毫秒延迟，划过不再晃眼。** 右侧命令栏卡片密集，鼠标从命令栏划向终端时不再一碰就弹出浮层遮挡画面；停留在卡片上满 300 毫秒后才显示完整命令与使用次数，快速划过、点击、拖拽、右键或切走窗口都会立刻收起。同时在终端持续刷日志时也不会误打断命令预览，边看日志边找命令更顺手。
+<!-- release-notes:end -->
+
+### Added & Fixed
+
+- **Selectable import replacement modes** (`src/main/store/{connTransfer,externalImport,vault,repository}.ts`, `src/main/store/repo/{commands,connections}.ts`, `src/main/ipc/{commands,connections}.ts`, `src/preload/index.ts`, `src/shared/{ipcContract,types}.ts`, `src/renderer/src/components/connections/ConnTransferDialog.tsx`, `src/renderer/src/components/commands/{CommandImportDialog,CommandPanel}.tsx`, `src/renderer/src/stores/commandStore.ts`, `src/renderer/src/i18n/locales/{commands,connections}.ts`, `scripts/verify-{conn-transfer,repository-split}.cjs`): Add `replace` import mode alongside merge modes for connection backups and command JSON imports, with destructive-action warning copy, confirmation dialog, credential cleanup, and rollback protection when secret persistence fails.
+- **Command wall tooltip 300 ms hover delay & scroll isolation** (`src/renderer/src/components/commands/{CommandCard,CommandCardTip}.tsx`, `scripts/perf-command-wall.cjs`): Delay `CommandCardTip` display by 300 ms on hover, measure anchor geometry at show time, switch tooltip positioning to `useLayoutEffect`, clean up timers/listeners on mouse leave, pointer down, context menu, drag, resize, blur, and unmount, and filter capture-phase `scroll` events to card ancestors / `document` / `window` so live terminal log scrolling does not dismiss the tooltip.
+- **Release mirror housekeeping** (`scripts/sync-gitee-release.ps1`): Keep only the latest 3 releases on Gitee after syncing a new release.
+
 ## [2.7.3] - 2026-12-06
 
 <!-- release-notes:start -->
