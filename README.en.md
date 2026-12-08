@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.7.4 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.7.5 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.7.4** · [Changelog](./CHANGELOG.md)
+Current: **v2.7.5** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -81,9 +81,9 @@ Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.7.4.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.7.4-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.7.4-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.7.5.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.7.5-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.7.5-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
 
@@ -91,6 +91,13 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.7.5 · 2026-12-09
+
+- **Smooth browsing for huge logs and directories:** remote log files of tens or hundreds of megabytes and remote directories with thousands of entries no longer freeze the UI. Loading upwards keeps your reading position, live tail fetches only new content without hijacking the scrollbar, and arrow keys move smoothly while keeping keyboard focus.
+- **Lighter background output, error records, and file transfer:** background tabs use less CPU and power while streaming, very long error text no longer slows the UI, large terminal transfers keep the interface responsive, and paging through big Chinese (GBK / GB18030) logs is faster and steadier across page boundaries.
+- **No more frozen playback for oversized legacy recordings:** opening a legacy session log above 64 MB shows a clear message and suggests switching to the new format, while regular legacy logs now load in batches so the replay window stays responsive.
+
 
 ### v2.7.4 · 2026-12-08
 

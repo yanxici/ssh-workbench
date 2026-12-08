@@ -5,6 +5,27 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.5] - 2026-12-09
+
+<!-- release-notes:start -->
+- **大日志与大目录浏览更顺滑。** 打开几十上百 MB 的远程日志文件、或展开包含几千上万项的远程目录时不再卡顿；向上翻页会保持当前阅读位置，实时追尾只拉取新增的那部分内容，也不会抢走你正在拖动的滚动条；键盘方向键可以在大目录里顺畅上下移动，焦点不会因为列表滚动而跑掉。
+- **后台刷屏、报错记录与文件传输更轻快。** 后台标签页持续刷屏时更省电也更省资源；遇到超长报错信息不再拖慢界面；终端收发大文件时界面始终保持响应不卡顿；翻看大型中文（GBK / GB18030）日志时，跨页的中文能顺畅接上，上下翻页更快更稳。
+- **旧格式超大录屏回放防卡死。** 打开超过 64MB 的旧格式会话日志时，会给出明确提示并建议改用新格式；常规大小的旧日志也改为分批载入，回放窗口不再长时间无响应。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **A1 GB18030 native alignment**: page-start alignment for GB18030 now runs in Rust (`portix-core::text_range`, four-state `GbPending` backward matcher) exposed as `gb_pending_bytes` / `gb_pending_block`. `textRange.ts` keeps the JS traversal as a fallback and only round-trips the four-state vector when the native binding is present.
+- **A2 TFTP native bridge & latin1 parity**: `tftp_parse_rrq` / `tftp_clamp_block_size` / `tftp_data_packet` / `tftp_error_packet` / `tftp_oack_packet` bindings parse and build packets natively first with a JS fallback. The Rust side encodes and decodes as latin1 (low 8 bits) instead of `from_utf8_lossy` / `as_bytes`, so non-ASCII option and filename bytes keep the exact byte semantics the existing `Buffer`-latin1 path had.
+- **A3 ZMODEM AsyncTask + per-session serialization**: the gzip pump decode moved to a libuv-threadpool `AsyncTask`, so `feed` / `timeout` / `flushPending` are now async. `zmodemBridge.ts` adds a per-session `commandQueue` that serializes native calls and a `draining` flag so inbound chunks queue while a flush is in flight, instead of being interleaved into the same native handle.
+- **A4 ShellFS ls parsing micro-opt**: `parseLsOutput` walks the listing with `indexOf('\n')` instead of `split('\n')` and reuses the trailing-trimmed line when slicing the name field, so each line is no longer scanned twice by a full-length regex replace.
+- **B1 errorLog clip-before-redact**: error detail is now clipped before redaction, so a private key or `password=` value that spans the truncation boundary can no longer survive as a half-redacted prefix; `clip()` also counts its own suffix against the budget instead of overshooting the column limit.
+- **B2 single-pass tabUnread scanner**: `hasVisibleText` replaces a chain of five full-string `replace` passes with one zero-allocation scan over CSI / OSC / DCS / PM / APC and two-byte escapes. Unterminated sequences at a chunk boundary count as control-only (no false unread marks), and Unicode whitespace is only inspected above 0x80 so the ASCII fast path stays untouched.
+- **B3 virtualized LargeLogView & line-buffered sftpStore**: the large-log window is now line-buffered (`lines` + `chars`) instead of one giant string, prepends by copying line pointers rather than concatenating and slicing megabytes, and tracks its own window end. `rev` / `lastOp` / `added` drive scroll anchoring in the view and let a late tail-poll result be discarded as stale.
+- **B4 virtualized FileExplorer & flattened SessionFileTree**: both trees drop the 300-row `LIMIT` + "show all" truncation in favour of `@tanstack/react-virtual` with `measureElement` row heights. The focused row is force-rendered through a custom range extractor, so keyboard navigation keeps its DOM focus when the row scrolls out of the viewport.
+- **B5 64MB legacy log cap + chunked async parsing**: `readSessionLog` rejects legacy recordings above 64 MB with a dedicated `LEGACY_LOG_TOO_LARGE` marker, and `LogPlayerDialog` surfaces that as actionable guidance (switch to the new recording format) instead of a generic read failure. Remaining legacy logs are parsed in 5000-line batches with a `generation` guard, so unmount or switching logs cancels the pending batch and a parse error can no longer resolve as success.
+- **B6 serialKeywordScan / sessionDataBus / highlightRuntime micro-opts**: keyword counting uses `indexOf` scanning instead of `split()`; the session data queue uses a head cursor with amortized compaction instead of `shift()` per frame; decoration trimming drops the whole excess with one `splice` instead of repeated `shift()`.
+
 ## [2.7.4] - 2026-12-08
 
 <!-- release-notes:start -->
