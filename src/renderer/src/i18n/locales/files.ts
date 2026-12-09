@@ -46,7 +46,6 @@ export const zhFiles = {
   'files.ui.readDirFailed': '读取目录失败',
   'files.ui.readFailed': '读取失败',
   'files.ui.readRowFailed': '读取失败：{error}',
-  'files.ui.expandMore': '还有 {count} 项，点击展开全部',
   'files.ui.openingFile': '正在打开 {name}…',
 
   'files.ui.err.mkdir': '新建文件夹失败',
@@ -322,7 +321,6 @@ export const enFiles: Record<keyof typeof zhFiles, string> = {
   'files.ui.readDirFailed': 'Failed to read directory',
   'files.ui.readFailed': 'Read failed',
   'files.ui.readRowFailed': 'Failed to read: {error}',
-  'files.ui.expandMore': '{count} more item(s) — click to show all',
   'files.ui.openingFile': 'Opening {name}…',
 
   'files.ui.err.mkdir': 'Failed to create folder',

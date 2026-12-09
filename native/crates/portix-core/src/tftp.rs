@@ -48,10 +48,49 @@ pub fn parse_rrq(payload: &[u8]) -> Option<Rrq> {
     Some(Rrq { filename, mode, options })
 }
 
+/// 与 JS 侧 `Number.parseInt(raw, 10)` 逐位对齐：跳过前导空白，可选正负号，
+/// 读到第一个非数字字符为止；没有任何数字才算解析失败。
+///
+/// 不能直接用 `str::parse::<u32>()`：那是「整串必须都是数字」，于是 `"4.9"`、
+/// `"-5"`、`"99999999999"` 全部解析失败落到 DEFAULT_BLOCK_SIZE(512)；
+/// 而 JS 的 parseInt 分别给出 4 / -5 / 99999999999，再夹到 8 / 8 / 1468。
+/// 现场 Rommon 与 U-Boot 的 blksize 选项五花八门，同一份 RRQ 在两套实现下
+/// 协商出不同块大小，会让「回退到 JS」变成一次真实的行为变化。
 pub fn clamp_block_size(raw: Option<&str>) -> u16 {
-    raw.and_then(|value| value.parse::<u32>().ok())
-        .map(|n| n.clamp(MIN_BLOCK_SIZE as u32, MAX_BLOCK_SIZE as u32) as u16)
+    raw.and_then(parse_int_prefix)
+        .map(|n| n.clamp(MIN_BLOCK_SIZE as i64, MAX_BLOCK_SIZE as i64) as u16)
         .unwrap_or(DEFAULT_BLOCK_SIZE)
+}
+
+/// parseInt 的十进制前缀解析：溢出时饱和到 i64 边界（随后一律被夹到块大小范围）。
+fn parse_int_prefix(text: &str) -> Option<i64> {
+    let mut chars = text.chars().peekable();
+    while matches!(chars.peek(), Some(c) if c.is_whitespace()) {
+        chars.next();
+    }
+    let negative = match chars.peek() {
+        Some('-') => {
+            chars.next();
+            true
+        }
+        Some('+') => {
+            chars.next();
+            false
+        }
+        _ => false,
+    };
+    let mut value: i64 = 0;
+    let mut digits = 0usize;
+    while let Some(&ch) = chars.peek() {
+        let Some(digit) = ch.to_digit(10) else { break };
+        chars.next();
+        digits += 1;
+        value = value.saturating_mul(10).saturating_add(digit as i64);
+    }
+    if digits == 0 {
+        return None;
+    }
+    Some(if negative { value.saturating_neg() } else { value })
 }
 
 pub fn error_packet(code: u16, message: &str) -> Vec<u8> {
@@ -103,6 +142,18 @@ mod tests {
         assert_eq!(clamp_block_size(Some("4")), MIN_BLOCK_SIZE);
         assert_eq!(clamp_block_size(Some("9000")), MAX_BLOCK_SIZE);
         assert_eq!(clamp_block_size(None), DEFAULT_BLOCK_SIZE);
+    }
+
+    #[test]
+    fn clamps_like_parse_int() {
+        // 这四种在旧实现里全部落到 512，与 JS 的 parseInt 不一致
+        assert_eq!(clamp_block_size(Some("-5")), MIN_BLOCK_SIZE);
+        assert_eq!(clamp_block_size(Some("4.9")), MIN_BLOCK_SIZE);
+        assert_eq!(clamp_block_size(Some("99999999999")), MAX_BLOCK_SIZE);
+        assert_eq!(clamp_block_size(Some("  1468abc")), MAX_BLOCK_SIZE);
+        assert_eq!(clamp_block_size(Some("+1024")), 1024);
+        assert_eq!(clamp_block_size(Some("s512")), DEFAULT_BLOCK_SIZE);
+        assert_eq!(clamp_block_size(Some("")), DEFAULT_BLOCK_SIZE);
     }
 }
 

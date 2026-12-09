@@ -87,11 +87,6 @@ impl GbPending {
         None
     }
 
-    pub fn push_block_backward_with_file_start(&mut self, block: &[u8]) -> Option<u8> {
-        let _ = self.push_block_backward(block);
-        Some(self.states[0])
-    }
-
     pub fn states(&self) -> [u8; 4] {
         self.states
     }

@@ -94,16 +94,10 @@ export function gbPendingBytesNative(bytes: Buffer, begin: number): NativeGbPend
   )
 }
 
-export function gbPendingBlockNative(
-  states: Buffer,
-  block: Buffer,
-  fileStart = false
-): NativeGbPendingResult | null {
+export function gbPendingBlockNative(states: Buffer, block: Buffer): NativeGbPendingResult | null {
   return withNative(
     (native) =>
-      typeof native.gbPendingBlock === 'function'
-        ? native.gbPendingBlock(states, block, fileStart)
-        : null,
+      typeof native.gbPendingBlock === 'function' ? native.gbPendingBlock(states, block) : null,
     () => null
   )
 }

@@ -229,7 +229,16 @@ async function main() {
   for (const [name, payload] of rrqCases) {
     compare(`RRQ ${name}`, () => normalizeRrq(tftp.parseRrq(payload)))
   }
-  for (const raw of [undefined, '', 'bad', '4', '8', '512', '1468', '9000']) {
+  /*
+   * 边界值要覆盖 parseInt 的怪脾气：`"4.9"` / `"-5"` / `"99999999999"` 在 JS 里
+   * 分别解析成 4 / -5 / 1e11 再夹到 8 / 8 / 1468，而 Rust 的 `str::parse::<u32>()`
+   * 对这三者全部解析失败退回 512 —— 同一份 RRQ 在两套实现下协商出不同块大小，
+   * 回退到 JS 就是一次真实的行为变化。现场 Rommon / U-Boot 的 blksize 什么都有。
+   */
+  for (const raw of [
+    undefined, '', 'bad', 's512', '4', '8', '512', '1468', '9000',
+    '-5', '4.9', '+1024', ' 512', '512abc', '99999999999'
+  ]) {
     compare(`clampBlockSize ${String(raw)}`, () => tftp.clampBlockSize(raw))
   }
   for (const [code, message] of [[1, 'File not found'], [2, '错误\x80'], [4, 'Illegal']]) {

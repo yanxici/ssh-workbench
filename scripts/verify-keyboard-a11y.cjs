@@ -34,13 +34,55 @@ function check(name, ok, extra) {
 
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf-8')
 
+/*
+ * 切出文件树行元素自身的源码片段。
+ *
+ * 旧写法是「从 data-file-path 锚点往后取 1400/2200 个字符」——窗口宽度得跟着
+ * 行内分支数量手动调，多一条 key 分支就得放宽一次，放宽到看不出东西时断言等于没有。
+ * 这里改成按标签配对收口：从锚点往前找到行元素的 '<div'，再向后数同名开闭标签，
+ * 直到栈空。截断在元素边界上，行内怎么写都不影响判定。
+ */
+function sliceRowElement(source) {
+  const anchor = source.indexOf('data-file-path={file.path}')
+  if (anchor < 0) return ''
+  const open = source.lastIndexOf('<div', anchor)
+  if (open < 0) return ''
+  const tag = /^<([a-zA-Z][\w.-]*)/.exec(source.slice(open))
+  if (!tag) return ''
+  const name = tag[1]
+  const re = new RegExp(`<${name}\\b|</${name}>`, 'g')
+  re.lastIndex = open
+  let depth = 0
+  let match
+  while ((match = re.exec(source))) {
+    if (match[0].startsWith('</')) depth -= 1
+    else depth += 1
+    if (depth === 0) return stripComments(source.slice(open, match.index + match[0].length))
+  }
+  return stripComments(source.slice(open))
+}
+
+/*
+ * 注释里也会出现 `tabIndex={0}` / `onKeyDown` 这些字面量（本文件的行注释就在讲它们），
+ * 不剥掉的话断言能被自己写的说明文字喂饱 —— 属性删了照样绿。
+ */
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+}
+
 function main() {
   /* ---------------- P2-7 文件树行键盘可达 ---------------- */
   const explorer = read('src/renderer/src/components/files/FileExplorer.tsx')
 
   check('FileExplorer 里有 tabIndex', /tabIndex=\{0\}/.test(explorer))
   check('FileExplorer 行有 focus-visible 样式', /focus-visible:bg-hover/.test(explorer))
-  check('FileExplorer 行绑定了 onKeyDown', /onKeyDown=\{\(e\) => \{[\s\S]{0,2400}?e\.key === 'Enter'/.test(explorer))
+  /*
+   * 断言行元素本身带 onKeyDown，而不是「"onKeyDown" 这几个字出现在一个 2400 字符的窗口里」。
+   * 窗口法在行内新增按键分支时既可能误红、也可能把别处的 handler 认成这一行的；
+   * 直接切到行元素（data-file-path 那个 div）内部再断言，改多少分支都只认真身。
+   */
+  const explorerRow = sliceRowElement(explorer)
+  check('FileExplorer 行绑定了 onKeyDown', /onKeyDown=\{/.test(explorerRow))
   check('Enter 在目录上走 toggleDir', /if \(isDir\) toggleDir\(file\.path\)/.test(explorer))
   check('Enter 在文件上走 openEditor', /else void openEditor\(sessionId, file\.path\)/.test(explorer))
   check('Delete 打开消除确认（不直接删）', /setPendingDelete\(file\)/.test(explorer))
@@ -49,13 +91,9 @@ function main() {
    * 计数断言：行元素（data-file-path 那个 div）必须同时有 tabIndex 与 onKeyDown。
    * 光在别处出现 tabIndex 不算 —— 侧栏那些按钮本来就有。
    */
-  const rowBlock = explorer.slice(
-    explorer.indexOf('data-file-path={file.path}'),
-    explorer.indexOf('data-file-path={file.path}') + 2200
-  )
   check('同一行元素内既有 tabIndex 又有 onKeyDown',
-    rowBlock.includes('tabIndex={0}') && rowBlock.includes('onKeyDown'), 
-    { hasTabIndex: rowBlock.includes('tabIndex={0}'), hasKeyDown: rowBlock.includes('onKeyDown') })
+    explorerRow.includes('tabIndex={0}') && explorerRow.includes('onKeyDown'),
+    { hasTabIndex: explorerRow.includes('tabIndex={0}'), hasKeyDown: explorerRow.includes('onKeyDown') })
   // 用全文而非 rowBlock 窗口：Delete 分支距 data-file-path 锚点超过 1400 字符
   check('Delete 前先 setSelected，保证删的是焦点行',
     /e\.key === 'Delete'[\s\S]{0,200}?setSelected\(file\.path\)/.test(explorer))

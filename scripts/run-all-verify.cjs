@@ -120,11 +120,21 @@ const SHARED_UI_ELECTRON = [
 const SHARED_UI_SET = new Set(SHARED_UI_ELECTRON)
 
 /**
+ * 会 rmSync('.tsc-verify') 或重建 out/ 的脚本：独占阶段里必须排在最后，
+ * 否则排它后面的 verify-native-core 会找不到 .tsc-verify 编译产物。
+ */
+const TSC_DESTROYING = new Set(['verify-synonyms.cjs', 'verify-transfer-progress.cjs'])
+
+/**
  * 必须放在最后独占串行的脚本：
+ * - 是吞吐/时序基准（verify-native-core 的 ZMODEM 20MB 是单线程纯 CPU 活，
+ *   和别的脚本同跑测到的是「这一核分到多少 CPU 时间」，4 路并发下 11 MB/s 掉到 4.8，
+ *   真吞吐阈值会被调度噪声顶红）；
  * - 会 rmSync('.tsc-verify') 或重建 out/；
  * - 依赖全局剪贴板 / 系统通知 / 前台窗口焦点（blur 自动关闭菜单）。
  */
 const EXCLUSIVE_SERIAL = new Set([
+  'verify-native-core.cjs',
   'verify-synonyms.cjs',
   'verify-transfer-progress.cjs',
   'verify-icon-bundle.cjs',
@@ -134,6 +144,17 @@ const EXCLUSIVE_SERIAL = new Set([
   'verify-split-e2e.cjs',
   ...NEEDS_INTERACTIVE_DESKTOP
 ])
+
+/**
+ * 独占阶段的执行顺序：基准脚本最先（此时 .tsc-verify 与 out/ 都还完好），
+ * 删编译产物的脚本垫底。
+ */
+function exclusiveOrder(a, b) {
+  const rank = (f) => (f === 'verify-native-core.cjs' ? 0 : TSC_DESTROYING.has(f) ? 2 : 1)
+  const ra = rank(a)
+  const rb = rank(b)
+  return ra !== rb ? ra - rb : a.localeCompare(b)
+}
 
 /** Electron 池内按典型耗时降序排在最前的重型脚本（LPT 调度） */
 const ELECTRON_HEAVY_ORDER = [
@@ -598,7 +619,7 @@ async function main() {
     console.log(`[调度] 串行模式（共 ${target.length} 个脚本）`)
     await runPool(target, 1, el, results)
   } else {
-    const phase3Exclusive = target.filter((f) => EXCLUSIVE_SERIAL.has(f))
+    const phase3Exclusive = target.filter((f) => EXCLUSIVE_SERIAL.has(f)).sort(exclusiveOrder)
     const phaseSharedUi = SHARED_UI_ELECTRON.filter((f) => target.includes(f))
     const poolable = target.filter((f) => !EXCLUSIVE_SERIAL.has(f) && !SHARED_UI_SET.has(f))
 

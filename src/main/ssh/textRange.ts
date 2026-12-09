@@ -8,6 +8,21 @@ type ReadBytes = (offset: number, length: number) => Promise<Buffer>
 const PROBE = 4096
 const MAX_RANGE = 8 * 1024 * 1024
 
+/**
+ * 复用的四状态暂存：gbPendingBytes 会按 256KB 分块反复调原生，
+ * 每块都 Buffer.from([a,b,c,d]) 是白白多一次分配。原生绑定是同步调用、
+ * 进入即拷走，调用点与 await 之间没有其它代码，复用这块内存不会串味。
+ */
+const STATE_SCRATCH = Buffer.allocUnsafe(4)
+
+function storeStates(states: number[]): Buffer {
+  STATE_SCRATCH[0] = states[0]
+  STATE_SCRATCH[1] = states[1]
+  STATE_SCRATCH[2] = states[2]
+  STATE_SCRATCH[3] = states[3]
+  return STATE_SCRATCH
+}
+
 function validUtf8Sample(bytes: Buffer, offset: number, eof: boolean): boolean {
   if (isUtf8(bytes)) return true
   let begin = 0
@@ -45,7 +60,7 @@ export async function gbPendingBytes(bytes: Buffer, begin: number, base: number,
   for (;;) {
     const nativeRes = first
       ? gbPendingBytesNative(bytes, begin)
-      : gbPendingBlockNative(Buffer.from(states), block)
+      : gbPendingBlockNative(storeStates(states), block)
     first = false
     if (nativeRes) {
       states = [...nativeRes.states]

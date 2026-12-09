@@ -50,7 +50,7 @@ function zrinitHex() {
 }
 
 /* ---------- 1. 嗅探 ---------- */
-;(async function sniffing() {
+async function sniffing() {
   const session = new native.NativeZmodemSession()
   const plain = await session.feed(Buffer.from('hello world\r\n'))
   check('普通文本不触发 ZMODEM', !plain.direction)
@@ -80,10 +80,10 @@ function zrinitHex() {
   star.close()
   split.close()
   send.close()
-})()
+}
 
 /* ---------- 2. 中止序列 ---------- */
-;(async function abortSequence() {
+async function abortSequence() {
   const session = new native.NativeZmodemSession()
   await session.feed(Buffer.from(zrqinitHex()))
   const result = await session.abort()
@@ -92,10 +92,10 @@ function zrinitHex() {
   check('中止发出 10×CAN + 10×BS', wire.includes(abortSeq), wire.toString('hex'))
   check('中止后会话标记完成', result.done === true)
   session.close()
-})()
+}
 
 /* ---------- 3. IPC / preload / 启动路径 ---------- */
-;(function ipcSurface() {
+function ipcSurface() {
   const ipc = read('src/shared/ipc.ts')
   for (const ch of ['ZM_CONFIRM', 'ZM_CHOOSE_DIR', 'ZM_ABORT', 'ZM_STATE']) {
     check(`IPC 通道 ${ch} 已定义`, new RegExp(`\\b${ch}\\b`).test(ipc))
@@ -134,10 +134,10 @@ function zrinitHex() {
   ]) {
     check(`handle.ts 通道标题：${title}`, handler.includes(title))
   }
-})()
+}
 
 /* ---------- 4. 渲染层与依赖瘦身 ---------- */
-;(function rendererSlimming() {
+function rendererSlimming() {
   check(
     '旧渲染层协议实现已删除',
     !fs.existsSync(path.join(ROOT, 'src/renderer/src/lib/zmodem.ts'))
@@ -165,10 +165,10 @@ function zrinitHex() {
   const pkg = JSON.parse(read('package.json'))
   check('zmodem.js 只在 devDependencies', !!pkg.devDependencies?.['zmodem.js'])
   check('zmodem.js 不在 dependencies', !pkg.dependencies?.['zmodem.js'])
-})()
+}
 
 /* ---------- 5. Rust 分层 ---------- */
-;(function rustLayering() {
+function rustLayering() {
   const core = read('native/crates/portix-core/Cargo.toml')
   check(
     'portix-core 不依赖 napi',
@@ -181,13 +181,34 @@ function zrinitHex() {
   )
   const binding = read('native/crates/portix-napi/src/lib.rs')
   check('napi 绑定为 ZMODEM 提供会话句柄', /NativeZmodemSession/.test(binding))
-})()
-
-console.log('')
-if (fails.length) {
-  console.log('失败项：')
-  for (const item of fails) console.log('  FAIL  ' + item)
-  console.log('')
 }
-console.log(`结果：${pass} 通过 / ${fail} 失败`)
-process.exit(fail ? 1 : 0)
+
+/*
+ * 异步段必须 await 完再汇总。
+ *
+ * 曾经把 sniffing / abortSequence 写成裸 IIFE：会话方法改成 async 之后，
+ * 顶层 synccheck 先跑完、两个 IIFE 才把结果 push 进 fails，
+ * 汇总时 pass/fail 已经定稿 —— 断言全绿但一个都没真跑（原生导出的异常也变成
+ * unhandledRejection 静默吞掉）。现在统一 await，并在 finally 里汇总。
+ */
+async function main() {
+  await sniffing()
+  await abortSequence()
+  ipcSurface()
+  rendererSlimming()
+  rustLayering()
+
+  console.log('')
+  if (fails.length) {
+    console.log('失败项：')
+    for (const item of fails) console.log('  FAIL  ' + item)
+    console.log('')
+  }
+  console.log(`结果：${pass} 通过 / ${fail} 失败`)
+  process.exit(fail ? 1 : 0)
+}
+
+main().catch((err) => {
+  console.error('ZMODEM 契约回归异常：', err)
+  process.exit(1)
+})

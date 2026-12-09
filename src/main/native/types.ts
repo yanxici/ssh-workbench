@@ -181,16 +181,24 @@ export interface NativeTftpRrq {
   options: NativeTftpOption[]
 }
 
+/**
+ * 全部协议机方法（含 flushPending）均同步运行在调用线程上，不走 libuv 线程池：zmodem2 的
+ * SUBPACKET_MAX_SIZE 固定 1024 字节，20MB 传输会产生两万个 1KB 子包，
+ * 每包 feed/submitFile/fileWritten 三次跨线程往返直接把吞吐砍半
+ * （实测 20MB 从 4.3s 回落到 1.8s）。这里的热路径只有 CRC32 与 memcpy，
+ * 微秒级，不存在阻塞主线程的问题；真正需要线程池的是 gzip 解压，
+ * 那部分仍走 GzipDecoderHandle 的 AsyncTask。
+ */
 export interface NativeZmodemSessionHandle {
-  feed: (bytes: Buffer) => Promise<NativeZmodemPumpResult>
-  flushPending: () => Promise<Buffer>
-  acceptReceive: (offset: number) => Promise<NativeZmodemPumpResult>
-  skipReceive: () => Promise<NativeZmodemPumpResult>
-  startSend: (files: NativeZmodemFileInfo[]) => Promise<NativeZmodemPumpResult>
-  submitFile: (bytes: Buffer) => Promise<NativeZmodemPumpResult>
-  fileWritten: (bytes: number) => Promise<NativeZmodemPumpResult>
-  abort: () => Promise<NativeZmodemPumpResult>
-  timeout: () => Promise<NativeZmodemPumpResult>
+  feed: (bytes: Buffer) => NativeZmodemPumpResult
+  flushPending: () => Buffer
+  acceptReceive: (offset: number) => NativeZmodemPumpResult
+  skipReceive: () => NativeZmodemPumpResult
+  startSend: (files: NativeZmodemFileInfo[]) => NativeZmodemPumpResult
+  submitFile: (bytes: Buffer) => NativeZmodemPumpResult
+  fileWritten: (bytes: number) => NativeZmodemPumpResult
+  abort: () => NativeZmodemPumpResult
+  timeout: () => NativeZmodemPumpResult
   close: () => void
 }
 
@@ -241,7 +249,7 @@ export interface NativeModule {
   NativeSerialWatcher: new () => NativeSerialWatcher
   NativeZmodemSession: new () => NativeZmodemSessionHandle
   gbPendingBytes?: (buf: Buffer, begin: number) => NativeGbPendingResult
-  gbPendingBlock?: (states: Buffer, block: Buffer, fileStart?: boolean) => NativeGbPendingResult
+  gbPendingBlock?: (states: Buffer, block: Buffer) => NativeGbPendingResult
   tftpParseRrq?: (payload: Buffer) => NativeTftpRrq | null
   tftpClampBlockSize?: (raw?: string | null) => number
   tftpErrorPacket?: (code: number, message: string) => Buffer
