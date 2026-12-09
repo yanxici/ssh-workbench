@@ -1,42 +1,25 @@
 import type * as React from 'react'
 import { useEffect, useState } from 'react'
-import {
-  ArrowUpRight,
-  Cable,
-  ChevronDown,
-  Copy,
-  Loader2,
-  Pencil,
-  Play,
-  Plus,
-  Radio,
-  RefreshCw,
-  Save,
-  Search,
-  Square,
-  Trash2,
-  Zap
-} from 'lucide-react'
-import type { RemoteListeningPort, TunnelConfig, TunnelRuntimeInfo } from '@shared/types'
-import { needsLanGrant } from '@shared/bindHost'
+import { Cable, Plus, RefreshCw, Search, Zap } from 'lucide-react'
+import type { RemoteListeningPort, TunnelConfig } from '@shared/types'
 import { useI18n } from '@/i18n'
-import { cn } from '@/lib/utils'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useToastStore } from '@/stores/toastStore'
-import {
-  ConfirmDialog,
-  ContextMenu,
-  EmptyState,
-  useContextMenu,
-  type MenuEntry
-} from '@/components/ui'
-import { describeEndpoint, useTunnelStore } from '@/stores/tunnelStore'
+import { ContextMenu, EmptyState, useContextMenu } from '@/components/ui'
+import { useTunnelStore } from '@/stores/tunnelStore'
 import { TunnelEditor } from './TunnelEditor'
+import { findForward, type PortForward } from './tunnel/helpers'
+import { buildTunnelMenuItems } from './tunnel/menuItems'
+import { PortsSection } from './tunnel/PortsSection'
+import { EphemeralSection } from './tunnel/EphemeralSection'
+import { SavedTunnelRow } from './tunnel/SavedTunnelRow'
+import { DeleteTunnelDialog } from './tunnel/DeleteTunnelDialog'
 
 /**
  * 端口转发面板（侧栏「隧道」页）：
  * 管理 -L / -R / -D 三类隧道的配置与运行状态。
  * 启动时自动挑选合适的在线会话（优先关联连接，其次当前活动会话）。
+ * 三个区块（远端端口 / 临时转发 / 已保存隧道）的渲染拆在 ./tunnel/ 下，这里只做编排。
  */
 export function TunnelPanel(): React.JSX.Element {
   const tunnels = useTunnelStore((s) => s.tunnels)
@@ -47,10 +30,6 @@ export function TunnelPanel(): React.JSX.Element {
   const discoveredBySession = useTunnelStore((s) => s.discoveredBySession)
   const discoveringSessionId = useTunnelStore((s) => s.discoveringSessionId)
   const discoverPorts = useTunnelStore((s) => s.discoverPorts)
-  const quickStart = useTunnelStore((s) => s.quickStart)
-  const promote = useTunnelStore((s) => s.promote)
-  const openLocal = useTunnelStore((s) => s.openLocal)
-  const stop = useTunnelStore((s) => s.stop)
   const sessions = useSessionStore((s) => s.sessions)
   const activeId = useSessionStore((s) => s.activeId)
   /* menuItems 的形参就叫 t（TunnelConfig），这里换个名字免得被遮蔽 */
@@ -90,45 +69,8 @@ export function TunnelPanel(): React.JSX.Element {
       (r.status === 'active' || r.status === 'starting' || r.status === 'reconnecting')
   )
 
-  /** 端口行 ↔ 已有转发：同一会话上活跃/重连中的临时转发与已保存 -L 隧道都算 */
-  const forwardOf = (
-    p: RemoteListeningPort
-  ): { id: string; localPort: number; ephemeral: boolean } | null => {
-    if (!currentSession) return null
-    for (const r of Object.values(runtimes)) {
-      if (r.sessionId !== currentSession.id) continue
-      if (r.status !== 'active' && r.status !== 'starting' && r.status !== 'reconnecting') continue
-      if (r.ephemeral) {
-        // 多网卡的同端口很常见（uhttpd 同时监听 0.0.0.0 与 ::），只比端口会把
-        // 另一张网卡的行也点亮成已转发，点进去却连不通。
-        if (
-          r.ephemeralConfig?.targetPort === p.port &&
-          r.ephemeralConfig?.targetHost === p.targetHost
-        ) {
-          return {
-            id: r.tunnelId,
-            localPort: r.actualPort ?? r.ephemeralConfig.bindPort,
-            ephemeral: true
-          }
-        }
-        continue
-      }
-      const cfg = tunnels.find((x) => x.id === r.tunnelId)
-      if (
-        cfg &&
-        cfg.type === 'local' &&
-        cfg.targetPort === p.port &&
-        cfg.targetHost === p.targetHost
-      ) {
-        return { id: cfg.id, localPort: r.actualPort ?? cfg.bindPort, ephemeral: false }
-      }
-    }
-    return null
-  }
-
-  /* TLS 端口就用 https，其余按 http 打开 —— 只是给「打开」按钮一个合理默认值 */
-  const protocolFor = (port: number): 'http' | 'https' =>
-    port === 443 || port === 8443 ? 'https' : 'http'
+  const forwardOf = (p: RemoteListeningPort): PortForward | null =>
+    findForward(p, currentSession?.id ?? null, runtimes, tunnels)
 
   const copyLocal = (port: number): void => {
     // 复制的是「主机:端口」而不是完整 URL：这个按钮面向任意 TCP 服务（MySQL、
@@ -158,61 +100,6 @@ export function TunnelPanel(): React.JSX.Element {
   const openEdit = (t: TunnelConfig): void => {
     setEditing(t)
     setEditorOpen(true)
-  }
-
-  const menuItems = (t: TunnelConfig): MenuEntry[] => {
-    const runtime = runtimes[t.id]
-    const running =
-      runtime?.status === 'active' ||
-      runtime?.status === 'starting' ||
-      runtime?.status === 'reconnecting'
-    return [
-      running
-        ? {
-            label: tr('panel.tunnel.actionStop'),
-            icon: <Square size={12} />,
-            onClick: () => void useTunnelStore.getState().stop(t.id)
-          }
-        : {
-            label: tr('panel.tunnel.actionStart'),
-            icon: <Play size={12} />,
-            onClick: () => void useTunnelStore.getState().start(t.id)
-          },
-      {
-        label: tr('panel.tunnel.actionEdit'),
-        icon: <Pencil size={12} />,
-        onClick: () => openEdit(t)
-      },
-      {
-        label: tr('panel.tunnel.actionDuplicate'),
-        icon: <Copy size={12} />,
-        onClick: () =>
-          void useTunnelStore.getState().save({
-            name: tr('panel.tunnel.copySuffix', { name: t.name }),
-            type: t.type,
-            bindHost: t.bindHost,
-            bindPort: t.bindPort,
-            targetHost: t.targetHost,
-            targetPort: t.targetPort,
-            connectionId: t.connectionId,
-            remark: t.remark,
-            /*
-             * 必须透传 allowLan。
-             * 复制一条监听 0.0.0.0 的隧道时，原配置可能因为 allowLan=false
-             * 而本来就不该存在（存量的老配置），但既然它已经在用，
-             * 副本也应当按同一授权保存；否则复制动作会被后端拒绝。
-             */
-            allowLan: t.allowLan ?? needsLanGrant(t.bindHost)
-          })
-      },
-      {
-        label: tr('panel.tunnel.actionDelete'),
-        icon: <Trash2 size={12} />,
-        danger: true,
-        separatorBefore: true,
-        onClick: () => setPendingDelete(t)
-      }
-    ]
   }
 
   return (
@@ -255,174 +142,19 @@ export function TunnelPanel(): React.JSX.Element {
 
       <div className="panel-body">
         {/* section 1: remote listening ports */}
-        <div className="flex items-center gap-1 px-2 pb-1 pt-1.5 text-2xs">
-          <button
-            className="flex min-w-0 flex-1 items-center gap-1 font-semibold text-ink-3 hover:text-ink-2"
-            onClick={() => setPortsOpen((v) => !v)}
-          >
-            <ChevronDown
-              size={11}
-              className={cn('shrink-0 transition-transform', !portsOpen && '-rotate-90')}
-            />
-            <span className="truncate">{tr('tunnel.section.ports')}</span>
-            {discovered.length > 0 && (
-              <span className="shrink-0 font-mono text-3xs">{discovered.length}</span>
-            )}
-          </button>
-          <button
-            className="btn-icon h-5 w-5"
-            title={tr('tunnel.discover')}
-            disabled={!currentSession || discovering}
-            onClick={scan}
-          >
-            {discovering ? <Loader2 size={11} className="animate-spin" /> : <Radio size={11} />}
-          </button>
-        </div>
-
-        {portsOpen && (
-          <div className="pb-1">
-            {!currentSession && (
-              <div className="px-4 py-1 text-3xs leading-relaxed text-ink-3">
-                {tr('tunnel.discover.noSession')}
-              </div>
-            )}
-            {currentSession && discovered.length === 0 && (
-              <div className="px-4 py-1 text-3xs leading-relaxed text-ink-3">
-                {tr('tunnel.discover.empty')}
-              </div>
-            )}
-            {discovered.map((p) => {
-              const fw = forwardOf(p)
-              return (
-                <div
-                  /* 同端口会挂在多张网卡上（0.0.0.0 与 ::），只用端口做 key 会撞 */
-                  key={p.port + '/' + p.proto + '/' + p.targetHost}
-                  className="group flex items-center gap-1.5 rounded-md px-2 py-0.5 hover:bg-hover/60"
-                >
-                  <span className="w-11 shrink-0 text-right font-mono text-3xs tabular-nums text-ink-2">
-                    {p.port}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-3xs text-ink-3" title={p.address}>
-                    {p.process ? p.process + ' · ' : ''}
-                    {p.address}
-                  </span>
-                  {fw ? (
-                    <>
-                      <span className="shrink-0 font-mono text-3xs text-accent">:{fw.localPort}</span>
-                      <button
-                        className="btn-icon h-5 w-5"
-                        title={tr('tunnel.action.open')}
-                        onClick={() => void openLocal(fw.localPort, protocolFor(p.port))}
-                      >
-                        <ArrowUpRight size={11} />
-                      </button>
-                      <button
-                        className="btn-icon h-5 w-5"
-                        title={tr('tunnel.action.copy')}
-                        onClick={() => copyLocal(fw.localPort)}
-                      >
-                        <Copy size={11} />
-                      </button>
-                      {fw.ephemeral && (
-                        <button
-                          className="btn-icon h-5 w-5"
-                          title={tr('tunnel.action.promote')}
-                          onClick={() => void promote(fw.id)}
-                        >
-                          <Save size={11} />
-                        </button>
-                      )}
-                      <button
-                        className="btn-icon h-5 w-5 hover:text-warning"
-                        title={tr('tunnel.action.stop')}
-                        onClick={() => void stop(fw.id)}
-                      >
-                        <Square size={11} />
-                      </button>
-                      {!fw.ephemeral && (
-                        <span className="shrink-0 rounded-sm border border-edge-soft px-1 text-3xs text-ink-3">
-                          {tr('tunnel.badge.saved')}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <button
-                      className="btn h-5 px-1.5 text-3xs opacity-0 group-hover:opacity-100"
-                      onClick={() =>
-                        currentSession && void quickStart(currentSession.id, p.port, p.targetHost)
-                      }
-                    >
-                      {tr('tunnel.action.forward')}
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+        <PortsSection
+          sessionId={currentSession?.id ?? null}
+          discovered={discovered}
+          discovering={discovering}
+          portsOpen={portsOpen}
+          onTogglePorts={() => setPortsOpen((v) => !v)}
+          onScan={scan}
+          forwardOf={forwardOf}
+          onCopyLocal={copyLocal}
+        />
 
         {/* section 2: ephemeral forwards */}
-        {ephemeralActive.length > 0 && (
-          <>
-            <div className="mt-1 flex items-center gap-1 px-2 pb-1 pt-1.5 text-2xs font-semibold text-ink-3">
-              <span className="truncate">{tr('tunnel.section.quick')}</span>
-              <span className="shrink-0 font-mono text-3xs">{ephemeralActive.length}</span>
-            </div>
-            {ephemeralActive.map((r) => {
-              const port = r.actualPort ?? r.ephemeralConfig?.bindPort ?? 0
-              const target = r.ephemeralConfig
-              return (
-                <div key={r.tunnelId} className="rounded-md px-2 py-1 hover:bg-hover/60">
-                  <div className="flex items-center gap-1.5">
-                    <StatusDot runtime={r} />
-                    <span className="min-w-0 flex-1 truncate font-mono text-3xs text-ink-2">
-                      :{port}
-                      {target ? ` → ${target.targetHost}:${target.targetPort}` : ''}
-                    </span>
-                    <button
-                      className="btn-icon h-5 w-5"
-                      title={tr('tunnel.action.open')}
-                      onClick={() => void openLocal(port, protocolFor(target?.targetPort ?? port))}
-                    >
-                      <ArrowUpRight size={11} />
-                    </button>
-                    <button
-                      className="btn-icon h-5 w-5"
-                      title={tr('tunnel.action.copy')}
-                      onClick={() => copyLocal(port)}
-                    >
-                      <Copy size={11} />
-                    </button>
-                    <button
-                      className="btn-icon h-5 w-5"
-                      title={tr('tunnel.action.promote')}
-                      onClick={() => void promote(r.tunnelId)}
-                    >
-                      <Save size={11} />
-                    </button>
-                    <button
-                      className="btn-icon h-5 w-5 hover:text-warning"
-                      title={tr('tunnel.action.stop')}
-                      onClick={() => void stop(r.tunnelId)}
-                    >
-                      <Square size={11} />
-                    </button>
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-2 pl-3 text-3xs text-ink-3">
-                    {r.sessionTitle && (
-                      <span className="truncate">
-                        {tr('tunnel.viaSession', { name: r.sessionTitle })}
-                      </span>
-                    )}
-                    {r.status === 'reconnecting' && (
-                      <span className="shrink-0 text-warning">{tr('tunnel.waitingReconnect')}</span>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </>
-        )}
+        <EphemeralSection items={ephemeralActive} onCopyLocal={copyLocal} />
 
         {/* section 3: saved tunnels */}
         <div className="mt-1 flex items-center gap-1 px-2 pb-1 pt-1.5 text-2xs font-semibold text-ink-3">
@@ -458,102 +190,9 @@ export function TunnelPanel(): React.JSX.Element {
           <div className="py-4 text-center text-2xs text-ink-3">{tr('panel.tunnel.loading')}</div>
         )}
 
-        {filtered.map((t) => {
-          const runtime: TunnelRuntimeInfo | undefined = runtimes[t.id]
-          const running =
-            runtime?.status === 'active' ||
-            runtime?.status === 'starting' ||
-            runtime?.status === 'reconnecting'
-          const typeLabel =
-            t.type === 'local'
-              ? tr('panel.tunnel.type.local')
-              : t.type === 'remote'
-                ? tr('panel.tunnel.type.remote')
-                : tr('panel.tunnel.type.dynamic')
-          return (
-            <div
-              key={t.id}
-              className="group rounded-md px-2 py-1.5 transition-colors hover:bg-hover/60"
-              onContextMenu={(e) => openMenu(e, t)}
-            >
-              {/*
-               * 第一行：状态点 + 名称 + 类型 + 启停
-               */}
-              <div className="flex items-center gap-1.5">
-                <StatusDot runtime={runtime} />
-                <span className="min-w-0 flex-1 truncate text-xs text-ink" title={t.name}>
-                  {t.name}
-                </span>
-                <span className="shrink-0 rounded-sm border border-edge-soft bg-raised px-1 py-px font-mono text-3xs text-ink-3">
-                  {typeLabel}
-                </span>
-                {t.autoStart === true && (
-                  <span
-                    className="shrink-0 rounded-sm border border-accent/40 px-1 text-3xs text-accent"
-                    title={tr('tunnel.editor.autoStart')}
-                  >
-                    {tr('tunnel.badge.autoStart')}
-                  </span>
-                )}
-                {running ? (
-                  <button
-                    className="btn-icon h-5 w-5 opacity-0 hover:text-warning group-hover:opacity-100"
-                    title={tr('panel.tunnel.actionStop')}
-                    onClick={() => void useTunnelStore.getState().stop(t.id)}
-                  >
-                    <Square size={11} />
-                  </button>
-                ) : (
-                  <button
-                    className="btn-icon h-5 w-5 opacity-0 hover:text-success group-hover:opacity-100"
-                    title={tr('panel.tunnel.actionStart')}
-                    onClick={() => void useTunnelStore.getState().start(t.id)}
-                  >
-                    <Play size={11} />
-                  </button>
-                )}
-              </div>
-
-              {/*
-               * 第二行：端点
-               */}
-              <div className="mt-0.5 truncate pl-3 font-mono text-3xs text-ink-3">
-                {describeEndpoint(t, runtime)}
-              </div>
-
-              {/*
-               * 第三行：运行信息 / 错误
-               */}
-              {runtime?.status === 'error' && runtime.error && (
-                <div className="mt-0.5 pl-3 text-3xs leading-relaxed text-danger/90">
-                  {runtime.error}
-                </div>
-              )}
-              {runtime?.status === 'reconnecting' && (
-                <div className="mt-0.5 flex items-center gap-1.5 pl-3 text-3xs text-warning">
-                  <Loader2 size={10} className="shrink-0 animate-spin" />
-                  <span className="truncate">
-                    {runtime.error ?? tr('tunnel.waitingReconnect')}
-                  </span>
-                </div>
-              )}
-              {runtime?.status === 'active' && (
-                <div className="mt-0.5 flex items-center gap-2 pl-3 text-3xs text-ink-3">
-                  {runtime.sessionTitle && (
-                    <span className="truncate">
-                      {tr('tunnel.viaSession', { name: runtime.sessionTitle })}
-                    </span>
-                  )}
-                  {runtime.connectionCount > 0 && (
-                    <span className="shrink-0">
-                      {tr('panel.tunnel.forwardedCount', { count: runtime.connectionCount })}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        })}
+        {filtered.map((t) => (
+          <SavedTunnelRow key={t.id} tunnel={t} runtime={runtimes[t.id]} onContextMenu={openMenu} />
+        ))}
       </div>
 
       {tunnels.length > 0 && (
@@ -564,74 +203,27 @@ export function TunnelPanel(): React.JSX.Element {
       )}
 
       {menu && (
-        <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.target)} onClose={closeMenu} />
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={buildTunnelMenuItems(
+            menu.target,
+            runtimes[menu.target.id],
+            tr,
+            openEdit,
+            setPendingDelete
+          )}
+          onClose={closeMenu}
+        />
       )}
 
       <TunnelEditor open={editorOpen} initial={editing} onClose={() => setEditorOpen(false)} />
 
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title={tr('panel.tunnel.deleteTitle')}
-        danger
-        confirmText={tr('panel.tunnel.deleteConfirm')}
-        message={
-          <>
-            {tr('panel.tunnel.deletePrefix')}
-            <span className="font-medium text-ink">
-              {tr('panel.tunnel.deleteQuoted', { name: pendingDelete?.name ?? '' })}
-            </span>
-            {tr('panel.tunnel.deleteSuffix')}
-            {pendingDelete && runtimes[pendingDelete.id]?.status === 'active' && (
-              <div className="mt-1 text-2xs text-warning">
-                {tr('panel.tunnel.deleteRunningWarn')}
-              </div>
-            )}
-          </>
-        }
-        onCancel={() => setPendingDelete(null)}
-        onConfirm={() => {
-          const t = pendingDelete
-          setPendingDelete(null)
-          if (!t) return
-          const stopFirst = (): Promise<void> =>
-            runtimes[t.id]?.status === 'active' ||
-            runtimes[t.id]?.status === 'starting' ||
-            runtimes[t.id]?.status === 'reconnecting'
-              ? useTunnelStore.getState().stop(t.id)
-              : Promise.resolve()
-          void stopFirst().then(() => useTunnelStore.getState().remove(t.id))
-        }}
+      <DeleteTunnelDialog
+        pending={pendingDelete}
+        runtimes={runtimes}
+        onClose={() => setPendingDelete(null)}
       />
     </div>
-  )
-}
-
-/* ------------------------------------------------------------------ */
-
-function StatusDot({ runtime }: { runtime?: TunnelRuntimeInfo }): React.JSX.Element {
-  const { t } = useI18n()
-  const status = runtime?.status ?? 'stopped'
-  return (
-    <span
-      className={cn(
-        'h-1.5 w-1.5 shrink-0 rounded-full',
-        status === 'active' && 'bg-success',
-        status === 'starting' && 'animate-pulse bg-warning',
-        status === 'reconnecting' && 'animate-pulse bg-warning',
-        status === 'error' && 'bg-danger',
-        status === 'stopped' && 'bg-ink-3/40'
-      )}
-      title={
-        status === 'active'
-          ? t('panel.tunnel.statusActive')
-          : status === 'starting'
-            ? t('panel.tunnel.statusStarting')
-            : status === 'reconnecting'
-              ? t('panel.tunnel.statusReconnecting')
-              : status === 'error'
-                ? t('panel.tunnel.statusError')
-                : t('panel.tunnel.statusStopped')
-      }
-    />
   )
 }

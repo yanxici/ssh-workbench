@@ -1216,7 +1216,8 @@ async function sftpStreamSuite() {
         mgr.cancelReadText(first.streamId)
       }
       await sleep(30)
-      check('连续 5 轮取消后 readStreams 全部清理', mgr.readStreams.size === 0, `size=${mgr.readStreams.size}`)
+      const readStreams = mgr.readStreams ?? mgr.reader?.readStreams
+      check('连续 5 轮取消后 readStreams 全部清理', !!readStreams && readStreams.size === 0, `size=${readStreams?.size}`)
       check(
         '连续 5 轮取消后首帧耗时稳定',
         Math.max(...timings) - Math.min(...timings) < 800,
@@ -1462,7 +1463,13 @@ module.exports = proxy;
               name: 'stub-session-deps',
               setup(build) {
                 build.onResolve({ filter: /^\./ }, (args) => {
-                  if (args.importer.endsWith('sessionManager.ts')) {
+                  const normImporter = args.importer.replace(/\\/g, '/')
+                  if (normImporter.endsWith('sessionManager.ts')) {
+                    if (args.path.startsWith('./session/')) return null
+                    return { path: proxyStub }
+                  }
+                  if (normImporter.includes('/src/main/ssh/session/')) {
+                    if (args.path.startsWith('./')) return null
                     return { path: proxyStub }
                   }
                   return null

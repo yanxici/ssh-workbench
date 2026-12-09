@@ -1,0 +1,45 @@
+/**
+ * 「打开中」占位的慢速阈值（ms）。
+ *
+ * 180ms 内的读盘属于正常往返，此时闪一下遮罩反而是噪声；超过它才说明链路慢，
+ * 用户需要看到明确的进行中信号和取消入口。
+ */
+export const OPEN_EDITOR_SLOW_MS = 180
+export const MAX_EDITOR_TABS = 5
+export const LARGE_LOG_LIMIT = 32 * 1024 * 1024
+export const LARGE_LOG_WINDOW = 1024 * 1024
+export const LARGE_LOG_BUFFER_MAX = 8 * 1024 * 1024
+
+export interface EditorTabMeta {
+  sessionId: string
+  path: string
+}
+
+export interface EditorConflict extends EditorTabMeta {
+  rev: number
+  editSeq: number
+  close: boolean
+  open?: EditorTabMeta
+}
+
+/** 一次「选本地 → 上传」的结果：入队数 + 实际落点 */
+export interface UploadResult {
+  count: number
+  /** 远端目标目录 */
+  target: string
+}
+
+export function upsertEditorTab(list: EditorTabMeta[], tab: EditorTabMeta): EditorTabMeta[] {
+  const without = list.filter((x) => !(x.sessionId === tab.sessionId && x.path === tab.path))
+  return [...without, tab].slice(-MAX_EDITOR_TABS)
+}
+
+/**
+ * 行级忙碌键：`sessionId + path`。
+ *
+ * 多台主机可能同时打开同名路径（/var/log/old），只存 path 会让 A 机的删除
+ * 把 B 机同名行也锁住。文件操作永远属于某个具体会话，键也必须带上会话。
+ */
+export function busyPathKey(sessionId: string, path: string): string {
+  return `${sessionId}:${path}`
+}

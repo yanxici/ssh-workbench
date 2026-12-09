@@ -18,6 +18,7 @@
  */
 const fs = require('node:fs')
 const path = require('node:path')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 let failed = 0
@@ -30,11 +31,21 @@ function check(name, ok, extra) {
 }
 
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf-8')
+const readWithDir = (file, dir) => {
+  const parts = [read(file)]
+  const dirPath = path.join(ROOT, dir)
+  if (fs.existsSync(dirPath)) {
+    for (const name of fs.readdirSync(dirPath).sort()) {
+      if (/\.(ts|tsx)$/.test(name)) parts.push(read(path.join(dir, name)))
+    }
+  }
+  return parts.join('\n')
+}
 
 function main() {
-  const tree = read('src/renderer/src/components/files/SessionFileTree.tsx')
-  const explorer = read('src/renderer/src/components/files/FileExplorer.tsx')
-  const sftp = read('src/main/ssh/sftpManager.ts')
+  const tree = readModuleSource(ROOT, 'src/renderer/src/components/files/SessionFileTree.tsx')
+  const explorer = readModuleSource(ROOT, 'src/renderer/src/components/files/FileExplorer.tsx')
+  const sftp = readWithDir('src/main/ssh/sftpManager.ts', 'src/main/ssh/sftp')
 
   /* ---- 1. 强制刷新必须绕过 30s 新鲜期 ---- */
   check(
@@ -80,7 +91,7 @@ function main() {
   /* ---- 4. 单个目录失败不该作废整条通道 ---- */
   check(
     'list() 只对非 SFTP 状态码的错作废通道',
-    /if \(typeof \(err as \{ code\?: unknown \}\)\.code !== 'number'\) this\.invalidate\(sessionId\)/.test(sftp)
+    /if \(typeof \(err as \{ code\?: unknown \}\)\.code !== 'number'\) (?:this|ctx)\.invalidate\(sessionId\)/.test(sftp)
   )
 
   console.log('')

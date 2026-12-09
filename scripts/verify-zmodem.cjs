@@ -13,6 +13,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const Zmodem = require('zmodem.js')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const native = require(
@@ -111,14 +112,14 @@ function ipcSurface() {
     check(`旧 IPC 通道 ${ch} 已移除`, !new RegExp(`\\b${ch}\\b`).test(ipc))
   }
 
-  const preload = read('src/preload/index.ts')
+  const preload = readModuleSource(ROOT, 'src/preload/index.ts', ['src/preload/api'])
   for (const method of ['confirm', 'chooseDir', 'abort', 'state']) {
     check(`preload 暴露 zmodem.${method}`, new RegExp(`\\b${method}:`).test(preload))
   }
   check('preload 订阅主进程 zmodemState', /zmodemState:/.test(preload))
   check('preload 订阅主进程 zmodemConfirm', /zmodemConfirm:/.test(preload))
 
-  const contract = read('src/shared/ipcContract.ts')
+  const contract = readModuleSource(ROOT, 'src/shared/ipcContract.ts')
   check('ipcContract 不再包含 raw 字段', !/\braw\??:/.test(contract))
   check('主进程不再 base64 编码原始输出', !/toString\('base64'\)/.test(read('src/main/index.ts')))
 
@@ -150,7 +151,7 @@ function rendererSlimming() {
     check(`旧协议文件已删除：${path.basename(rel)}`, !fs.existsSync(path.join(ROOT, rel)))
   }
 
-  const app = read('src/renderer/src/App.tsx')
+  const app = readModuleSource(ROOT, 'src/renderer/src/App.tsx')
   check('App 不再 import 渲染层协议', !/lib\/zmodem(?:Dispatch|Record)?['"]/.test(app))
   check('App 不再喂 base64 原始字节', !/feedZmodem/.test(app))
   check('App 订阅 ZMODEM 状态事件', /on\.zmodemState/.test(app))
@@ -174,12 +175,16 @@ function rustLayering() {
     'portix-core 不依赖 napi',
     !/^\s*napi\s*=/m.test(core) && !/^\s*portix-napi\s*=/m.test(core)
   )
-  const source = read('native/crates/portix-core/src/zmodem.rs')
+  const source = readModuleSource(ROOT, 'native/crates/portix-core/src/zmodem', [
+    'native/crates/portix-core/src/zmodem_rx'
+  ])
   check(
     'portix-core 不引用 Node/Electron',
     !/^\s*use\s+(?:napi|electron)/m.test(source) && !/\bnapi::/.test(source)
   )
-  const binding = read('native/crates/portix-napi/src/lib.rs')
+  const binding = readModuleSource(ROOT, 'native/crates/portix-napi/src/lib.rs', [
+    'native/crates/portix-napi/src'
+  ])
   check('napi 绑定为 ZMODEM 提供会话句柄', /NativeZmodemSession/.test(binding))
 }
 

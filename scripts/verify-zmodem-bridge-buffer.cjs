@@ -46,7 +46,10 @@ async function buildBridge() {
   fs.mkdirSync(OUT, { recursive: true })
   await esbuild.build({
     stdin: {
-      contents: `export { zmodemManager } from './src/main/ssh/zmodemBridge'`,
+      contents: [
+        `export { zmodemManager } from './src/main/ssh/zmodemBridge'`,
+        `export { requestComplete } from './src/main/ssh/zmodem/pump'`
+      ].join('\n'),
       resolveDir: ROOT,
       loader: 'ts'
     },
@@ -85,7 +88,7 @@ async function main() {
       { name: 'first.bin', data: payloadA },
       { name: 'second.txt', data: payloadB }
     ]
-    const { zmodemManager } = await buildBridge()
+    const { zmodemManager, requestComplete } = await buildBridge()
 
     /* ---- 完成态必须等 finishPromise 落定 ---- */
     {
@@ -108,7 +111,7 @@ async function main() {
       }
       zmodemManager.sessions.set(fake.id, fake)
       try {
-        zmodemManager.requestComplete(fake, true)
+        requestComplete(fake, true, zmodemManager.ops)
         await sleep(5)
         check(
           '刷盘未完成前不得进入 done',

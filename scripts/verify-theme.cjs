@@ -11,6 +11,7 @@
 const path = require('path')
 const fs = require('fs')
 const esbuild = require('esbuild')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const out = path.join(ROOT, '.tsc-verify', 'color-themes.cjs')
@@ -223,21 +224,21 @@ ok('随机 2000 次查询无异常/无缺变量', rndFail === 0, `失败 ${rndFa
 
 /* ---------- 10. 源码接线断言：设置面板与终端确实用了新主题 ---------- */
 const fsx = require('fs')
-const appearanceSrc = fsx.readFileSync(
-  path.join(ROOT, 'src/renderer/src/components/settings/AppearanceSection.tsx'),
-  'utf8'
+const appearanceSrc = readModuleSource(
+  ROOT,
+  'src/renderer/src/components/settings/AppearanceSection.tsx'
 )
 ok('外观设置渲染 ColorThemeGallery', appearanceSrc.includes('<ColorThemeGallery'))
 ok('外观设置提交 colorTheme', appearanceSrc.includes('update({ colorTheme: v })'))
 
-const storeSrc = fsx.readFileSync(path.join(ROOT, 'src/renderer/src/stores/settingsStore.ts'), 'utf8')
+const storeSrc = readModuleSource(ROOT, 'src/renderer/src/stores/settingsStore.ts')
 ok('settingsStore 写入 CSS 变量', storeSrc.includes('setProperty(`--c-${key}`'))
 ok('settingsStore load 时应用主题', storeSrc.includes('applyTheme(settings.theme, settings.colorTheme)'))
 ok('settingsStore update 时应用主题', storeSrc.includes('applyTheme(next.theme, next.colorTheme)'))
 
-const termSrc = fsx.readFileSync(
-  path.join(ROOT, 'src/renderer/src/components/terminal/TerminalView.tsx'),
-  'utf8'
+const termSrc = readModuleSource(
+  ROOT,
+  'src/renderer/src/components/terminal/TerminalView.tsx'
 )
 ok('TerminalView 初始化用 getXtermTheme', termSrc.includes('getXtermTheme(settings.colorTheme'))
 ok('TerminalView 订阅 colorTheme', termSrc.includes('settings.colorTheme)'))
@@ -249,10 +250,10 @@ ok(
 )
 
 /* ---------- 11. 数据模型断言 ---------- */
-const typesSrc = fsx.readFileSync(path.join(ROOT, 'src/shared/types.ts'), 'utf8')
+const typesSrc = readModuleSource(ROOT, 'src/shared/types.ts')
 ok('types.ts 定义 ColorThemeId', typesSrc.includes('export type ColorThemeId'))
 ok('AppSettings 含 colorTheme', typesSrc.includes('colorTheme?: ColorThemeId'))
-const repoSrc = fsx.readFileSync(path.join(ROOT, 'src/main/store/repo/settings.ts'), 'utf8')
+const repoSrc = readModuleSource(ROOT, 'src/main/store/repo/settings.ts')
 ok('主进程 DEFAULT_SETTINGS 含 colorTheme', repoSrc.includes("colorTheme: 'vscode'"))
 
 /* ---------- 12. CSS 变量表与主题定义必须对得上 ---------- */

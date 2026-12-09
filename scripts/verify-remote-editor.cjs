@@ -13,6 +13,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const esbuild = require('esbuild')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT = path.join(ROOT, '.tsc-verify')
@@ -28,35 +29,19 @@ function check(name, ok, extra) {
 }
 
 async function main() {
-  const editorSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx'),
-    'utf8'
-  )
-  const storeSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/stores/sftpStore.ts'),
-    'utf8'
-  )
-  const tabSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/components/layout/TabBar.tsx'),
-    'utf8'
-  )
-  const mainSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/components/layout/MainWorkspace.tsx'),
-    'utf8'
-  )
+  const editorSrc = readModuleSource(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx')
+  const storeSrc = readModuleSource(ROOT, 'src/renderer/src/stores/sftpStore.ts')
+  const tabSrc = readModuleSource(ROOT, 'src/renderer/src/components/layout/TabBar.tsx')
+  const mainSrc = readModuleSource(ROOT, 'src/renderer/src/components/layout/MainWorkspace.tsx')
   const workerSrc = fs.readFileSync(
     path.join(ROOT, 'src/renderer/src/workers/editorSearch.worker.ts'),
     'utf8'
   )
-  const managerSrc = fs.readFileSync(
-    path.join(ROOT, 'src/main/ssh/sftpManager.ts'),
-    'utf8'
-  )
-  const mainEntrySrc = fs.readFileSync(path.join(ROOT, 'src/main/index.ts'), 'utf8')
-  const sessionSrc = fs.readFileSync(
-    path.join(ROOT, 'src/main/ssh/sessionManager.ts'),
-    'utf8'
-  )
+  const managerSrc = readModuleSource(ROOT, 'src/main/ssh/sftpManager.ts', ['src/main/ssh/sftp'])
+  const mainEntrySrc = readModuleSource(ROOT, 'src/main/index.ts', ['src/main/bootstrap'])
+  const sessionSrc = readModuleSource(ROOT, 'src/main/ssh/sessionManager.ts', [
+    'src/main/ssh/session'
+  ])
 
   check(
     '编辑器使用 CodeMirror EditorState / EditorView',
@@ -238,7 +223,7 @@ async function main() {
     /setProbeBusyChecker\(\s*\(sessionId\)\s*=>\s*sftpManager\.hasActiveReadStream\(sessionId\)\s*\)/.test(
       mainEntrySrc
     ) &&
-      /this\.probeBusyChecker\?\.\(record\.id\)/.test(sessionSrc) &&
+      /(?:this\.probeBusyChecker|ctx\.getProbeBusyChecker\(\))\?\.\(record\.id\)/.test(sessionSrc) &&
       /openEditorSeq:\s*s\.openEditorSeq\s*\+\s*1/.test(storeSrc)
   )
   check(

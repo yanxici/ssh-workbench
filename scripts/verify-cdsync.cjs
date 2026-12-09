@@ -12,9 +12,13 @@ const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
 const ts = require('typescript')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
-const SRC = path.join(__dirname, '../src/renderer/src/components/files/SessionFileTree.tsx')
-const src = fs.readFileSync(SRC, 'utf8').replace(/\r\n/g, '\n')
+const ROOT = path.join(__dirname, '..')
+const src = readModuleSource(
+  ROOT,
+  'src/renderer/src/components/files/SessionFileTree.tsx'
+).replace(/\r\n/g, '\n')
 
 function extract(name) {
   const m = src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\r?\\n}\\r?\\n`))

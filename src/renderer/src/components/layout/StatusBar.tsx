@@ -14,8 +14,6 @@ import {
   Radio,
   Unplug
 } from 'lucide-react'
-import { SERIAL_BAUD_PRESETS } from '@shared/serialBaud'
-import type { ConnStatus, TransferTask } from '@shared/types'
 import { useSessionById, useSessionStore } from '@/stores/sessionStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useSftpStore } from '@/stores/sftpStore'
@@ -26,105 +24,18 @@ import { useTftpStore } from '@/stores/tftpStore'
 import { useTunnelStore } from '@/stores/tunnelStore'
 import { call } from '@/lib/ipc'
 import { cn, latencyLevel } from '@/lib/utils'
-import { useI18n, type I18nKey } from '@/i18n'
-
-/**
- * 传输聚合。
- *
- * 为什么不能直接订阅 `s.transfers`：传输进行中主进程每 150ms 推一次进度
- * （sftpManager.ts:67 的 PROGRESS_THROTTLE_MS），每次 applyProgress 都
- * `[...s.transfers]` 重建数组（sftpStore.ts:424）。StatusBar 是常驻组件，
- * 订阅整个数组等于每秒跟着重渲染 6.7 次，而且 filter + 两次 reduce 跑在
- * 渲染函数体里，每次重渲染都要重算。
- *
- * 解法：把 filter/reduce 移进 selector，只返回渲染真正用到的四个标量，
- * 用 useShallow 比较。进度推进时如果这四项没变（例如只有 speedBps 变了），
- * 引用不变 → 不重渲染。传输结束、状态切换、百分比变化时才重渲染。
- *
- * 为什么保留 activeCount / activePct 两个派生值而不是订阅原始数组：
- * 渲染只用到 `active.length`、`active[0].direction`、`activePct`，
- * 数组本身从头到尾没被渲染 —— 订阅它就是纯浪费。
- */
-interface TransferSummary {
-  activeCount: number
-  activePct: number
-  /** 第一个活动任务的传输方向，决定状态栏图标 */
-  firstDirection: TransferTask['direction'] | null
-}
-
-const IDLE: TransferSummary = { activeCount: 0, activePct: 0, firstDirection: null }
-
-function summarizeTransfers(list: TransferTask[]): TransferSummary {
-  let activeCount = 0
-  let knownTotal = 0
-  let knownDone = 0
-  let ratioSum = 0
-  let firstDirection: TransferTask['direction'] | null = null
-
-  for (const t of list) {
-    if (t.status !== 'running' && t.status !== 'pending' && t.status !== 'paused') continue
-    if (activeCount === 0) firstDirection = t.direction
-    activeCount++
-    if (t.total > 0) {
-      knownTotal += t.total
-      knownDone += Math.min(t.transferred, t.total)
-      ratioSum += Math.min(t.transferred / t.total, 1)
-    }
-  }
-
-  let activePct = 0
-  if (knownTotal > 0) activePct = Math.round((knownDone / knownTotal) * 100)
-  else if (activeCount > 0) activePct = Math.round((ratioSum / activeCount) * 100)
-
-  return { activeCount, activePct, firstDirection }
-}
-
-const STATUS_TEXT_KEY: Record<ConnStatus, I18nKey> = {
-  connecting: 'common.status.connecting',
-  connected: 'common.status.connected',
-  disconnected: 'common.status.disconnected',
-  error: 'common.status.error'
-}
-
-/*
- * 连接中阶段的细分文案。
- *
- * 为什么值得区分：用户看到「连接中」卡住时，下一步动作完全取决于卡在哪 ——
- * tcp 未通要查网络/防火墙，auth 卡住要查凭据或键盘交互，jump 卡住要查跳板机。
- * 只说「连接中」等于什么都没说。
- */
-const PHASE_LABEL_KEY: Record<string, I18nKey> = {
-  tcp: 'common.status.phase.tcp',
-  handshake: 'common.status.phase.handshake',
-  auth: 'common.status.phase.auth',
-  jump: 'common.status.phase.jump',
-  shell: 'common.status.phase.shell'
-}
-
-const STATUS_DOT: Record<ConnStatus, string> = {
-  connecting: 'bg-warning animate-pulse-soft',
-  connected: 'bg-success',
-  disconnected: 'bg-ink-3',
-  error: 'bg-danger'
-}
-
-const LATENCY_CLS = {
-  none: 'text-ink-3',
-  good: 'text-success',
-  fair: 'text-warning',
-  bad: 'text-danger'
-} as const
-
-/**
- * 状态栏分隔符。
- *
- * 原来写的是 `<span className="text-edge">|</span>` —— 用文字竖线假装分割线。
- * 问题是这个字符在字体的中线偏上、宽度随字号变化，相邻项一多就出现
- * 高低不齐的「锯齿」。改成 1px×12px 的纯色方块，垂直居中由 flex 保证。
- */
-function Sep(): React.JSX.Element {
-  return <span className="h-3 w-px shrink-0 bg-edge" />
-}
+import { useI18n } from '@/i18n'
+import {
+  IDLE,
+  LATENCY_CLS,
+  PHASE_LABEL_KEY,
+  STATUS_DOT,
+  STATUS_TEXT_KEY,
+  Sep,
+  summarizeTransfers,
+  type TransferSummary
+} from './statusBar/statusMeta'
+import { SerialSegment, useBaudMenu } from './statusBar/SerialSegment'
 
 /**
  * 底部状态栏（28px，面板底 + 极细上边框，与 --size-statusbar 同口径）。
@@ -135,6 +46,8 @@ function Sep(): React.JSX.Element {
  * Git 分支的获取方式：在活动会话上跑一次 `git rev-parse --abbrev-ref HEAD`。
  * 不能每次渲染都问，所以按 sessionId 缓存，并在切换活动会话时才重查。
  * 非 Git 目录 / 未连接时静默不显示 —— 这里不该出现「not a git repository」这种噪音。
+ *
+ * 常量与传输聚合见 ./statusBar/statusMeta，串口段与波特率菜单见 ./statusBar/SerialSegment。
  */
 export function StatusBar(): React.JSX.Element {
   const { t } = useI18n()
@@ -157,7 +70,6 @@ export function StatusBar(): React.JSX.Element {
   )
   const showDock = useSftpStore((s) => s.showDock)
   const reconnect = useSessionStore((s) => s.reconnect)
-  const applySerialBaud = useSessionStore((s) => s.applySerialBaud)
   const tunnelCount = useTunnelStore(
     (s) => Object.values(s.runtimes).filter((r) => r.status === 'active').length
   )
@@ -181,9 +93,8 @@ export function StatusBar(): React.JSX.Element {
   const trzsz = useTrzszStore((s) => (sessionId ? s.bySession[sessionId] : undefined))
   const [branch, setBranch] = useState<string | null>(null)
   const [copiedTarget, setCopiedTarget] = useState(false)
-  const [baudOpen, setBaudOpen] = useState(false)
+  const baudMenu = useBaudMenu()
   const copyTimerRef = useRef<number | null>(null)
-  const baudRef = useRef<HTMLDivElement | null>(null)
 
   /* ---------- Git 分支：活动会话变更或有连接时查一次 ---------- */
   useEffect(() => {
@@ -214,27 +125,6 @@ export function StatusBar(): React.JSX.Element {
     }
   }, [])
 
-  useEffect(() => {
-    if (!baudOpen) return
-    const onDown = (e: MouseEvent): void => {
-      if (!baudRef.current?.contains(e.target as Node)) setBaudOpen(false)
-    }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setBaudOpen(false)
-    }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [baudOpen])
-
-  const serialCfg = session?.kind === 'serial' ? session.serialConfig : undefined
-  const serialFrame = serialCfg
-    ? `${serialCfg.baudRate ?? 115200} ${serialCfg.dataBits ?? 8}${(serialCfg.parity ?? 'none')[0].toUpperCase()}${serialCfg.stopBits ?? 1}`
-    : null
-
   const copyTarget = (): void => {
     if (!session) return
     void window.api.clip.write(session.target).then((res) => {
@@ -244,19 +134,6 @@ export function StatusBar(): React.JSX.Element {
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopiedTarget(false), 1200)
     })
-  }
-
-  const switchBaud = async (baud: number): Promise<void> => {
-    if (!session || !connected || baud === serialCfg?.baudRate) {
-      setBaudOpen(false)
-      return
-    }
-    const applied = await call(window.api.session.setBaud(session.id, baud), {
-      errorTitle: t('term.serial.setBaudFailed')
-    })
-    if (applied === null) return
-    applySerialBaud(session.id, applied)
-    setBaudOpen(false)
   }
 
   const openTftpOwner = (): void => {
@@ -457,67 +334,7 @@ export function StatusBar(): React.JSX.Element {
       )}
 
       {session?.kind === 'serial' ? (
-        <>
-          <span className="rounded bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">
-            SERIAL
-          </span>
-          {serialFrame && (
-            <>
-              <Sep />
-              <div ref={baudRef} className="relative">
-                <button
-                  type="button"
-                  className="rounded-sm px-1 font-mono tabular-nums text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
-                  title={t('common.status.switchBaud')}
-                  aria-haspopup="menu"
-                  aria-expanded={baudOpen}
-                  onClick={() => setBaudOpen((v) => !v)}
-                >
-                  {serialCfg?.baudRate ?? 115200}
-                </button>
-                {baudOpen && (
-                  <div
-                    role="menu"
-                    className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-32 overflow-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
-                  >
-                    {SERIAL_BAUD_PRESETS.map((baud) => (
-                      <button
-                        key={baud}
-                        type="button"
-                        role="menuitem"
-                        disabled={!connected}
-                        className={cn(
-                          'flex h-6 w-full min-w-0 items-center justify-between rounded-sm px-2 text-left font-mono text-2xs tabular-nums transition-colors duration-150',
-                          baud === (serialCfg?.baudRate ?? 115200)
-                            ? 'bg-accent/15 text-accent'
-                            : 'text-ink-2 hover:bg-hover',
-                          !connected && 'cursor-not-allowed opacity-50'
-                        )}
-                        onClick={() => void switchBaud(baud)}
-                      >
-                        <span className="truncate">{baud}</span>
-                        {baud === (serialCfg?.baudRate ?? 115200) && <Check size={10} />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <span className="font-mono">
-                {(serialCfg?.dataBits ?? 8)}
-                {(serialCfg?.parity ?? 'none')[0].toUpperCase()}
-                {(serialCfg?.stopBits ?? 1)}
-              </span>
-            </>
-          )}
-          <Sep />
-          <span className="font-mono">{(serialCfg?.charset ?? 'utf-8').toUpperCase()}</span>
-          <Sep />
-          <span className="font-mono">{(serialCfg?.newline ?? 'cr').toUpperCase()}</span>
-          <Sep />
-          <span className="font-mono tabular-nums">
-            {session.cols}×{session.rows}
-          </span>
-        </>
+        <SerialSegment session={session} connected={connected} menu={baudMenu} />
       ) : session ? (
         <>
           <span className="rounded bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">

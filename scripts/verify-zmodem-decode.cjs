@@ -13,6 +13,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { StringDecoder } = require('node:string_decoder')
 const { TextDecoder } = require('node:util')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 let pass = 0
@@ -78,16 +79,16 @@ const SAMPLE = '登录成功：设备型号 GW-200，温度 23.5℃\r\nroot@host
 })()
 
 ;(function sourcesVerify() {
-  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
-
-  const sm = read('src/main/ssh/sessionManager.ts')
+  const sm = readModuleSource(ROOT, 'src/main/ssh/sessionManager.ts', ['src/main/ssh/session'])
   check('主进程不自行解码原始输出', !/record\.decoder\.write/.test(sm))
   check('主进程按原始字节合帧', /pendingRaw/.test(sm))
   check('主进程不再生成 base64 raw', !/toString\('base64'\)/.test(sm))
   check('ZMODEM 只喂原始字节', /zmodemManager\.feed\(record\.id, raw/.test(sm))
   check(
     '普通 SSH 输出先走 JS 快筛（0x18 / 跨帧星号才建原生会话）',
-    /raw\.includes\(0x18\)/.test(read('src/main/ssh/zmodemBridge.ts'))
+    /raw\.includes\(0x18\)/.test(
+      readModuleSource(ROOT, 'src/main/ssh/zmodemBridge.ts', ['src/main/ssh/zmodem'])
+    )
   )
   check(
     'SFTP 预热排在 connected 广播之后并延迟 300ms',
@@ -96,11 +97,13 @@ const SAMPLE = '登录成功：设备型号 GW-200，温度 23.5℃\r\nroot@host
       /prewarmTimer[\s\S]*?\},\s*300\)/.test(sm)
   )
 
-  const sshTransport = read('src/main/transport/sshTransport.ts')
+  const sshTransport = readModuleSource(ROOT, 'src/main/transport/sshTransport.ts')
   check('SSH 传输用 StringDecoder 流式解码', /new StringDecoder\('utf-8'\)/.test(sshTransport))
   check('SSH 传输把 stderr 并入同一路数据', /stderr\.on\('data'/.test(sshTransport))
 
-  const serialTransport = read('src/main/transport/serialTransport.ts')
+  const serialTransport = readModuleSource(ROOT, 'src/main/transport/serialTransport.ts', [
+    'src/main/transport/serial'
+  ])
   check(
     '串口传输用流式解码器',
     /stream: true|getDecoder\(charset\)/.test(serialTransport)

@@ -21,6 +21,7 @@ const ts = require('typescript')
 const vm = require('node:vm')
 const { EditorState } = require('@codemirror/state')
 const { history, undo, isolateHistory } = require('@codemirror/commands')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT = path.join(ROOT, '.tsc-verify')
@@ -53,7 +54,10 @@ const STORE_STUBS = {
     const state = { uploadTaskId: null, uploadedPath: null, markUploaded() {} }
     export const useFirmwareStore = { getState: () => state }
   `,
-  '@/lib/taskNotify': `export function queueTransferNotify() {}`,
+  '@/lib/taskNotify': `
+    export function queueTransferNotify() {}
+    export function notifyTask() {}
+  `,
   './sessionStore': `
     export const useSessionStore = { getState: () => ({ sessions: [] }) }
     export function pickSshSession() { return null }
@@ -355,13 +359,13 @@ function extractDoSave() {
 }
 
 function extractUpdateListener() {
-  const file = path.join(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx')
+  const file = path.join(ROOT, 'src/renderer/src/components/files/remoteEditor/useEditorView.ts')
   const src = ts.createSourceFile(
-    'RemoteEditor.tsx',
+    'useEditorView.ts',
     fs.readFileSync(file, 'utf8'),
     ts.ScriptTarget.Latest,
     true,
-    ts.ScriptKind.TSX
+    ts.ScriptKind.TS
   )
   let node
   const walk = (n) => {
@@ -871,7 +875,7 @@ async function caseShellSameLengthConflict(useSftpStore, SftpManager) {
 /* ------------------------------ 静态断言 ------------------------------ */
 
 function staticChecks() {
-  const editor = fs.readFileSync(path.join(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx'), 'utf8')
+  const editor = readModuleSource(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx')
   const finishCalls = (editor.match(/finishEditorStream\(streamId\)/g) || []).length
   check('流式读取收尾（完成 / 失败）都同步 store.loading', finishCalls >= 2, finishCalls)
 }

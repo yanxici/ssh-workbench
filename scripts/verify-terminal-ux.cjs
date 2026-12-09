@@ -9,6 +9,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const esbuild = require('esbuild')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT = path.join(ROOT, '.tsc-verify')
@@ -29,9 +30,9 @@ function ev(key, { ctrl = false, shift = false, alt = false, meta = false } = {}
 
 async function main() {
   // ---- WP1：静态反证（右键发送文件不能走被 paths.length === 0 拦截的分支）----
-  const tvSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/components/terminal/TerminalView.tsx'),
-    'utf8'
+  const tvSrc = readModuleSource(
+    ROOT,
+    'src/renderer/src/components/terminal/TerminalView.tsx'
   )
   check(
     'WP1: 右键「发送文件…」不再调用 startUpload([]) 被空数组拦截',

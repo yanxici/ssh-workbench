@@ -17,6 +17,7 @@ const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./l
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 function pickPort(min, max) { return min + Math.floor(Math.random() * (max - min)) }
@@ -91,7 +92,7 @@ function connect(url) {
   sockets.push(ws)
   return { ready, send, evaluate, ws }
 }
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
+const read = (rel) => readModuleSource(ROOT, rel)
 /* 取某个 CSS 块（从 selector 起到配对的 }），用于断言「这段规则里确实写了这几行」 */
 function cssBlock(css, selector) {
   const i = css.indexOf(selector)

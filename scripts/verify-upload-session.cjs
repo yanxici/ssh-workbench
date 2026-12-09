@@ -14,9 +14,10 @@
  */
 const fs = require('node:fs')
 const path = require('node:path')
+const { collectModuleFiles, readModuleSource } = require('./lib/read-module.cjs')
 
 const root = path.join(__dirname, '..')
-const storePath = path.join(root, 'src/renderer/src/stores/sftpStore.ts')
+const storeRel = 'src/renderer/src/stores/sftpStore.ts'
 const actions = [
   'uploadPaths',
   'uploadFileDialog',
@@ -43,7 +44,7 @@ const fail = (msg) => {
   console.log('  FAIL  ' + msg)
 }
 
-const store = fs.readFileSync(storePath, 'utf8')
+const store = readModuleSource(root, storeRel)
 const lineOf = (text, index) => text.slice(0, index).split(/\r?\n/).length
 
 /* 1. 动作函数体里不允许读 store 自己的 sessionId */
@@ -76,18 +77,20 @@ for (const name of actions) {
 /* 3. 调用点第一个实参是 sessionId（跳过同名本地包装） */
 console.log('\n[3] 面板调用点显式传 sessionId')
 for (const rel of callerFiles) {
-  const abs = path.join(root, rel)
-  const src = fs.readFileSync(abs, 'utf8')
   const hits = []
-  for (const name of actions) {
-    const locallyDefined = new RegExp(
-      `(?:const|function)\\s+${name}\\s*(?::[^=]*)?=\\s*(?:\\(|async|function)|function\\s+${name}\\s*\\(`
-    ).test(src)
-    if (locallyDefined) continue
-    const callPattern = new RegExp(`\\b${name}\\(\\s*(?!sessionId\\b)`, 'g')
-    let m
-    while ((m = callPattern.exec(src)) !== null) {
-      hits.push(`${name}() @ ${rel}:${lineOf(src, m.index)} 首参不是 sessionId`)
+  for (const file of collectModuleFiles(root, rel)) {
+    const abs = path.join(root, file)
+    const src = fs.readFileSync(abs, 'utf8')
+    for (const name of actions) {
+      const locallyDefined = new RegExp(
+        `(?:const|function)\\s+${name}\\s*(?::[^=]*)?=\\s*(?:\\(|async|function)|function\\s+${name}\\s*\\(`
+      ).test(src)
+      if (locallyDefined) continue
+      const callPattern = new RegExp(`\\b${name}\\(\\s*(?!sessionId\\b)`, 'g')
+      let m
+      while ((m = callPattern.exec(src)) !== null) {
+        hits.push(`${name}() @ ${file}:${lineOf(src, m.index)} 首参不是 sessionId`)
+      }
     }
   }
   if (hits.length === 0) pass(`${rel} 全部显式传参`)

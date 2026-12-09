@@ -15,6 +15,7 @@ const fs = require('fs')
 const path = require('path')
 const os = require('os')
 const esbuild = require('esbuild')
+const ts = require('typescript')
 
 const ROOT = path.join(__dirname, '..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -46,18 +47,64 @@ check('ipc.ts 常量总数为 206', constants.size === 206, String(constants.siz
 check('invoke 通道 186 个', invokeValues.size === 186, String(invokeValues.size))
 check('event 通道 20 个', eventValues.size === 20, String(eventValues.size))
 
-/* ---------- 2. ipcContract.ts 覆盖 ---------- */
-const contractSrc = read('src/shared/ipcContract.ts')
-function interfaceBody(name) {
-  const start = contractSrc.indexOf(`export interface ${name} {`)
-  if (start < 0) return ''
-  const end = contractSrc.indexOf('\n}', start)
-  return contractSrc.slice(start, end)
+/* ---------- 2. ipcContract.ts / ipcContract/*.ts 覆盖 ---------- */
+const contractDir = path.join(ROOT, 'src/shared/ipcContract')
+const contractFiles = [
+  path.join(ROOT, 'src/shared/ipcContract.ts'),
+  ...(fs.existsSync(contractDir)
+    ? fs
+        .readdirSync(contractDir)
+        .filter((name) => name.endsWith('.ts'))
+        .sort()
+        .map((name) => path.join(contractDir, name))
+    : [])
+]
+const interfaceDecls = new Map()
+for (const file of contractFiles) {
+  const sourceFile = ts.createSourceFile(
+    path.basename(file),
+    fs.readFileSync(file, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  )
+  for (const stmt of sourceFile.statements) {
+    if (ts.isInterfaceDeclaration(stmt)) {
+      interfaceDecls.set(stmt.name.text, { decl: stmt, sourceFile })
+    }
+  }
 }
-const invokeBody = interfaceBody('IpcInvokeContract')
-const eventBody = interfaceBody('IpcEventContract')
-const contractInvoke = new Set([...invokeBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
-const contractEvent = new Set([...eventBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
+function collectInterfaceMembers(name, out = new Map(), visited = new Set()) {
+  if (visited.has(name)) return out
+  visited.add(name)
+  const entry = interfaceDecls.get(name)
+  if (!entry) return out
+  const { decl, sourceFile } = entry
+  if (decl.heritageClauses) {
+    for (const clause of decl.heritageClauses) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue
+      for (const typeNode of clause.types) {
+        if (ts.isIdentifier(typeNode.expression)) {
+          collectInterfaceMembers(typeNode.expression.text, out, visited)
+        }
+      }
+    }
+  }
+  for (const member of decl.members) {
+    if (!ts.isPropertySignature(member)) continue
+    if (
+      ts.isStringLiteral(member.name) ||
+      ts.isNoSubstitutionTemplateLiteral(member.name)
+    ) {
+      out.set(member.name.text, member.type ? member.type.getText(sourceFile) : '')
+    }
+  }
+  return out
+}
+const invokeMembers = collectInterfaceMembers('IpcInvokeContract')
+const eventMembers = collectInterfaceMembers('IpcEventContract')
+const contractInvoke = new Set(invokeMembers.keys())
+const contractEvent = new Set(eventMembers.keys())
 
 check('IpcInvokeContract 恰好 186 条', contractInvoke.size === 186, String(contractInvoke.size))
 check('IpcEventContract 恰好 20 条', contractEvent.size === 20, String(contractEvent.size))
@@ -128,12 +175,9 @@ const HIGH_RISK_EXTRA = [
 ]
 
 // 从契约体里判断该通道是否带参数（args: [] 视为无参）
-const chunks = invokeBody.split(/\n\s{2}(?=')/)
 const argsByChannel = new Map()
-for (const chunk of chunks) {
-  const key = chunk.match(/^'([^']+)'/)?.[1]
-  if (!key) continue
-  const hasArgs = !/args:\s*\[\s*\]/.test(chunk)
+for (const [key, typeText] of invokeMembers) {
+  const hasArgs = !/args:\s*\[\s*\]/.test(typeText)
   argsByChannel.set(key, hasArgs)
 }
 

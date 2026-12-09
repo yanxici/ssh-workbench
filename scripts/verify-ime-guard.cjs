@@ -39,6 +39,7 @@
  */
 const fs = require('fs')
 const path = require('path')
+const ts = require('typescript')
 
 const ROOT = path.join(__dirname, '..')
 const SRC = path.join(ROOT, 'src', 'renderer', 'src')
@@ -53,12 +54,12 @@ function check(name, cond, extra) {
   }
 }
 
-function collect(dir, out = []) {
+function collect(dir, ext = '.tsx', out = []) {
   for (const f of fs.readdirSync(dir)) {
     const p = path.join(dir, f)
     const st = fs.statSync(p)
-    if (st.isDirectory()) collect(p, out)
-    else if (f.endsWith('.tsx')) out.push(p)
+    if (st.isDirectory()) collect(p, ext, out)
+    else if (f.endsWith(ext) && !f.endsWith('.d.ts')) out.push(p)
   }
   return out
 }
@@ -200,17 +201,65 @@ function headOf(lines, fromLine) {
   return body.join(' ')
 }
 
-const files = collect(SRC)
-const needGuard = []
-const rows = []
-
-for (const p of files) {
+const tsxFiles = collect(SRC, '.tsx')
+const tsFiles = collect(SRC, '.ts')
+const tsxIndex = new Map()
+for (const p of tsxFiles) {
   const raw = fs.readFileSync(p, 'utf8')
   const src = raw.replace(/\r\n/g, '\n')
   const lines = src.split('\n')
   const lmap = lineIndex(src)
   const elements = parseElements(src, lmap)
   const rel = p.slice(ROOT.length + 1).replace(/\\/g, '/')
+  const importedComponents = new Map()
+  for (const m of src.matchAll(
+    /import\s+\{([^}]+)\}\s+from\s+['"](\.[^'"]+)['"]/g
+  )) {
+    const targetBase = path.resolve(path.dirname(p), m[2])
+    const targetFile = [targetBase + '.tsx', path.join(targetBase, 'index.tsx')].find((cand) =>
+      fs.existsSync(cand)
+    )
+    if (!targetFile) continue
+    for (const part of m[1].split(',')) {
+      const clean = part.trim().replace(/^type\s+/, '')
+      const asMatch = clean.match(/^([A-Z][\w$]*)(?:\s+as\s+([A-Z][\w$]*))?$/)
+      if (asMatch) importedComponents.set(asMatch[2] || asMatch[1], targetFile)
+    }
+  }
+  tsxIndex.set(p, {
+    path: p,
+    rel,
+    src,
+    lines,
+    elements,
+    hasInput: /<input|<textarea/.test(src),
+    importedComponents
+  })
+}
+
+function classifyHost(meta, anchorLine) {
+  const hostEl = hostAt(meta.elements, anchorLine)
+  const tag = hostEl ? hostEl.name : null
+  if (tag === 'input' || tag === 'textarea') return { tag, kind: 'input' }
+  if (!hostEl) return { tag, kind: 'unknown' }
+  const from = hostEl.openStartLine - 1
+  const to = hostEl.closeLine ?? hostEl.openEndLine
+  const subtree = meta.lines.slice(from, to).join('\n')
+  if (/<input|<textarea/.test(subtree)) return { tag, kind: 'container-with-input' }
+  // 拆分后子输入框可能下沉到同目录子组件，沿本地相对导入再查一层
+  for (const [compName, targetFile] of meta.importedComponents) {
+    if (new RegExp(`<${compName}\\b`).test(subtree) && tsxIndex.get(targetFile)?.hasInput) {
+      return { tag, kind: 'container-with-input' }
+    }
+  }
+  return { tag, kind: 'row' }
+}
+
+const needGuard = []
+const rows = []
+
+for (const meta of tsxIndex.values()) {
+  const { rel, lines } = meta
 
   for (let li = 0; li < lines.length; li++) {
     if (!/key === 'Enter'/.test(lines[li])) continue
@@ -238,24 +287,101 @@ for (const p of files) {
       }
     }
 
-    const hostEl = hostAt(elements, anchorLine)
-    const tag = hostEl ? hostEl.name : null
-
-    let kind
-    if (tag === 'input' || tag === 'textarea') kind = 'input'
-    else if (hostEl) {
-      // 容器：子树区间里有没有 input
-      const from = hostEl.openStartLine - 1
-      const to = hostEl.closeLine ?? hostEl.openEndLine
-      const subtree = lines.slice(from, to).join('\n')
-      kind = /<input|<textarea/.test(subtree) ? 'container-with-input' : 'row'
-    } else kind = 'unknown'
+    const { tag, kind } = classifyHost(meta, anchorLine)
 
     const head = headOf(lines, hLine - 1)
     const guarded = /isImeComposing\s*\(\s*e\s*\)/.test(head)
     const badGuard = /e\.isComposing/.test(head)
 
     const item = { rel, line: lineNo, hLine, tag, kind, guarded, badGuard }
+    if (kind === 'input' || kind === 'container-with-input') needGuard.push(item)
+    else rows.push(item)
+  }
+}
+
+// 扩展扫描渲染层 .ts 中被 .tsx 挂载到 onKeyDown 的具名 Enter handler
+function findTsxMount(fnName) {
+  const escaped = fnName.replace(/\$/g, '\\$')
+  const directRe = new RegExp(`onKeyDown=\\{(?:[a-zA-Z_$][\\w$]*\\.)?${escaped}\\}`)
+  const callRe = new RegExp(`\\b${escaped}\\s*\\(`)
+  for (const meta of tsxIndex.values()) {
+    for (let k = 0; k < meta.lines.length; k++) {
+      if (directRe.test(meta.lines[k])) return { meta, anchorLine: k + 1 }
+    }
+    for (let k = 0; k < meta.lines.length; k++) {
+      if (!callRe.test(meta.lines[k])) continue
+      for (let j = k; j >= 0 && j > k - 10; j--) {
+        const wrapper = meta.lines[j].match(/const\s+([a-zA-Z_$][\w$]*)\s*=/)
+        if (!wrapper) continue
+        const wRe = new RegExp(`onKeyDown=\\{${wrapper[1].replace(/\$/g, '\\$')}\\}`)
+        for (let m = 0; m < meta.lines.length; m++) {
+          if (wRe.test(meta.lines[m])) return { meta, anchorLine: m + 1 }
+        }
+        break
+      }
+    }
+  }
+  return null
+}
+
+function findNamedHandlerAt(sourceFile, enterLine) {
+  let found = null
+  const visit = (node) => {
+    let name = null
+    let body = null
+    if (ts.isFunctionDeclaration(node) && node.name && node.body) {
+      name = node.name.text
+      body = node.body
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+    ) {
+      name = node.name.text
+      body = node.initializer.body
+    }
+    if (name && body) {
+      const startLine = sourceFile.getLineAndCharacterOfPosition(body.getStart(sourceFile)).line + 1
+      const endLine = sourceFile.getLineAndCharacterOfPosition(body.getEnd()).line + 1
+      if (enterLine >= startLine && enterLine <= endLine) {
+        // 取最内层的具名 handler（避免停在外层 custom hook 函数上）
+        found = { name, bodyStartLine: startLine }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return found
+}
+
+for (const p of tsFiles) {
+  const src = fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')
+  if (!/key === 'Enter'/.test(src)) continue
+  const lines = src.split('\n')
+  const rel = p.slice(ROOT.length + 1).replace(/\\/g, '/')
+  const sourceFile = ts.createSourceFile(
+    path.basename(p),
+    src,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  )
+
+  for (let li = 0; li < lines.length; li++) {
+    if (!/key === 'Enter'/.test(lines[li])) continue
+    const lineNo = li + 1
+    const handler = findNamedHandlerAt(sourceFile, lineNo)
+    if (!handler) continue
+    const mount = findTsxMount(handler.name)
+    if (!mount) continue
+
+    const { tag, kind } = classifyHost(mount.meta, mount.anchorLine)
+    const head = headOf(lines, handler.bodyStartLine - 1)
+    const guarded = /isImeComposing\s*\(\s*e\s*\)/.test(head)
+    const badGuard = /e\.isComposing/.test(head)
+
+    const item = { rel, line: lineNo, hLine: handler.bodyStartLine, tag, kind, guarded, badGuard }
     if (kind === 'input' || kind === 'container-with-input') needGuard.push(item)
     else rows.push(item)
   }
@@ -274,13 +400,14 @@ for (const it of rows) {
 
 console.log('\n=== 断言 ===')
 check(
-  '需要守卫的 handler 数 === 21（少一处就是漏修）',
+  '需要守卫的 handler 数 === 24（原 21 处 + 3 处拆分后纳入的 .ts 具名 handler，少一处就是漏修）',
   /* 14 -> 15（v2.3.2 UpdateSection 更新通道输入框）-> 16（v2.4.0 PasteConfirmDialog textarea Ctrl+Enter 提交）
      -> 17（v2.5.0 TerminalSection NumericField 字号/行高/回滚数字框 Enter 提交）
      -> 19（Batch A 欢迎页 Quick Connect 与标签切换器过滤框）
-     -> 21（Batch C 标签切换器快照保存框与欢迎页快照重命名框）。
+     -> 21（Batch C 标签切换器快照保存框与欢迎页快照重命名框）
+     -> 24（大文件拆分后扩展扫描渲染层 .ts 具名 onKeyDown handler，除恢复 CommandCenter/CommandPanel 外新增纳入 remoteEditor 的 find/replace/goto 3 处输入框）。
      全部均已配 isImeComposing(e)，由下方兄弟断言同步把关。 */
-  needGuard.length === 21,
+  needGuard.length === 24,
   `实际 ${needGuard.length}`
 )
 check(

@@ -26,7 +26,17 @@ function check(name, ok, extra) {
 }
 
 async function main() {
-  const smSrc = fs.readFileSync(path.join(ROOT, 'src/main/ssh/sessionManager.ts'), 'utf8')
+  const sessionDir = path.join(ROOT, 'src/main/ssh/session')
+  const smSrc = [
+    fs.readFileSync(path.join(ROOT, 'src/main/ssh/sessionManager.ts'), 'utf8'),
+    ...(fs.existsSync(sessionDir)
+      ? fs
+          .readdirSync(sessionDir)
+          .sort()
+          .filter((name) => /\.ts$/.test(name))
+          .map((name) => fs.readFileSync(path.join(sessionDir, name), 'utf8'))
+      : [])
+  ].join('\n')
   check(
     'WP4: sessionManager 已接入 adaptiveFlush',
     /onAdaptiveFeed/.test(smSrc) && /onAdaptiveFlush/.test(smSrc)

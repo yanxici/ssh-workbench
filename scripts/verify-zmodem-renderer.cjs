@@ -14,6 +14,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const esbuild = require('esbuild')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'zm-renderer-'))
@@ -196,7 +197,7 @@ function staticSuite() {
   check('渲染层不再有 feedZmodem', !/\bfeedZmodem\b/.test(rendererSource))
   check('渲染层不再有 Sentry 协议入口', !/\bZmodemSentry\b|\b__ZM_TEST__\b.*zmodem/i.test(rendererSource))
 
-  const app = read('src/renderer/src/App.tsx')
+  const app = readModuleSource(ROOT, 'src/renderer/src/App.tsx')
   check(
     'App 只把状态/确认事件灌入镜像',
     /on\.zmodemState\(\(state\) => applyZmodemState\(state\)\)/.test(app) &&
@@ -209,7 +210,7 @@ function staticSuite() {
   check('会话总线无 base64 解码', !/base64/i.test(stripComments(bus)))
   check('会话总线不再依赖 Buffer', !/\bBuffer\b/.test(bus))
 
-  const terminal = read('src/renderer/src/components/terminal/TerminalView.tsx')
+  const terminal = readModuleSource(ROOT, 'src/renderer/src/components/terminal/TerminalView.tsx')
   check(
     '终端视图不再挂 ZMODEM 协议',
     !/@\/lib\/zmodem|feedZmodem|zmodemSentry/i.test(stripComments(terminal))
@@ -250,7 +251,7 @@ function staticSuite() {
     !/\bZM_(?:PICK_FILES|PICK_DIR|SAVE_BEGIN|SAVE_APPEND|SAVE_FINISH|SEND_BYTES)\b/.test(ipc)
   )
 
-  const preload = read('src/preload/index.ts')
+  const preload = readModuleSource(ROOT, 'src/preload/index.ts', ['src/preload/api'])
   check(
     'preload 暴露状态/确认订阅',
     /zmodemState:/.test(preload) && /zmodemConfirm:/.test(preload)

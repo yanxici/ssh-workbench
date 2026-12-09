@@ -1,22 +1,17 @@
 import type * as React from 'react'
 import { lazy, Suspense, useEffect, useRef, type DragEvent } from 'react'
-import { BellOff, BellRing, Loader2, Maximize2, Minimize2, X } from 'lucide-react'
-import type { ConnStatus } from '@shared/types'
+import { Loader2 } from 'lucide-react'
 import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
 import { LazyTerminalView as TerminalView, loadTerminalChunk } from '@/lib/terminalChunk'
 import { useSplitStore } from '@/stores/splitStore'
 import { useSftpStore } from '@/stores/sftpStore'
 import { WelcomeQuickLaunch } from './WelcomeQuickLaunch'
+import { SplitDivider, SyncBar } from './mainWorkspace/SplitChrome'
+import { PaneHeader } from './mainWorkspace/PaneHeader'
 import { isNestedPane } from '@/lib/paneRegistry'
 import { useI18n } from '@/i18n'
-import {
-  layoutPaneTree,
-  leafIds,
-  type PaneDivider,
-  type PaneNode,
-  type PaneRect
-} from '@/lib/paneTree'
+import { layoutPaneTree, leafIds, type PaneNode, type PaneRect } from '@/lib/paneTree'
 
 const ZmodemOverlay = lazy(() =>
   import('@/components/terminal/ZmodemOverlay').then((m) => ({ default: m.ZmodemOverlay }))
@@ -27,13 +22,6 @@ const RemoteEditor = lazy(() =>
 const LargeLogView = lazy(() =>
   import('@/components/files/LargeLogView').then((m) => ({ default: m.LargeLogView }))
 )
-
-const PANE_STATUS_DOT: Record<ConnStatus, string> = {
-  connecting: 'bg-warning animate-pulse-soft',
-  connected: 'bg-success',
-  disconnected: 'bg-ink-3',
-  error: 'bg-danger'
-}
 
 /**
  * 主工作区：终端 / 编辑器的容器。
@@ -48,145 +36,9 @@ const PANE_STATUS_DOT: Record<ConnStatus, string> = {
  *
  * 分屏是「一个标签 = 一棵 pane 树」：标签只切一次 display，标签内部按树
  * 算出每格的百分比矩形。所有格子仍然常挂，只是切 display —— 同一条红线。
- */
-
-/* ------------------------------------------------------------------ *
- *  分隔条
- * ------------------------------------------------------------------ */
-
-/**
- * 分屏分隔条。
  *
- * 拖拽时只写内存里的 ratio（splitStore.setSplitRatio 不落盘），
- * 松手才 setDragging(false) 触发一次 fit + 一次落盘。
- * 拖拽期间 TerminalView 的 fit 被 draggingSplit 旁路掉 —— 否则每帧重排整屏，
- * 画面抖得没法看（这一条踩过）。
+ * 分隔条 / 同步输入条见 ./mainWorkspace/SplitChrome，窗格标题条见 ./mainWorkspace/PaneHeader。
  */
-function SplitDivider({
-  divider,
-  ownerId,
-  containerRef
-}: {
-  divider: PaneDivider
-  ownerId: string
-  containerRef: React.RefObject<HTMLDivElement | null>
-}): React.JSX.Element {
-  const { t } = useI18n()
-  const row = divider.dir === 'row'
-
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (e.button !== 0) return
-    e.preventDefault()
-    const el = containerRef.current
-    if (!el) return
-    const box = el.getBoundingClientRect()
-    if (box.width === 0 || box.height === 0) return
-
-    const store = useSplitStore.getState()
-    store.setDragging(true)
-    const basePct = row ? divider.splitRect.x : divider.splitRect.y
-    const spanPct = row ? divider.splitRect.w : divider.splitRect.h
-
-    const move = (ev: PointerEvent): void => {
-      /*
-       * 换算必须用**该 split 自己的矩形**，不能用整个容器：
-       * 嵌套时分隔条只管其中一小块，按容器换算会把指针位移放大一倍，
-       * 拖起来像「飞出去」。
-       */
-      const pct = ((row ? ev.clientX - box.left : ev.clientY - box.top) / (row ? box.width : box.height)) * 100
-      const ratio = spanPct > 0 ? (pct - basePct) / spanPct : 0.5
-      store.setSplitRatio(ownerId, divider.id, ratio)
-    }
-    const up = (): void => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', up)
-      // 松手：解除旁路 + refitTick+1 + 落盘
-      useSplitStore.getState().setDragging(false)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    window.addEventListener('pointercancel', up)
-  }
-
-  return (
-    <div
-      role="separator"
-      aria-orientation={row ? 'vertical' : 'horizontal'}
-      aria-label={t('common.workspace.splitDivider')}
-      className={cn(
-        'group/sd absolute z-20',
-        row ? 'w-[6px] cursor-col-resize' : 'h-[6px] cursor-row-resize'
-      )}
-      style={{
-        // 热区 6px 盖在分割线上，用负偏移让视觉中线对齐计算出的边界
-        left: `${divider.rect.x}%`,
-        top: `${divider.rect.y}%`,
-        width: row ? 6 : `${divider.rect.w}%`,
-        height: row ? `${divider.rect.h}%` : 6,
-        marginLeft: row ? -3 : 0,
-        marginTop: row ? 0 : -3
-      }}
-      onPointerDown={onPointerDown}
-    >
-      <span
-        className={cn(
-          'pointer-events-none absolute bg-edge transition-colors duration-150 group-hover/sd:bg-accent/70',
-          row
-            ? 'inset-y-0 left-1/2 w-px -translate-x-1/2'
-            : 'inset-x-0 top-1/2 h-px -translate-y-1/2'
-        )}
-      />
-    </div>
-  )
-}
-
-/* ------------------------------------------------------------------ *
- *  同步输入条
- * ------------------------------------------------------------------ */
-
-/**
- * 同步输入条只在多窗格时出现，且只占一条 28px —— 单窗格标签什么都不多。
- *
- * 开启态必须足够刺眼：之后在这屏里敲的每一个字都会进到所有已连接的窗格，
- * 包括那台正在跑 rm -rf 的机器。一条安静的灰色小开关不够，用琥珀色整条铺满
- * 再加一个实心点，扫一眼就知道自己在「同时指挥多台」。
- */
-function SyncBar({ ownerId, syncOn }: { ownerId: string; syncOn: boolean }): React.JSX.Element {
-  const { t } = useI18n()
-  const toggleSync = useSplitStore((s) => s.toggleSync)
-  return (
-    <div
-      className={cn(
-        'z-30 flex h-7 shrink-0 items-center gap-2 border-b px-2.5',
-        syncOn
-          ? 'border-warning/50 bg-warning/15 text-warning'
-          : 'border-edge-soft bg-panel/80 text-ink-3'
-      )}
-    >
-      <button
-        type="button"
-        onClick={() => toggleSync(ownerId)}
-        title={syncOn ? t('workspace.sync.on') : t('workspace.sync.off')}
-        className={cn(
-          'flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-2xs transition-colors duration-150',
-          syncOn
-            ? 'border-warning/60 bg-warning/20 text-warning hover:bg-warning/30'
-            : 'border-edge bg-raised text-ink-3 hover:text-ink-2'
-        )}
-      >
-        <span
-          className={cn('h-1.5 w-1.5 rounded-full', syncOn ? 'bg-warning' : 'bg-ink-3/60')}
-        />
-        {syncOn ? t('workspace.sync.active') : t('workspace.sync.label')}
-      </button>
-      <span className="min-w-0 flex-1 truncate text-2xs">
-        {syncOn ? t('workspace.sync.on') : t('workspace.sync.off')}
-      </span>
-    </div>
-  )
-}
-
 export function MainWorkspace({
   sessions,
   activeId,
@@ -208,10 +60,6 @@ export function MainWorkspace({
   const trees = useSplitStore((s) => s.trees)
   const syncByTab = useSplitStore((s) => s.syncByTab)
   const zoomedPaneByTab = useSplitStore((s) => s.zoomedPaneByTab)
-  const syncMutedIds = useSplitStore((s) => s.syncMutedIds)
-  const toggleZoomPane = useSplitStore((s) => s.toggleZoomPane)
-  const toggleSyncMute = useSplitStore((s) => s.toggleSyncMute)
-  const closePane = useSplitStore((s) => s.closePane)
   const largeLog = useSftpStore((s) => s.largeLog)
   const sftpPanelOpen = useSftpStore((s) => s.open)
   const editing = useSftpStore((s) => s.editing)
@@ -431,75 +279,16 @@ export function MainWorkspace({
                     )}
                   >
                     {p.multi && (
-                      <div
-                        className={cn(
-                          'flex h-5 shrink-0 items-center gap-1 border-b border-t-2 bg-panel px-1.5 text-3xs',
-                          p.focused
-                            ? 'border-t-accent border-b-edge-soft text-ink-2'
-                            : 'border-t-transparent border-b-edge-soft text-ink-3'
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'h-1.5 w-1.5 shrink-0 rounded-full',
-                            PANE_STATUS_DOT[s.status]
-                          )}
-                        />
-                        <span className="shrink-0 tabular-nums text-ink-3">#{p.paneIndex}</span>
-                        <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                        {syncOn && (
-                          <button
-                            type="button"
-                            className={cn(
-                              'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-colors duration-150 hover:bg-hover',
-                              syncMutedIds[p.sessionId] ? 'text-warning' : 'text-ink-3 hover:text-ink'
-                            )}
-                            title={
-                              syncMutedIds[p.sessionId]
-                                ? t('common.workspace.unmuteSync')
-                                : t('common.workspace.muteSync')
-                            }
-                            aria-label={
-                              syncMutedIds[p.sessionId]
-                                ? t('common.workspace.unmuteSync')
-                                : t('common.workspace.muteSync')
-                            }
-                            onClick={() => toggleSyncMute(p.sessionId)}
-                          >
-                            {syncMutedIds[p.sessionId] ? (
-                              <BellOff size={10} />
-                            ) : (
-                              <BellRing size={10} />
-                            )}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
-                          title={
-                            p.zoomed
-                              ? t('common.workspace.restorePane')
-                              : t('common.workspace.zoomPane')
-                          }
-                          aria-label={
-                            p.zoomed
-                              ? t('common.workspace.restorePane')
-                              : t('common.workspace.zoomPane')
-                          }
-                          onClick={() => toggleZoomPane(p.ownerId, p.sessionId)}
-                        >
-                          {p.zoomed ? <Minimize2 size={10} /> : <Maximize2 size={10} />}
-                        </button>
-                        <button
-                          type="button"
-                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
-                          title={t('common.workspace.closePane')}
-                          aria-label={t('common.workspace.closePane')}
-                          onClick={() => closePane(p.sessionId)}
-                        >
-                          <X size={10} />
-                        </button>
-                      </div>
+                      <PaneHeader
+                        sessionId={p.sessionId}
+                        ownerId={p.ownerId}
+                        paneIndex={p.paneIndex}
+                        title={s.title}
+                        status={s.status}
+                        focused={p.focused}
+                        zoomed={p.zoomed}
+                        syncOn={syncOn}
+                      />
                     )}
                     {/*
                       * fallback 用纯色铺满格子：不能白屏、不能有布局跳动，

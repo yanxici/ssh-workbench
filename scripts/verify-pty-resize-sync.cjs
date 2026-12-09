@@ -17,6 +17,7 @@ const path = require('node:path')
 const esbuild = require('esbuild')
 const { Server } = require('ssh2')
 const { ed25519HostKey } = require('./lib/testkeys.cjs')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT_BASE = path.join(ROOT, '.tsc-verify')
@@ -252,9 +253,9 @@ async function main() {
   await waitFor(() => liveConns.size === 0, 2000)
 
   /* 5. 渲染层 TerminalView 契约检查：connected 同步、零高保护、字体就绪重算 */
-  const tvSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/components/terminal/TerminalView.tsx'),
-    'utf8'
+  const tvSrc = readModuleSource(
+    ROOT,
+    'src/renderer/src/components/terminal/TerminalView.tsx'
   )
   check(
     'Case 5a: TerminalView 在 session.status 变为 connected 时补调 fitAndSyncSize',

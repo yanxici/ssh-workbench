@@ -1,0 +1,135 @@
+import type * as React from 'react'
+import { lazy, Suspense } from 'react'
+import type { Command } from '@shared/types'
+import { useLayoutStore } from '@/stores/layoutStore'
+import { useUiStore } from '@/stores/uiStore'
+import { DangerConfirmDialog, VariablePromptDialog } from '@/components/execution/ExecutionDialogs'
+import { ToastHost } from '@/components/ui'
+/**
+ * 面板 chunk 的空闲预加载与骨架兜底（阶段 2）。
+ *
+ * lazy() 本身不变 —— 它负责「按需拆包」；本阶段补的是「切换时不该白屏」：
+ *   - 启动后空闲时把其余面板的 chunk 逐步拉下来（prefetchPanelsIdle）；
+ *   - 真没加载完时才用 PanelSkeleton 兜底，骨架尺寸与真实面板一致。
+ */
+import { PanelSkeleton } from '@/components/panels/PanelSkeleton'
+import { panelIdFor } from '@/lib/panelPrefetch'
+import { PANEL_BY_ID, PANELS, usePanelOpenState } from '@/lib/panelRegistry'
+import { useI18n } from '@/i18n'
+
+/**
+ * 重量级功能面板改为按需加载。
+ *
+ * 这些面板即使都自带 `if (!open) return null` 守卫、不产生渲染开销，
+ * 代码本身仍会全部打进首包并在启动时求值。拆出去之后只有真正打开时才取 chunk。
+ * 注意：挂载条件必须与面板自身的守卫一致，否则会破坏它们首次打开时的
+ * 数据加载副作用（如 diag 的 loadSections）。
+ */
+const ConnectionEditor = lazy(() =>
+  import('@/components/connections/ConnectionEditor').then((m) => ({ default: m.ConnectionEditor }))
+)
+const CommandCenter = lazy(() =>
+  import('@/components/commands/CommandCenter').then((m) => ({ default: m.CommandCenter }))
+)
+const CommandEditor = lazy(() =>
+  import('@/components/commands/CommandEditor').then((m) => ({ default: m.CommandEditor }))
+)
+const SettingsPanel = lazy(() =>
+  import('@/components/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel }))
+)
+
+export interface CommandEditorState {
+  open: boolean
+  initial: Command | null
+  presetGroup: string | undefined
+}
+
+/**
+ * 外壳末尾的弹窗/模态编排：命令中心、连接/命令编辑器、按需面板、设置与全局对话框。
+ *
+ * 渲染为 Fragment，DOM 仍是根容器的直接子节点，层级与顺序和拆分前一致。
+ */
+export function AppOverlays({
+  cmdEditor,
+  onCloseCmdEditor,
+  onEditCommand
+}: {
+  cmdEditor: CommandEditorState
+  onCloseCmdEditor: () => void
+  onEditCommand: (initial: Command | null, presetGroup?: string) => void
+}): React.JSX.Element {
+  const settingsOpen = useLayoutStore((s) => s.settingsOpen)
+  const setSettingsOpen = useLayoutStore((s) => s.setSettingsOpen)
+
+  // 按需加载面板的挂载条件：唯一来源在 panelRegistry（usePanelOpenState）
+  const openState = usePanelOpenState()
+  /*
+   * 骨架标题：从「当前打开的面板」反推，让兜底时不出现「加载中…」这种无信息文案。
+   * 用 panelIdFor 而不是自己判断顺序，保证与下面的挂载顺序是同一份真相。
+   */
+  const { t } = useI18n()
+  const currentPanel = panelIdFor(openState)
+  const commandCenterOpen = useUiStore((s) => s.commandCenterOpen)
+  const panelSkeletonTitle = currentPanel ? t(PANEL_BY_ID[currentPanel].titleKey) : undefined
+
+  const connEditorOpen = useUiStore((s) => s.connEditorOpen)
+  const editingConn = useUiStore((s) => s.editingConn)
+  const connPreset = useUiStore((s) => s.connPreset)
+  const closeConnEditor = useUiStore((s) => s.closeConnEditor)
+
+  return (
+    <>
+      {commandCenterOpen && (
+        <Suspense fallback={null}>
+          <CommandCenter onEdit={onEditCommand} />
+        </Suspense>
+      )}
+      {connEditorOpen && (
+        <Suspense fallback={null}>
+          <ConnectionEditor
+            open={connEditorOpen}
+            initial={editingConn}
+            preset={connPreset}
+            onClose={closeConnEditor}
+          />
+        </Suspense>
+      )}
+      {cmdEditor.open && (
+        <Suspense fallback={null}>
+          <CommandEditor
+            open={cmdEditor.open}
+            initial={cmdEditor.initial}
+            presetGroup={cmdEditor.presetGroup}
+            onClose={onCloseCmdEditor}
+          />
+        </Suspense>
+      )}
+      {/*
+        * 按需加载的功能面板：只有对应开关打开时才挂载并拉取 chunk。
+        *
+        * fallback 从 null 换成了 PanelSkeleton：null 会让「首次切换」直接白屏，
+        * 而白屏正是本阶段要消灭的现象。骨架只在预加载没赶上时才出现。
+        */}
+      <div
+        data-panel-current={currentPanel ?? ''}
+        className="contents"
+      >
+        <Suspense fallback={<PanelSkeleton title={panelSkeletonTitle} />}>
+          {PANELS.map((panel) => {
+            if (!openState[panel.id]) return null
+            const Panel = panel.component
+            return <Panel key={panel.id} />
+          })}
+        </Suspense>
+      </div>
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        </Suspense>
+      )}
+      <VariablePromptDialog />
+      <DangerConfirmDialog />
+      <ToastHost />
+    </>
+  )
+}

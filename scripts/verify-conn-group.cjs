@@ -211,14 +211,15 @@ async function runPersistChecks() {
   const fs = require('node:fs')
   const path = require('node:path')
   const esbuild = require('esbuild')
+  const { readModuleSource } = require('./lib/read-module.cjs')
   const ROOT = path.join(__dirname, '..')
 
-  const typesSrc = fs.readFileSync(path.join(ROOT, 'src/shared/types.ts'), 'utf8')
+  const typesSrc = readModuleSource(ROOT, 'src/shared/types.ts')
   const repoSrc = fs.readFileSync(path.join(ROOT, 'src/main/store/repo/settings.ts'), 'utf8')
   const fallbackSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/src/stores/settingsStore.ts'), 'utf8')
-  const sidebarSrc = fs.readFileSync(
-    path.join(ROOT, 'src/renderer/src/components/connections/ConnectionSidebar.tsx'),
-    'utf8'
+  const sidebarSrc = readModuleSource(
+    ROOT,
+    'src/renderer/src/components/connections/ConnectionSidebar.tsx'
   )
 
   check('AppSettings 声明 connectionGroupCollapsed', /connectionGroupCollapsed\?:\s*Record<string,\s*boolean>/.test(typesSrc))

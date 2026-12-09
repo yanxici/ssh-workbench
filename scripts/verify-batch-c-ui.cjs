@@ -1,32 +1,46 @@
 /** Batch C 大日志、串口监控与工作区快照回归守卫。 */
 const fs = require('node:fs')
 const path = require('node:path')
+const { collectModuleFiles } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 let failed = 0
 
+const EXTRA_DIRS = {
+  'src/renderer/src/components/terminal/SerialBootBar.tsx': [
+    'src/renderer/src/components/terminal/serialBoot',
+  ],
+  'src/renderer/src/components/layout/WelcomeQuickLaunch.tsx': [
+    'src/renderer/src/components/layout/welcome',
+  ],
+}
+
 function check(file, needle, label) {
-  const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
-  const index = text.indexOf(needle)
-  if (index >= 0) {
-    const line = text.slice(0, index).split('\n').length
-    console.log(`  ok  ${label} (${file}:${line})`)
-    return
+  for (const rel of collectModuleFiles(ROOT, file, EXTRA_DIRS[file])) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    const index = text.indexOf(needle)
+    if (index >= 0) {
+      const line = text.slice(0, index).split('\n').length
+      console.log(`  ok  ${label} (${rel}:${line})`)
+      return
+    }
   }
   failed++
   console.error(`  FAIL ${label} — 缺少 ${JSON.stringify(needle)} (${file})`)
 }
 
 function checkAbsent(file, needle, label) {
-  const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
-  const index = text.indexOf(needle)
-  if (index < 0) {
-    console.log(`  ok  ${label} (${file})`)
-    return
+  for (const rel of collectModuleFiles(ROOT, file, EXTRA_DIRS[file])) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    const index = text.indexOf(needle)
+    if (index >= 0) {
+      failed++
+      const line = text.slice(0, index).split('\n').length
+      console.error(`  FAIL ${label} — 不应出现 ${JSON.stringify(needle)} (${rel}:${line})`)
+      return
+    }
   }
-  failed++
-  const line = text.slice(0, index).split('\n').length
-  console.error(`  FAIL ${label} — 不应出现 ${JSON.stringify(needle)} (${file}:${line})`)
+  console.log(`  ok  ${label} (${file})`)
 }
 
 function group(name) {

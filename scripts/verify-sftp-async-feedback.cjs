@@ -15,6 +15,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const esbuild = require('esbuild')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT = path.join(ROOT, '.tsc-verify')
@@ -105,6 +106,7 @@ const STUBS = {
   `,
   '@/lib/taskNotify': `
     export function queueTransferNotify() {}
+    export function notifyTask() {}
   `,
   './sessionStore': `
     export const useSessionStore = {
@@ -198,7 +200,7 @@ function resetHarness() {
 }
 
 function read(rel) {
-  return fs.readFileSync(path.join(ROOT, rel), 'utf8')
+  return readModuleSource(ROOT, rel)
 }
 
 /* ------------------------------------------------------------------ *
@@ -597,7 +599,17 @@ function runStaticChecks() {
       /cancelOpeningEditor/.test(tabBar)
   )
 
-  const editor = read('src/renderer/src/components/files/RemoteEditor.tsx')
+  const editorDir = path.join(ROOT, 'src/renderer/src/components/files/remoteEditor')
+  const editor = [
+    read('src/renderer/src/components/files/RemoteEditor.tsx'),
+    ...(fs.existsSync(editorDir)
+      ? fs
+          .readdirSync(editorDir)
+          .sort()
+          .filter((name) => /\.(ts|tsx)$/.test(name))
+          .map((name) => read(path.join('src/renderer/src/components/files/remoteEditor', name)))
+      : [])
+  ].join('\n')
   check(
     'RemoteEditor 在 sftp 模式补充直读通道提示',
     /loading && readMode === 'sftp'/.test(editor) &&
@@ -615,7 +627,9 @@ function runStaticChecks() {
       )
   )
 
-  const backupPanel = read('src/renderer/src/components/backup/BackupPanel.tsx')
+  const backupPanel = readModuleSource(ROOT, 'src/renderer/src/components/backup/BackupPanel.tsx', [
+    'src/renderer/src/components/backup/panel'
+  ])
   check(
     'BackupPanel 顶部刷新接 loading 并旋转/禁用',
     /useBackupStore\(\(s\) => s\.loading\)/.test(backupPanel) &&

@@ -16,6 +16,7 @@ const os = require('node:os')
 const path = require('node:path')
 const esbuild = require('esbuild')
 const Zmodem = require('zmodem.js')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'zm-harden-'))
@@ -557,13 +558,15 @@ async function bridgeSuite() {
 function staticSuite() {
   console.log('\n== 静态红线 ==')
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
-  const bridge = read('src/main/ssh/zmodemBridge.ts')
-  const mainIndex = read('src/main/index.ts')
-  const ipcContract = read('src/shared/ipcContract.ts')
-  const dataBus = read('src/renderer/src/lib/sessionDataBus.ts')
+  const bridge = readModuleSource(ROOT, 'src/main/ssh/zmodemBridge.ts', ['src/main/ssh/zmodem'])
+  const mainIndex = readModuleSource(ROOT, 'src/main/index.ts')
+  const ipcContract = readModuleSource(ROOT, 'src/shared/ipcContract.ts')
+  const dataBus = readModuleSource(ROOT, 'src/renderer/src/lib/sessionDataBus.ts')
   const pkg = JSON.parse(read('package.json'))
   const coreCargo = read('native/crates/portix-core/Cargo.toml')
-  const core = read('native/crates/portix-core/src/zmodem.rs')
+  const core = readModuleSource(ROOT, 'native/crates/portix-core/src/zmodem', [
+    'native/crates/portix-core/src/zmodem_rx'
+  ])
 
   check(
     '桥接层有 3 秒协议心跳',
@@ -578,7 +581,7 @@ function staticSuite() {
   )
   check(
     'Windows 取消先关文件句柄、再删 .part',
-    /receive\.fd[\s\S]{0,80}\.close\(\)[\s\S]{0,160}\.finally\(\(\) => discardReceiveFile\(receive\.plan/.test(
+    /receive\.fd[\s\S]{0,80}\.close\(\)[\s\S]{0,160}\.finally\(\(\) => (?:deps\.)?discardReceiveFile\(receive\.plan/.test(
       bridge
     )
   )

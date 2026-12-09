@@ -19,8 +19,8 @@
  *        于是 Tab 到某行直接按 Delete 时 selectedIds 是空的，
  *        弹出「删除选中的 0 条连接」——用户以为要删这行，确认后什么都没发生。
  */
-const fs = require('node:fs')
 const path = require('node:path')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 let failed = 0
@@ -32,7 +32,7 @@ function check(name, ok, extra) {
   }
 }
 
-const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf-8')
+const read = (p) => readModuleSource(ROOT, p)
 
 /*
  * 切出文件树行元素自身的源码片段。
@@ -83,8 +83,17 @@ function main() {
    */
   const explorerRow = sliceRowElement(explorer)
   check('FileExplorer 行绑定了 onKeyDown', /onKeyDown=\{/.test(explorerRow))
-  check('Enter 在目录上走 toggleDir', /if \(isDir\) toggleDir\(file\.path\)/.test(explorer))
-  check('Enter 在文件上走 openEditor', /else void openEditor\(sessionId, file\.path\)/.test(explorer))
+  check(
+    'Enter 在目录上走 toggleDir',
+    /if \(isDir\) (?:ctx\.)?toggleDir\(file\.path\)/.test(explorer)
+  )
+  // ExplorerRow 拆出后行内通过 ctx.openFile 转发，需同时核实 FileExplorer 将其绑定到 openEditor
+  check(
+    'Enter 在文件上走 openEditor',
+    /else void openEditor\(sessionId, file\.path\)/.test(explorer) ||
+      (/else ctx\.openFile\(file\.path\)/.test(explorer) &&
+        /openFile:\s*\(\s*path\s*\)\s*=>\s*void openEditor\(sessionId,\s*path\)/.test(explorer))
+  )
   check('Delete 打开消除确认（不直接删）', /setPendingDelete\(file\)/.test(explorer))
 
   /*

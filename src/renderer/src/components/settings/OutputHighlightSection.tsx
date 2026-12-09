@@ -1,28 +1,21 @@
 import type * as React from 'react'
 import { useMemo, useState } from 'react'
-import { ChevronDown, Download, ListPlus, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { ChevronDown, Download, ListPlus, Plus, RefreshCw, RotateCcw, Upload } from 'lucide-react'
 import type { HighlightRule } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useToastStore } from '@/stores/toastStore'
 import { ContextMenu, Toggle } from '@/components/ui'
-import { call } from '@/lib/ipc'
-import { cn } from '@/lib/utils'
 import {
   MAX_RULES,
-  assessPattern,
   compileRules,
   defaultHighlightPrefs,
-  matchRule,
-  mergeHighlightRules,
   normalizeHighlight,
-  parseHighlightImport,
-  sanitizeColor,
-  sanitizeFlags,
-  type CompiledRule,
   type HighlightImportMode
 } from '@/lib/highlight'
 import { Row } from './sectionUi'
 import { useI18n } from '@/i18n'
+import { RuleRow } from './outputHighlight/RuleRow'
+import { PreviewPane } from './outputHighlight/PreviewPane'
+import { exportHighlightRules, importHighlightRules } from './outputHighlight/highlightIO'
 
 /**
  * 设置 → 终端输出高亮。
@@ -39,6 +32,8 @@ import { useI18n } from '@/i18n'
  *      这里就地标红显示错误信息，剩下的照常工作。
  *   3. 回溯风险（ReDoS）只警告不阻断 —— 这是用户自己写的规则，
  *      本地个人工具，拒绝保存比卡顿更让人火大。标黄 + 显示实测耗时。
+ *
+ * 单条规则、试匹配框与导入导出拆在 ./outputHighlight/ 下。
  */
 export function OutputHighlightSection(): React.JSX.Element {
   const { t } = useI18n()
@@ -80,72 +75,10 @@ export function OutputHighlightSection(): React.JSX.Element {
     ])
   }
 
-  const handleExport = async (): Promise<void> => {
-    const res = await call(window.api.settings.exportHighlight(prefs.rules), {
-      errorTitle: t('settings.ext.highlight.exportFailed')
-    })
-    if (!res || res.canceled) return
-    useToastStore.getState().push({
-      kind: 'success',
-      title: t('settings.ext.highlight.exportDone', { count: res.count }),
-      detail: res.path
-    })
-  }
+  const handleExport = (): Promise<void> => exportHighlightRules(prefs.rules, t)
 
-  const handleImport = async (mode: HighlightImportMode): Promise<void> => {
-    const res = await call(window.api.settings.importHighlight(), {
-      errorTitle: t('settings.ext.highlight.importFailed')
-    })
-    if (!res || res.canceled) return
-    const parsed = parseHighlightImport(res.data)
-    if (!parsed) {
-      useToastStore.getState().push({
-        kind: 'error',
-        title: t('settings.ext.highlight.importFailed'),
-        detail: t('settings.ext.highlight.importInvalidFormat')
-      })
-      return
-    }
-    if (parsed.rules.length === 0) {
-      useToastStore.getState().push({
-        kind: 'warning',
-        title: t('settings.ext.highlight.importEmptyFile'),
-        detail:
-          parsed.invalid > 0
-            ? t('settings.ext.highlight.importDetailInvalid', { count: parsed.invalid })
-            : undefined
-      })
-      return
-    }
-    const merged = mergeHighlightRules(prefs.rules, parsed.rules, mode)
-    commit(merged.rules)
-    const details: string[] = []
-    if (merged.skipped > 0) {
-      details.push(t('settings.ext.highlight.importDetailSkipped', { count: merged.skipped }))
-    }
-    if (parsed.invalid > 0) {
-      details.push(t('settings.ext.highlight.importDetailInvalid', { count: parsed.invalid }))
-    }
-    if (merged.truncated > 0) {
-      details.push(
-        t('settings.ext.highlight.importDetailTruncated', {
-          count: merged.truncated,
-          max: MAX_RULES
-        })
-      )
-    }
-    useToastStore.getState().push({
-      kind: merged.added > 0 || mode === 'replace' ? 'success' : 'info',
-      title:
-        mode === 'replace'
-          ? t('settings.ext.highlight.importDoneReplace', { added: merged.added })
-          : t('settings.ext.highlight.importDoneMerge', { added: merged.added }),
-      detail:
-        details.length > 0
-          ? details.join(t('settings.ext.highlight.importDetailSep'))
-          : res.path
-    })
-  }
+  const handleImport = (mode: HighlightImportMode): Promise<void> =>
+    importHighlightRules(prefs.rules, mode, commit, t)
 
   return (
     <>
@@ -277,228 +210,5 @@ export function OutputHighlightSection(): React.JSX.Element {
         </>
       )}
     </>
-  )
-}
-
-/* ------------------------------------------------------------------ *
- *  单条规则
- * ------------------------------------------------------------------ */
-
-function RuleRow({
-  rule,
-  error,
-  onPatch,
-  onRemove
-}: {
-  rule: HighlightRule
-  error?: string
-  onPatch: (patch: Partial<HighlightRule>) => void
-  onRemove: () => void
-}): React.JSX.Element {
-  const { t } = useI18n()
-  /*
-   * 正则体检只对「合法」的正则做：编译不过的规则谈不上回溯风险，
-   * 把它同时标红又标黄只会让人以为有两个问题。
-   */
-  const risk = error ? { level: 'ok' as const, reasons: [] } : assessPattern(rule.pattern)
-
-  return (
-    <div
-      className={cn(
-        'rounded-md border px-2 py-1.5 transition-colors',
-        error ? 'border-danger/50 bg-danger/5' : 'border-edge bg-app/40'
-      )}
-    >
-      <div className="flex items-center gap-1.5">
-        <Toggle checked={rule.enabled} onChange={(v) => onPatch({ enabled: v })} />
-        <input
-          className="input h-7 min-w-0 flex-1 px-2 text-xs"
-          value={rule.name}
-          placeholder={t('settings.ext.highlight.namePlaceholder')}
-          onChange={(e) => onPatch({ name: e.target.value })}
-        />
-        <ColorPicker
-          value={rule.background}
-          title={t('settings.ext.highlight.bgTitle')}
-          onChange={(v) => onPatch({ background: v })}
-        />
-        <ColorPicker
-          value={rule.foreground}
-          title={t('settings.ext.highlight.fgTitle')}
-          onChange={(v) => onPatch({ foreground: v })}
-        />
-        <button
-          type="button"
-          data-highlight-delete={rule.id}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors hover:bg-hover hover:text-danger"
-          title={t('settings.ext.highlight.deleteTitle')}
-          onClick={onRemove}
-        >
-          <Trash2 size={12} />
-        </button>
-      </div>
-
-      <div className="mt-1 flex items-center gap-1.5">
-        <span className="shrink-0 text-2xs text-ink-3">/</span>
-        <input
-          className={cn('input h-7 min-w-0 flex-1 px-2 font-mono text-xs', error && 'border-danger/60')}
-          value={rule.pattern}
-          placeholder={t('settings.ext.highlight.patternPlaceholder')}
-          spellCheck={false}
-          onChange={(e) => onPatch({ pattern: e.target.value })}
-        />
-        <span className="shrink-0 text-2xs text-ink-3">/</span>
-        <input
-          className="input h-7 w-14 shrink-0 px-2 font-mono text-xs"
-          value={rule.flags ?? ''}
-          placeholder="i"
-          spellCheck={false}
-          title={t('settings.ext.highlight.flagsTitle')}
-          onChange={(e) => onPatch({ flags: sanitizeFlags(e.target.value) })}
-        />
-      </div>
-
-      {error && (
-        <div className="mt-1 text-2xs leading-snug text-danger">
-          {t('settings.ext.highlight.invalidRegex', { error })}
-        </div>
-      )}
-      {risk.level === 'warn' && (
-        <div className="mt-1 text-2xs leading-snug text-warning">
-          {t('settings.ext.highlight.riskWarn', {
-            reasons: risk.reasons.join(t('settings.ext.shortcuts.listSep'))
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** 颜色选择器：留空 = 不改这一项；清空按钮把值删掉（undefined），而不是写成黑色 */
-function ColorPicker({
-  value,
-  title,
-  onChange
-}: {
-  value: string | undefined
-  title: string
-  onChange: (v: string | undefined) => void
-}): React.JSX.Element {
-  const { t } = useI18n()
-  const valid = sanitizeColor(value)
-  return (
-    <label
-      className="relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm border border-edge"
-      title={
-        valid
-          ? t('settings.ext.highlight.colorSet', { title, color: valid })
-          : t('settings.ext.highlight.colorUnset', { title })
-      }
-      onContextMenu={(e) => {
-        e.preventDefault()
-        onChange(undefined)
-      }}
-      style={valid ? { backgroundColor: valid } : undefined}
-    >
-      {!valid && <span className="text-2xs text-ink-3">–</span>}
-      {/*
-       * Chromium 里 input[type="color"] 是自带固有宽度（实测 50px）的替换元素，
-       * 只写 absolute inset-0 不会把它压进 24×24 的 label，结果透明点击区向右溢出
-       * 27px、盖住相邻色块与删除按钮。显式 w-full h-full + 外层 overflow-hidden 双重收口。
-       */}
-      <input
-        type="color"
-        className="absolute inset-0 h-full w-full min-w-0 cursor-pointer border-0 p-0 opacity-0"
-        value={valid ?? '#808080'}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </label>
-  )
-}
-
-/* ------------------------------------------------------------------ *
- *  试匹配
- * ------------------------------------------------------------------ */
-
-/** 默认样本：现场最常贴进来看的三类行 —— 报错、告警、正常输出 */
-const SAMPLE = [
-  'root@device:~# tar -xzf fw.tar.gz',
-  'tar: fw.bin: Cannot open: Permission denied',
-  'WARNING: low memory, swap disabled',
-  'systemd[1]: Started Session 3 of user root.',
-  'ping: connect: Network is unreachable',
-  'compile finished ok',
-  'ERROR 1045 (28000): Access denied for user',
-  'up 3 days, load average: 0.08, 0.12, 0.09'
-].join('\n')
-
-/**
- * 试匹配框。
- *
- * 为什么必须有：规则写对写错在设置页里完全看不出差别 —— 用户只能「改完回去
- * 等一条报错出现」，那是最糟糕的验证回路。这里给一段可编辑样本，
- * 实时显示每条规则命中几行、以及 8 行样本跑一遍的耗时（超过阈值标黄，
- * 用来暴露回溯风险 —— 静态体检抓不到的，这里能量出来）。
- */
-function PreviewPane({ compiled }: { compiled: CompiledRule[] }): React.JSX.Element {
-  const { t } = useI18n()
-  const [sample, setSample] = useState(SAMPLE)
-
-  const result = useMemo(() => {
-    const lines = sample.split('\n')
-    const counts = new Map<string, number>()
-    const t0 = performance.now()
-    let matched = 0
-    for (const line of lines) {
-      const rule = matchRule(compiled, line)
-      if (rule) {
-        matched++
-        counts.set(rule.id, (counts.get(rule.id) ?? 0) + 1)
-      }
-    }
-    return { lines: lines.length, matched, counts, ms: performance.now() - t0 }
-  }, [sample, compiled])
-
-  const slow = result.ms > 5
-
-  return (
-    <div className="space-y-1.5 rounded-md border border-edge bg-app/40 p-2">
-      <div className="flex items-center justify-between">
-        <span className="text-2xs font-semibold uppercase tracking-wider text-ink-2">
-          {t('settings.ext.highlight.previewTitle')}
-        </span>
-        <span className={cn('text-2xs', slow ? 'text-warning' : 'text-ink-3')}>
-          {t('settings.ext.highlight.previewStats', {
-            matched: result.matched,
-            total: result.lines,
-            ms: result.ms.toFixed(2)
-          })}
-          {slow && t('settings.ext.highlight.previewSlow')}
-        </span>
-      </div>
-      <textarea
-        className="input scroll-thin h-28 resize-none selectable py-1.5 font-mono text-2xs leading-relaxed"
-        value={sample}
-        spellCheck={false}
-        onChange={(e) => setSample(e.target.value)}
-      />
-      {compiled.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {compiled.map((rule) => (
-            <span
-              key={rule.id}
-              className="rounded px-1.5 py-0.5 text-2xs"
-              style={{
-                backgroundColor: rule.background ?? 'transparent',
-                color: rule.foreground ?? undefined,
-                border: '1px solid rgb(var(--c-edge-soft))'
-              }}
-            >
-              {rule.name || rule.pattern} · {result.counts.get(rule.id) ?? 0}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
   )
 }

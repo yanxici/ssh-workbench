@@ -1,32 +1,58 @@
 /** Batch B 文件树 / 终端 / 编辑器联动回归守卫。 */
 const fs = require('node:fs')
 const path = require('node:path')
+const { collectModuleFiles } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 let failed = 0
 
+const EXTRA_DIRS = {
+  'src/preload/index.ts': ['src/preload/api'],
+  'src/renderer/src/components/files/TransferProgressDock.tsx': [
+    'src/renderer/src/components/files/transferDock',
+  ],
+}
+
 function check(file, needle, label) {
-  const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
-  const index = text.indexOf(needle)
-  if (index >= 0) {
-    const line = text.slice(0, index).split('\n').length
-    console.log(`  ok  ${label} (${file}:${line})`)
-    return
+  for (const rel of collectModuleFiles(ROOT, file, EXTRA_DIRS[file])) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    const index = text.indexOf(needle)
+    if (index >= 0) {
+      const line = text.slice(0, index).split('\n').length
+      console.log(`  ok  ${label} (${rel}:${line})`)
+      return
+    }
   }
   failed++
   console.error(`  FAIL ${label} — 缺少 ${JSON.stringify(needle)} (${file})`)
 }
 
-function checkAbsent(file, needle, label) {
-  const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
-  const index = text.indexOf(needle)
-  if (index < 0) {
-    console.log(`  ok  ${label} (${file})`)
-    return
+function checkWithDir(file, dir, needle, label) {
+  for (const rel of collectModuleFiles(ROOT, file, [dir])) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    const index = text.indexOf(needle)
+    if (index >= 0) {
+      const line = text.slice(0, index).split('\n').length
+      console.log(`  ok  ${label} (${rel}:${line})`)
+      return
+    }
   }
   failed++
-  const line = text.slice(0, index).split('\n').length
-  console.error(`  FAIL ${label} — 不应出现 ${JSON.stringify(needle)} (${file}:${line})`)
+  console.error(`  FAIL ${label} — 缺少 ${JSON.stringify(needle)} (${file} + ${dir}/*)`)
+}
+
+function checkAbsent(file, needle, label) {
+  for (const rel of collectModuleFiles(ROOT, file, EXTRA_DIRS[file])) {
+    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    const index = text.indexOf(needle)
+    if (index >= 0) {
+      failed++
+      const line = text.slice(0, index).split('\n').length
+      console.error(`  FAIL ${label} — 不应出现 ${JSON.stringify(needle)} (${rel}:${line})`)
+      return
+    }
+  }
+  console.log(`  ok  ${label} (${file})`)
 }
 
 function group(name) {
@@ -56,11 +82,12 @@ group('B4 编辑器')
 check('src/renderer/src/stores/sftpStore.ts', 'MAX_EDITOR_TABS = 5', '编辑器标签上限 5')
 check('src/renderer/src/stores/sftpStore.ts', 'upsertEditorTab', '多文件标签登记')
 check('src/renderer/src/components/layout/TabBar.tsx', 'editorTabs.map', '标题栏渲染多文件标签')
-check('src/renderer/src/components/files/RemoteEditor.tsx', 'onReload', '编辑器重新加载按钮')
-check('src/renderer/src/components/files/RemoteEditor.tsx', 'configHighlightExtension', '小配置文件轻量着色')
-check('src/renderer/src/components/files/RemoteEditor.tsx', '2 * 1024 * 1024', '2MB 以上跳过语法着色')
-check(
+checkWithDir('src/renderer/src/components/files/RemoteEditor.tsx', 'src/renderer/src/components/files/remoteEditor', 'onReload', '编辑器重新加载按钮')
+checkWithDir('src/renderer/src/components/files/RemoteEditor.tsx', 'src/renderer/src/components/files/remoteEditor', 'configHighlightExtension', '小配置文件轻量着色')
+checkWithDir('src/renderer/src/components/files/RemoteEditor.tsx', 'src/renderer/src/components/files/remoteEditor', '2 * 1024 * 1024', '2MB 以上跳过语法着色')
+checkWithDir(
   'src/renderer/src/components/files/RemoteEditor.tsx',
+  'src/renderer/src/components/files/remoteEditor',
   'data-editor-conflict-bar',
   '保存前远端变更三态确认'
 )
