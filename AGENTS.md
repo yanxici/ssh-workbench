@@ -1,7 +1,7 @@
 # AGENTS.md — ssh-workbench（发布库）
 
 Portix / ssh-workbench 的**发布库**，GitHub: `yanxici/ssh-workbench`，Gitee 镜像: `w3554334905/ssh-workbench`（发版以 `origin` 与 tag 为准）。
-当前版本 **v2.7.6**，业务修复与实验库同步，技术栈保持稳定：
+当前版本 **v2.7.7**，业务修复与实验库同步，技术栈保持稳定：
 **Electron 33.4.11（Node 20 / Chromium 130）/ React 18.3.1 / xterm 5.5 / Tailwind 3.4（`tailwind.config.js`）/ Vite 5 / electron-vite 2 / electron-builder 25**，打包输出目录固定为 **`dist-release`**。
 
 **本目录是发布库，不是技术栈升级实验库（`D:\ssh-workbench-upgrade-x`）。** 两条线版本号相同，不能用目录名、分支名或版本号判断，动手前先跑：

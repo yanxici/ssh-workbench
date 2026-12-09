@@ -5,6 +5,23 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.7] - 2026-12-09
+
+<!-- release-notes:start -->
+- **大文件的编辑保存和后台读取更稳了。** 修改并保存体积较大的远程文件时，程序会自己盯住写入进度，中途出错能停下来并清理现场，不会留下写了一半的内容；后台读取大文件、大日志时，也不容易被一次没读完的数据拖住。
+- **建连、重连和终端窗口同步更可靠。** 连接过程的每个阶段现在统一管理，新建连接、断线重连、窗口切换时状态不会互相打架，多个终端窗口之间的内容同步也更准确；中途出状况会按固定顺序收尾，而不是留下一个半开的会话。
+- **整机长期运行更稳定。** 连续开很多会话、或者让程序长时间挂着跑的时候，资源释放和状态回收更彻底，不容易越用越慢，也少了偶发卡住的情况。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **核心状态机抽取为纯函数模块**：新增 `src/shared/stateMachines/` 三个纯状态机 —— `fileSaveMachine`（编辑器保存的分块写入 / 中断回滚 / 临时文件清理）、`sessionLifecycleMachine`（连接建立、断线重连与会话收尾的合法阶段迁移）、`streamChunkMachine`（终端与日志流式分块的窗口推进与跨页衔接）。三者都是无副作用纯迁移函数，宿主组件只负责派发事件与执行副作用，避免异步竞态下状态被多处写入。
+- **状态机回归门禁加固**：新增 `scripts/verify-sm-file-save.cjs`、`scripts/verify-sm-session-lifecycle.cjs`、`scripts/verify-sm-stream-chunk.cjs`，对三个状态机做随机乱序事件序列的属性测试（非法迁移必须被拒绝且不改变状态），并纳入 `tsconfig.verify.json` 与 `run-all-verify` 的 `--changed` 关联集。
+- **工程模块化拆分**：`src/shared` / `src/preload` / `src/main` / `src/renderer` 与 Rust `native/` 按职责拆分为小模块，单文件体积回落到「≤ 500 行 / ≤ 20 KB」门禁以内并清零历史超标基线，拆分过程中保持导出面与 IPC 通道不变。
+- **文件体积与变更粒度门禁落地**：新增 `scripts/verify-file-size.cjs` 与 `scripts/verify-diff-budget-tool.cjs`，前者按行数与字节数双向限制受检源码，后者限制单次改动的源码新增行数与文件数（纯删除重构豁免）。
+- **编辑器横向滚动条修复延展**：内置编辑器横向滚动条随可视内容长度自适应收缩的逻辑补齐端到端回归（`scripts/verify-editor-hscroll-e2e.cjs`），小文件不再出现可拖动的空滚动条。
+- **Rust 原生核心测试补齐**：`portix-core` 的 ZMODEM 发送 / 接收 / 组帧与串口模块拆分出独立测试模块（`tests_tx` / `tests_rx` / `tests_framing` / `serial/tests`），原生路径的行为边界与纯 JS 回退保持同一套断言。
+
 ## [2.7.6] - 2026-12-09
 
 <!-- release-notes:start -->

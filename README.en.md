@@ -20,7 +20,7 @@ Portix is a Windows desktop SSH and serial workbench built for embedded engineer
 
 Portix v2.7.5 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.7.6** · [Changelog](./CHANGELOG.md)
+Current: **v2.7.7** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -91,6 +91,12 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.7.7 · 2026-12-09
+
+- **Saving big edits and reading files in the background are steadier:** when you edit and save a large remote file, the app now tracks the write itself, stops cleanly if something goes wrong, and clears away its temporary work instead of leaving a half-written file behind. Reading large files and logs in the background is also less likely to get stuck on a single oversized read.
+- **Connecting, reconnecting, and terminal window sync are more reliable:** every stage of a connection is now tracked in one place, so opening a session, reconnecting after a drop, and switching windows no longer fight over the same state. Terminal windows stay in sync more accurately, and failures wind down in a fixed order instead of leaving a half-open session.
+- **Stable over long sessions:** with many sessions open or the app left running for hours, resources and state are released more thoroughly, so it is less likely to slow down or stall over time.
 
 ### v2.7.6 · 2026-12-09
 
