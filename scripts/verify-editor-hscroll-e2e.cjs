@@ -160,6 +160,38 @@ function connect(url) {
   return { ready, send, evaluate, screenshot, errs, ws }
 }
 
+async function ensureViewport(p, width = 1280, height = 800) {
+  try {
+    const win = await p.send('Browser.getWindowForTarget')
+    if (win && win.windowId) {
+      await p.send('Browser.setWindowBounds', {
+        windowId: win.windowId,
+        bounds: { width, height, windowState: 'normal' }
+      })
+    }
+  } catch {
+    // 无头 VM 屏幕分辨率小于目标窗口尺寸时，由下方视口覆盖兜底
+  }
+  await p.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false
+  })
+}
+
+async function ensureEditorWidth(p, minWidth = 600) {
+  const cur = await p.evaluate('window.__hscroll.metrics()')
+  if (cur && cur.clientWidth >= minWidth) return cur
+  await p.evaluate('window.__hscroll.collapseSidebar()')
+  return (
+    (await waitFor(async () => {
+      const m = await p.evaluate('window.__hscroll.metrics()')
+      return m && m.clientWidth >= minWidth ? m : null
+    }, 3000, 100)) || (await p.evaluate('window.__hscroll.metrics()'))
+  )
+}
+
 const HELPER_SDK = `
 window.__hscroll = {
   props(n) {
@@ -197,6 +229,12 @@ window.__hscroll = {
     if (!b) return 'no-btn'
     b.click()
     return 'clicked'
+  },
+  collapseSidebar() {
+    const b = document.querySelector('button[data-activity][aria-pressed="true"]')
+    if (!b) return 'already'
+    b.click()
+    return 'collapsed'
   },
   refreshFiles() {
     const b = Array.from(document.querySelectorAll('button')).find((x) => /^刷新当前目录$/.test(x.getAttribute('title') || ''))
@@ -423,6 +461,7 @@ async function main() {
   await p.ready
   await p.send('Runtime.enable')
   await p.send('Log.enable')
+  await ensureViewport(p, 1280, 800)
 
   const uiReady = await waitFor(async () => {
     try {
@@ -455,6 +494,7 @@ async function main() {
   await p.ready
   await p.send('Runtime.enable')
   await p.send('Log.enable')
+  await ensureViewport(p, 1280, 800)
   await waitFor(async () => {
     try {
       return (await p.evaluate('!!document.querySelector("[data-conn-id]")')) === true
@@ -488,10 +528,11 @@ async function main() {
 
   /* ======================== 场景 1：普通模式 ======================== */
   await p.evaluate(`window.__hscroll.dblclickFile('normal.log')`)
-  const mLong1 = await waitFor(async () => {
+  let mLong1 = await waitFor(async () => {
     const m = await p.evaluate('window.__hscroll.metrics()')
     return m && m.loading === '0' && m.scrollWidth > m.clientWidth * 3 ? m : null
   }, 10000, 150)
+  if (mLong1) mLong1 = await ensureEditorWidth(p, 600)
   check(
     '普通模式：第 1 行超长日志撑开水平滚动条',
     !!mLong1 && mLong1.scrollWidth > mLong1.clientWidth * 4,
@@ -632,10 +673,11 @@ async function main() {
   check('文件侧栏列出 8.5MB+ robotTestDebug.log', bigListed === true, bigListed)
 
   await p.evaluate(`window.__hscroll.dblclickFile('robotTestDebug.log')`)
-  const bigLoaded = await waitFor(async () => {
+  let bigLoaded = await waitFor(async () => {
     const m = await p.evaluate('window.__hscroll.metrics()')
     return m && m.loading === '0' && m.lines > 72000 ? m : null
   }, 25000, 250)
+  if (bigLoaded) bigLoaded = await ensureEditorWidth(p, 600)
   check(
     '大文件模式：8.5MB+ 日志流式加载完成并显示「大文件模式」徽章',
     !!bigLoaded && bigLoaded.largeBadge && bigLoaded.scrollWidth > bigLoaded.clientWidth * 5,
