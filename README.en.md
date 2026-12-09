@@ -20,7 +20,7 @@ Portix is a Windows desktop SSH and serial workbench built for embedded engineer
 
 Portix v2.7.5 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.7.5** · [Changelog](./CHANGELOG.md)
+Current: **v2.7.6** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -91,6 +91,12 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.7.6 · 2026-12-09
+
+- **Large file transfers are back to full speed:** the regression from the previous release that halved throughput on tens-of-megabytes transfers is fixed, so transfers run at full bandwidth again. A rare clash between idle cleanup and a just-started transfer could also stall a transfer; that risk is gone too.
+- **Firmware flashing on some routers and switches no longer fails:** some older devices announce a block size with a decimal point, a negative number, or an out-of-range value, and the negotiated result could differ between code paths, making a flash fail halfway. These values are now handled the same way everywhere, so those devices flash through cleanly.
+- **More reliable checks for file-tree keyboard use and transfers:** automated checks covering file-tree keyboard operation, large transfers, and flashing parameter edge cases are stronger, with fewer false alarms and fewer missed problems.
 
 ### v2.7.5 · 2026-12-09
 

@@ -5,6 +5,26 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.6] - 2026-12-09
+
+<!-- release-notes:start -->
+- **传大文件又恢复满速了。** 上一版里传几十 MB 的大文件速度掉了一半，这次修掉了，现在重新跑满带宽。另外，传输空闲时的后台清理有时会和刚开始的新传输撞在一起，可能让传输莫名其妙卡住，这个隐患也一并消掉了。
+- **部分路由器、交换机刷固件不再报错。** 有些老设备在商量一次传多少数据时会给出带小数、负数或者大得离谱的数值，以前不同情况下算出来的结果还不一样，刷机就容易中途失败。现在这类数值统一按同一套规则处理，这些设备也能顺利刷完。
+- **文件树键盘操作和传文件的自动检查更靠谱。** 加强了文件树用键盘操作、大文件传输以及刷机参数边界这几块的自动检测，误报少了，漏掉的问题也少了，以后新版出问题能更早发现。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **A2 TFTP block-size parsing aligned with `Number.parseInt`**: `tftp_clamp_block_size` now parses the `blksize` option the way `Number.parseInt(raw, 10)` does — leading whitespace, optional sign, digits up to the first non-digit, saturating on overflow — instead of requiring a fully numeric string via `str::parse::<u32>()`. `"4.9"` / `"-5"` / `"99999999999"` previously fell back to `DEFAULT_BLOCK_SIZE` (512) in Rust while the JS fallback negotiated 8 / 8 / 1468, so switching between the native path and the fallback silently changed the negotiated block size on Rommon / U-Boot style devices. Covered by a new `clamps_like_parse_int` unit test and expanded `verify-tftp` boundary cases (`-5`, `4.9`, `+1024`, `" 512"`, `512abc`, `99999999999`).
+- **A3 ZMODEM synchronous zero-copy hot path restored**: `NativeZmodemSession` returns to `Mutex<Option<ZmodemSession>>` with direct slice borrows, and all nine protocol methods (including `flushPending`) are synchronous again. The v2.7.5 `AsyncTask` per-op threadpool hop made each 1 KB subpacket cost three cross-thread round-trips, halving 20 MB transfer throughput; only gzip decompression still runs off-thread via `GzipDecoderHandle`. `zmodemBridge.ts` drops the per-session `commandQueue` / `draining` flags, `sessionManager.ts` drops the `flushing` guard and its async flush loop, and the idle-cleanup `flushPending` no longer resolves after `cleanupSession` — which was the idle-cleanup-vs-new-transfer race. `NativeZmodemSessionHandle` in `native/types.ts` documents why the hot path stays synchronous.
+- **A1 `GbPending` dead entry point removed**: `push_block_backward_with_file_start` (ignored its own result, never used at the napi layer) is gone, along with the unused `fileStart` parameter on `gbPendingBlock` in `native/index.ts` and `native/types.ts`.
+- **A1 GB18030 state scratch buffer**: `textRange.ts` reuses a single 4-byte `STATE_SCRATCH` buffer instead of allocating a fresh `Buffer.from(states)` per 256 KB block; the native call copies on entry and there is no `await` between the store and the call, so the buffer cannot be observed mid-update.
+- **File-tree i18n key removed**: the now-unused `files.ui.expandMore` entry is dropped from both `zhFiles` and `enFiles`.
+- **`verify-keyboard-a11y` slice by element boundary**: the `data-file-path` anchor is now expanded to its enclosing element by tag pairing (`sliceRowElement`) with JSX comments stripped (`stripComments`), replacing the hand-tuned 1400 / 2200 character windows that had to be widened with every new key branch — and that let comment text satisfy the `tabIndex` / `onKeyDown` assertions.
+- **`verify-zmodem` awaits the async suites**: `sniffing` / `abortSequence` were bare IIFEs, so after the session methods became async the pass/fail summary was printed before either suite ran (all green, nothing executed). They are `await`ed from a `main()` with a `.catch()` that exits non-zero.
+- **`verify-native-core` ZMODEM benchmark takes the best of three**: the 20 MB run is single-threaded pure CPU, so a concurrent gate could push it under the 5 MB/s threshold on scheduling noise alone. Up to three attempts, stopping at the first that passes; every attempt must still be byte-exact, and peak heap is the max across attempts. `verify-native-core.cjs` is also moved into `EXCLUSIVE_SERIAL`.
+- **`run-all-verify` exclusive-phase ordering**: `exclusiveOrder` runs `verify-native-core` first (both `.tsc-verify` and `out/` still intact) and pins the scripts that `rmSync('.tsc-verify')` (`TSC_DESTROYING`) to the end, so the benchmark no longer races the cleanup scripts that delete the compiled output it depends on.
+
 ## [2.7.5] - 2026-12-09
 
 <!-- release-notes:start -->
