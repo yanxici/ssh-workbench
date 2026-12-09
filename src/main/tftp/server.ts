@@ -1,6 +1,5 @@
 import dgram from 'node:dgram'
 import { promises as fs } from 'node:fs'
-import { networkInterfaces } from 'node:os'
 import { basename, dirname, resolve } from 'node:path'
 import type { TftpLogEvent, TftpServerState } from '@shared/types'
 import {
@@ -10,6 +9,30 @@ import {
   tftpOackPacketNative,
   tftpParseRrqNative
 } from '../native'
+import {
+  createTftpPacketCodec,
+  ERR_ACCESS,
+  ERR_ILLEGAL,
+  ERR_NOT_FOUND,
+  formatSize,
+  localAddresses,
+  OP_RRQ,
+  OP_WRQ,
+  resolveTftpIoMode,
+  RETRY_TIMEOUT_MS,
+  type TftpIoMode,
+  type TftpIoStats,
+  type TftpLogHandler
+} from './packet'
+import {
+  createTransfer,
+  handleTransferMessage,
+  sendBlock,
+  sendPacket,
+  snapshotTransferStats,
+  type Transfer,
+  type TransferSessionHooks
+} from './session'
 
 /**
  * 内置 TFTP 服务端（RFC 1350，只读，单文件）。
@@ -32,179 +55,16 @@ import {
  * 也能绑 69（Linux 需要 CAP_NET_BIND_SERVICE）。
  */
 
-const OP_RRQ = 1
-const OP_WRQ = 2
-const OP_DATA = 3
-const OP_ACK = 4
-const OP_ERROR = 5
-const OP_OACK = 6
+const codec = createTftpPacketCodec({
+  tftpClampBlockSizeNative,
+  tftpDataPacketNative,
+  tftpErrorPacketNative,
+  tftpOackPacketNative,
+  tftpParseRrqNative
+})
 
-const ERR_NOT_FOUND = 1
-const ERR_ACCESS = 2
-const ERR_ILLEGAL = 4
-const ERR_UNKNOWN_TID = 5
-
-/** 默认块大小（RFC 1350 固定 512，选项协商后可变） */
-const DEFAULT_BLOCK_SIZE = 512
-/** blksize 上限：以太网 MTU 1500 - IP/UDP 头 28 - TFTP 头 4 */
-const MAX_BLOCK_SIZE = 1468
-const MIN_BLOCK_SIZE = 8
-/** 重传间隔与次数：现场网线直连，2 秒足够；超过 5 次基本就是网线/网口不对 */
-const RETRY_TIMEOUT_MS = 2000
-const MAX_RETRIES = 5
-/** buffered 模式的滑动预读窗口；刻意不是整文件，避免大镜像把 RSS 拉高 */
-const READ_WINDOW_BYTES = 512 * 1024
-
-export type TftpIoMode = 'legacy' | 'buffered'
-
-export function resolveTftpIoMode(
-  raw: string | undefined = process.env.PORTIX_TFTP_IO_MODE
-): TftpIoMode {
-  return raw === 'legacy' ? 'legacy' : 'buffered'
-}
-
-export interface TftpIoStats {
-  mode: TftpIoMode
-  readCalls: number
-  readBytes: number
-  windowRefills: number
-  sendCalls: number
-}
-
-export type TftpLogHandler = (event: TftpLogEvent) => void
-
-interface RrqRequest {
-  filename: string
-  mode: string
-  options: Map<string, string>
-}
-
-interface Transfer {
-  socket: dgram.Socket
-  address: string
-  port: number
-  handle: fs.FileHandle
-  mode: TftpIoMode
-  size: number
-  blockSize: number
-  /** 最近发出的块号；OACK 阶段为 0 */
-  block: number
-  /** 最近一次发出的包，重传时原样再发 */
-  lastPacket: Buffer
-  /** lastPacket 的有效长度；复用发包缓冲后不能再靠底层 Buffer.length */
-  lastPacketLen: number
-  /** 最近一个 DATA 包的实际 payload 长度，末块判断只看它 */
-  lastPayloadLen: number
-  retries: number
-  timer?: NodeJS.Timeout
-  /** OACK 已发、还没收到 ACK 0 */
-  negotiating: boolean
-  /** 正在读盘/发包：重复 ACK 与超时重传都会触发 sendBlock，串行化避免乱序 */
-  sending: boolean
-  closed: boolean
-  /** buffered 模式：512 KB 滑动预读窗口 */
-  readWindow: Buffer | null
-  windowStart: number
-  windowLength: number
-  /** buffered 模式：单个 4 + blockSize 发包缓冲 */
-  packet: Buffer | null
-  readCalls: number
-  readBytes: number
-  windowRefills: number
-  sendCalls: number
-}
-
-/** 解析 RRQ：filename\0mode\0(key\0value\0)* */
-export function parseRrq(payload: Buffer): RrqRequest | null {
-  const native = tftpParseRrqNative(payload)
-  if (native) {
-    return {
-      filename: native.filename,
-      mode: native.mode,
-      options: new Map(native.options.map(({ key, value }) => [key, value]))
-    }
-  }
-  const parts = payload.toString('latin1').split('\0')
-  // 末尾一定有一个空串（结尾的 \0），所以至少 3 段
-  if (parts.length < 3) return null
-  const filename = parts[0]
-  const mode = parts[1].toLowerCase()
-  if (!filename) return null
-  const options = new Map<string, string>()
-  for (let i = 2; i + 1 < parts.length; i += 2) {
-    const key = parts[i].toLowerCase()
-    if (!key) continue
-    options.set(key, parts[i + 1])
-  }
-  return { filename, mode, options }
-}
-
-export function errorPacket(code: number, message: string): Buffer {
-  const native = tftpErrorPacketNative(code, message)
-  if (native) return native
-  const msg = Buffer.from(message, 'latin1')
-  const buf = Buffer.alloc(4 + msg.length + 1)
-  buf.writeUInt16BE(OP_ERROR, 0)
-  buf.writeUInt16BE(code, 2)
-  msg.copy(buf, 4)
-  return buf
-}
-
-export function dataPacket(block: number, payload: Buffer): Buffer {
-  const native = tftpDataPacketNative(block, payload)
-  if (native) return native
-  const buf = Buffer.alloc(4 + payload.length)
-  buf.writeUInt16BE(OP_DATA, 0)
-  buf.writeUInt16BE(block & 0xffff, 2)
-  payload.copy(buf, 4)
-  return buf
-}
-
-export function oackPacket(options: Array<[string, string]>): Buffer {
-  const native = tftpOackPacketNative(options)
-  if (native) return native
-  const body = options.map(([k, v]) => `${k}\0${v}\0`).join('')
-  const head = Buffer.alloc(2)
-  head.writeUInt16BE(OP_OACK, 0)
-  return Buffer.concat([head, Buffer.from(body, 'latin1')])
-}
-
-/**
- * 本机可用于 serverip 的 IPv4。
- *
- * 排除回环与 APIPA（169.254.x.x）：刷机时 PC 与板子是网线直连，用户常手动
- * 设一个 192.168.x.x 的地址，那一块才是板子能到达的。把 127.0.0.1 列出来
- * 只会让人抄错。
- */
-export function localAddresses(): string[] {
-  const out: string[] = []
-  const ifaces = networkInterfaces()
-  for (const name of Object.keys(ifaces)) {
-    for (const info of ifaces[name] ?? []) {
-      if (info.family !== 'IPv4' || info.internal) continue
-      if (info.address.startsWith('169.254.')) continue
-      out.push(info.address)
-    }
-  }
-  return out
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-}
-
-export function clampBlockSize(raw: string | undefined): number {
-  const native = tftpClampBlockSizeNative(raw)
-  if (native !== null) return native
-  if (!raw) return DEFAULT_BLOCK_SIZE
-  const n = Number.parseInt(raw, 10)
-  if (!Number.isFinite(n)) return DEFAULT_BLOCK_SIZE
-  if (n < MIN_BLOCK_SIZE) return MIN_BLOCK_SIZE
-  if (n > MAX_BLOCK_SIZE) return MAX_BLOCK_SIZE
-  return n
-}
+export { localAddresses, resolveTftpIoMode, type TftpIoMode, type TftpIoStats, type TftpLogHandler }
+export const { clampBlockSize, dataPacket, errorPacket, oackPacket, parseRrq } = codec
 
 export class TftpServer {
   private socket: dgram.Socket | null = null
@@ -224,6 +84,20 @@ export class TftpServer {
   private transferred = 0
   private client: string | null = null
   private lastIoStats: TftpIoStats | null = null
+  private readonly sessionHooks: TransferSessionHooks = {
+    codec,
+    getFileName: () => this.file,
+    getFileSize: () => this.fileSize,
+    isCurrent: (transfer) => this.transfer === transfer,
+    setTransferred: (bytes) => {
+      this.transferred = bytes
+    },
+    captureStats: (stats) => {
+      this.lastIoStats = stats
+    },
+    closeTransfer: (reason) => this.closeTransfer(reason),
+    log: (level, message) => this.log(level, message)
+  }
 
   setLogHandler(cb: TftpLogHandler | null): void {
     this.onLog = cb
@@ -457,39 +331,11 @@ export class TftpServer {
       return
     }
 
-    const transfer: Transfer = {
-      socket,
-      address: rinfo.address,
-      port: rinfo.port,
-      handle,
-      mode: resolveTftpIoMode(),
-      size,
-      blockSize,
-      block: 0,
-      lastPacket: Buffer.alloc(0),
-      lastPacketLen: 0,
-      lastPayloadLen: 0,
-      retries: 0,
-      negotiating: accepted !== null,
-      sending: false,
-      closed: false,
-      readWindow: null,
-      windowStart: 0,
-      windowLength: 0,
-      packet: null,
-      readCalls: 0,
-      readBytes: 0,
-      windowRefills: 0,
-      sendCalls: 0
-    }
-    if (transfer.mode === 'buffered') {
-      transfer.readWindow = Buffer.allocUnsafe(READ_WINDOW_BYTES)
-      transfer.packet = Buffer.allocUnsafe(4 + blockSize)
-    }
+    const transfer = createTransfer(socket, rinfo, handle, size, blockSize, accepted !== null)
     this.transfer = transfer
     this.transferred = 0
 
-    socket.on('message', (msg, from) => this.handleTransferMessage(transfer, msg, from))
+    socket.on('message', (msg, from) => handleTransferMessage(transfer, msg, from, this.sessionHooks))
     socket.on('error', (err) => {
       // 已被新一轮传输替换掉的旧 socket 迟到的 error 不能把新传输关掉
       if (transfer.closed || this.transfer !== transfer) return
@@ -503,154 +349,10 @@ export class TftpServer {
     )
 
     if (accepted) {
-      this.sendPacket(transfer, oackPacket(accepted))
-      this.captureStats(transfer)
+      sendPacket(transfer, oackPacket(accepted), this.sessionHooks)
+      this.lastIoStats = snapshotTransferStats(transfer)
     }
-    else void this.sendBlock(transfer, 1)
-  }
-
-  private handleTransferMessage(transfer: Transfer, msg: Buffer, from: dgram.RemoteInfo): void {
-    if (transfer.closed || msg.length < 4) return
-    /*
-     * TID 校验（RFC 1350）：一个传输只认同一个对端地址+端口。
-     *
-     * 原来完全不看 rinfo，于是这里收到的任何杂包都会让服务器往
-     * transfer.port（正在刷机的板子）回一个 ERR_UNKNOWN_TID ——
-     * 板子收到自己传输上的错误包会立刻中止，刷机就断在半路。
-     * 错误包只能发给真正的发送方。
-     */
-    if (from.address !== transfer.address || from.port !== transfer.port) {
-      transfer.socket.send(errorPacket(ERR_UNKNOWN_TID, 'Unknown transfer ID'), from.port, from.address)
-      return
-    }
-    const opcode = msg.readUInt16BE(0)
-
-    if (opcode === OP_ERROR) {
-      const code = msg.readUInt16BE(2)
-      const text = msg.subarray(4).toString('latin1').replace(/\0+$/, '')
-      this.log('error', `板子报错（code ${code}）：${text || '无描述'}`)
-      this.closeTransfer('对端中止')
-      return
-    }
-
-    if (opcode !== OP_ACK) {
-      // 同一个 TID 上的非 ACK 包：协议外的东西，忽略即可，不能回错误把它踢掉
-      return
-    }
-
-    const acked = msg.readUInt16BE(2)
-    if (transfer.negotiating) {
-      if (acked !== 0) return
-      transfer.negotiating = false
-      transfer.retries = 0
-      void this.sendBlock(transfer, 1)
-      return
-    }
-
-    // 重复 ACK（网络重复包）不推进
-    if (acked !== (transfer.block & 0xffff)) return
-
-    const payloadLen = transfer.lastPayloadLen
-    if (payloadLen < transfer.blockSize) {
-      // 最后一块（含刚好整除时补的 0 字节块）已被确认
-      this.log(
-        'info',
-        `固件传输完成：${this.file} → ${transfer.address}（${formatSize(this.fileSize)}）`
-      )
-      this.transferred = this.fileSize
-      this.closeTransfer(null)
-      return
-    }
-
-    transfer.retries = 0
-    void this.sendBlock(transfer, transfer.block + 1)
-  }
-
-  private async sendBlock(transfer: Transfer, block: number): Promise<void> {
-    if (transfer.closed) return
-    /*
-     * 串行化：重复 ACK 与超时重传都会再进来一次，两次 read 并发会读到
-     * 同一段偏移并把包发出两遍，板子那边看着像丢包重传，实际是乱序覆盖。
-     */
-    if (transfer.sending) return
-    transfer.sending = true
-    try {
-      const offset = (block - 1) * transfer.blockSize
-      let payload: Buffer = Buffer.alloc(0)
-      if (offset < transfer.size) {
-        const want = Math.min(transfer.blockSize, transfer.size - offset)
-        if (transfer.mode === 'legacy') {
-          const buf = Buffer.alloc(want)
-          const { bytesRead } = await transfer.handle.read(buf, 0, want, offset)
-          transfer.readCalls += 1
-          transfer.readBytes += bytesRead
-          payload = buf.subarray(0, bytesRead)
-        } else {
-          payload = await this.readWindowPayload(transfer, offset, want)
-        }
-      }
-      if (transfer.closed) return
-      transfer.block = block
-      this.transferred = Math.min(offset + payload.length, transfer.size)
-      if (transfer.mode === 'legacy') {
-        const packet = dataPacket(block, payload)
-        this.sendPacket(transfer, packet, payload.length)
-      } else {
-        const packet = transfer.packet as Buffer
-        packet.writeUInt16BE(OP_DATA, 0)
-        packet.writeUInt16BE(block & 0xffff, 2)
-        payload.copy(packet, 4)
-        this.sendPacket(transfer, packet.subarray(0, 4 + payload.length), payload.length)
-      }
-      this.captureStats(transfer)
-    } catch (err) {
-      // read 失败以前是裸 rejection（void 掉的 Promise），进程会直接崩。
-      // 但旧传输的 read 失败不能把已经开始的下一轮传输关掉。
-      if (transfer.closed || this.transfer !== transfer) return
-      this.log('error', `读取固件失败：${err instanceof Error ? err.message : String(err)}`)
-      this.closeTransfer('读取失败')
-    } finally {
-      transfer.sending = false
-    }
-  }
-
-  /** 发包并排一次超时重传；收到 ACK 后由 handleTransferMessage 重排 */
-  private sendPacket(
-    transfer: Transfer,
-    packet: Buffer,
-    payloadLen: number = Math.max(0, packet.length - 4)
-  ): void {
-    if (transfer.closed) return
-    transfer.lastPacket = packet
-    transfer.lastPacketLen = packet.length
-    transfer.lastPayloadLen = payloadLen
-    transfer.sendCalls += 1
-    transfer.socket.send(packet, transfer.port, transfer.address)
-    this.armTimer(transfer)
-  }
-
-  private armTimer(transfer: Transfer): void {
-    if (transfer.timer) clearTimeout(transfer.timer)
-    transfer.timer = setTimeout(() => {
-      if (transfer.closed) return
-      transfer.retries += 1
-      if (transfer.retries > MAX_RETRIES) {
-        this.log(
-          'error',
-          `重传 ${MAX_RETRIES} 次仍未收到确认，放弃。检查网线是否直连、PC 与板子是否同网段`
-        )
-        this.closeTransfer('超时')
-        return
-      }
-      this.log('info', `等待确认超时，重传第 ${transfer.retries} 次（块 ${transfer.block}）`)
-      transfer.sendCalls += 1
-      transfer.socket.send(
-        transfer.lastPacket.subarray(0, transfer.lastPacketLen),
-        transfer.port,
-        transfer.address
-      )
-      this.armTimer(transfer)
-    }, RETRY_TIMEOUT_MS)
+    else void sendBlock(transfer, 1, this.sessionHooks)
   }
 
   private closeTransfer(reason: string | null): void {
@@ -658,7 +360,7 @@ export class TftpServer {
     this.transferGen += 1
     const t = this.transfer
     if (!t) return
-    this.captureStats(t)
+    this.lastIoStats = snapshotTransferStats(t)
     this.transfer = null
     t.closed = true
     if (t.timer) clearTimeout(t.timer)
@@ -673,48 +375,6 @@ export class TftpServer {
 
   private log(level: TftpLogEvent['level'], message: string): void {
     this.onLog?.({ level, message, at: Date.now() })
-  }
-
-  private async readWindowPayload(
-    transfer: Transfer,
-    offset: number,
-    want: number
-  ): Promise<Buffer> {
-    const window = transfer.readWindow as Buffer
-    const end = transfer.windowStart + transfer.windowLength
-    if (offset < transfer.windowStart || offset >= end || offset + want > end) {
-      const target = Math.min(READ_WINDOW_BYTES, transfer.size - offset)
-      let total = 0
-      transfer.windowRefills += 1
-      while (total < target) {
-        const { bytesRead } = await transfer.handle.read(
-          window,
-          total,
-          target - total,
-          offset + total
-        )
-        transfer.readCalls += 1
-        transfer.readBytes += bytesRead
-        if (bytesRead <= 0) break
-        total += bytesRead
-      }
-      transfer.windowStart = offset
-      transfer.windowLength = total
-    }
-    const local = offset - transfer.windowStart
-    const available = Math.min(want, transfer.windowLength - local)
-    if (available < want) throw new Error('读取固件提前结束')
-    return window.subarray(local, local + available)
-  }
-
-  private captureStats(transfer: Transfer): void {
-    this.lastIoStats = {
-      mode: transfer.mode,
-      readCalls: transfer.readCalls,
-      readBytes: transfer.readBytes,
-      windowRefills: transfer.windowRefills,
-      sendCalls: transfer.sendCalls
-    }
   }
 }
 

@@ -13,158 +13,22 @@
  * serialport 走 serialLoader 懒加载：原生模块加载失败时不能连累 SSH。
  */
 import { loadIconv } from '../util/iconvLoader'
-import type { SerialCharset, SerialConfig, SerialNewline } from '@shared/types'
+import type { SerialConfig } from '@shared/types'
 import { normalizeBaudRate } from '@shared/serialBaud'
 import { normalizeCharDelayMs, normalizeLineDelayMs } from '@shared/serialTiming'
 import type { Transport, TransportEvents, TransportOpenOptions } from './types'
 import { loadSerialport } from './serialLoader'
 import { NativeSerialPortAdapter, type SerialPortLike } from './nativeSerialPort'
+import {
+  applyNewline,
+  makeDecoder,
+  makeEncoder,
+  normalizeInboundNewlines,
+  type StreamDecoder
+} from './serial/codec'
+import { SerialWritePacer } from './serial/pacer'
 
-/** 换行符映射表：终端里按回车发出的是 CR，落到底层要换成设备认的那一个 */
-const NEWLINE_SEQ: Record<SerialNewline, string> = {
-  cr: '\r',
-  lf: '\n',
-  crlf: '\r\n'
-}
-
-/**
- * 把终端发来的换行统一成配置的那一种。
- *
- * 为什么必须统一：xterm 的回车是 `\r`，命令面板发出的命令末尾可能是 `\n`，
- * 两者落到同一个串口上。如果只对其中一种做替换，同一条连接上的行为就会
- * 随输入来源而变 —— 用户会看到「手敲能跑、点按钮跑两遍」这种诡异现象。
- */
-export function applyNewline(data: string, newline: SerialNewline): string {
-  const seq = NEWLINE_SEQ[newline]
-  // 先并掉 CRLF 再逐个替换，避免 \r\n 被替换成两段
-  return data.replace(/\r\n|\r|\n/g, seq)
-}
-
-/**
- * 入站换行归一：设备只发了 LF 时补一个 CR。
- *
- * 为什么必须补：xterm 里「换行」是两个动作 —— LF 把光标下移一行、CR 把光标
- * 拉到行首。设备只发 LF 时只有前者发生，屏幕上就是阶梯状一路右移的行。
- * Linux 设备本该由 tty 的 ONLCR 把 \n 翻成 \r\n 再吐出来，但 busybox 的
- * 精简 shell、不少裸机固件的日志输出、以及把输出重定向到串口的场景都会
- * 直接 write("\n")，现场就会看到这个错位。
- *
- * 为什么放在传输层而不是渲染层开 xterm 的 convertEol：convertEol 是终端实例
- * 级的开关，SSH 会话也会跟着被改写；而 SSH 对端发的本来就是完整 CRLF，
- * 多余的改写一旦碰上「上游已经补过 CR」的情况就会变成 \r\r\n。放在串口
- * 传输层，经过它的只有串口数据。
- *
- * 为什么看 config.newline 也没用：那个字段描述的是「我们发出去用什么」，
- * 与设备回什么无关 —— 设备回什么由它自己的 tty 设置决定，不是我们能配的。
- *
- * lastWasCR 是跨帧状态：串口按块到达，上一块末尾是 \r、下一块开头是 \n 时
- * 那是一个完整的 CRLF。若单看当前块，会用「前面不是 \r」的假设把它补成
- * \r\r\n，屏幕上反而多出一个空行。
- */
-export function normalizeInboundNewlines(
-  text: string,
-  lastWasCR: boolean
-): { text: string; lastWasCR: boolean } {
-  if (text.indexOf('\n') === -1) {
-    // 一个 LF 都没有就不必改写，但仍要记住末尾是不是 CR：下一帧开头的 LF 要和它配对
-    return {
-      text,
-      lastWasCR: text.length > 0 ? text[text.length - 1] === '\r' : lastWasCR
-    }
-  }
-  let out = ''
-  let from = 0
-  let prevWasCR = lastWasCR
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]
-    if (ch === '\n') {
-      if (!prevWasCR) {
-        // 裸 LF：补 CR 后整段落下（含本行之前的原文）
-        out += text.slice(from, i) + '\r\n'
-        from = i + 1
-      }
-      // 已经是 CRLF 时什么都不做，等结尾的 slice(from) 把它原样带出去
-      prevWasCR = false
-      continue
-    }
-    prevWasCR = ch === '\r'
-  }
-  out += text.slice(from)
-  return { text: out, lastWasCR: prevWasCR }
-}
-
-/**
- * 从字符串里切出下一个发送单元。
- *
- * 逐字符节流不能按 UTF-16 code unit 切：一个汉字占两个 code unit，
- * 拆开发出去就是两个残字节，设备侧收到的不是那个字符。这里用
- * codePointAt 取完整码点 —— 对 BMP 之外的字符（emoji、部分符号）
- * 也只会切出一个完整的 4 字节 UTF-8 序列。
- */
-function nextUnit(text: string, offset: number): { head: string; size: number } {
-  const code = text.codePointAt(offset)
-  // offset 越界时返回空串，调用方的「已发完」判断会立刻收敛
-  if (code === undefined) return { head: '', size: 1 }
-  const size = code > 0xffff ? 2 : 1
-  return { head: text.slice(offset, offset + size), size }
-}
-
-/**
- * 判断某个下标处的字符是不是行尾。
- *
- * CRLF 里的 \r\n 只算一次行尾：两个都算的话，配置成 CRLF 换行的连接
- * 每行会被停两次，用户按 200ms 调出来的节奏变成 400ms。
- */
-function isLineBreakAt(text: string, index: number): boolean {
-  const ch = text[index]
-  if (ch === '\n') return true
-  if (ch === '\r') return text[index + 1] !== '\n'
-  return false
-}
-
-/**
- * 造发送编码器。
- *
- * 旧实现把 JS 字符串直接交给 port.write，serialport 一律按 UTF-8 编码 ——
- * 现场大量设备是 GBK/GB18030，发中文过去就是乱码，设备侧日志也跟着坏。
- * 必须与入站解码用同一个 charset，收发才是对称的。
- */
-function makeEncoder(charset: SerialCharset): (text: string) => Buffer | string {
-  // UTF-8 直接交给驱动：Node 内部就是 UTF-8，多一次 Buffer.from 纯属浪费
-  if (charset === 'utf-8') return (text) => text
-  return (text) => loadIconv().encode(text, charset)
-}
-
-export interface StreamDecoder {
-  /** 喂一段字节，返回能确定的字符（尾部半个码点留在解码器里） */
-  decode(buf: Buffer): string
-  /** 收尾：把留在解码器里的残字节吐出来（不完整的字节换成 U+FFFD） */
-  flush(): string
-}
-
-/** 取流式解码器；iconv-lite 对未知编码返回 undefined，此处兜底 UTF-8 */
-function makeDecoder(charset: SerialCharset): StreamDecoder {
-  if (charset === 'utf-8') {
-    // UTF-8 也要流式：多字节字符同样会被分片切断
-    const dec = new TextDecoder('utf-8', { fatal: false })
-    return {
-      decode: (buf) => dec.decode(buf, { stream: true }),
-      flush: () => dec.decode()
-    }
-  }
-  const dec = loadIconv().getDecoder(charset)
-  if (!dec) {
-    const fallback = new TextDecoder('utf-8', { fatal: false })
-    return {
-      decode: (buf) => fallback.decode(buf, { stream: true }),
-      flush: () => fallback.decode()
-    }
-  }
-  return {
-    decode: (buf) => dec.write(buf),
-    flush: () => dec.end() ?? ''
-  }
-}
+export { applyNewline, normalizeInboundNewlines, type StreamDecoder }
 
 export interface SerialTransportOptions {
   config: SerialConfig
@@ -211,35 +75,10 @@ export class SerialTransport implements Transport {
   private readonly portFactory?: (config: SerialConfig) => SerialPortLike
   private port?: SerialPortLike
   private dec: StreamDecoder
-  private encodeText: (text: string) => Buffer | string
   private opened = false
   /** 本实现主动 close()：之后的端口事件不再上报 */
   private closing = false
-
-  /*
-   * 发送节奏相关状态。
-   *
-   * 为什么是「字符队列 + 定时器」而不是 async 循环：Transport.write 的签名是
-   * 同步的（见 types.ts 的说明：键盘输入必须保序，宁可同步阻塞）。改成异步写
-   * 会让两个并发调用互相插队，串口上的命令就拼错了。这里 write 仍然立即返回，
-   * 只是把字符推进队列，由 pump 按间隔逐个落到端口 —— 顺序由队列本身保证。
-   */
-  /**
-   * 待发送队列。文本按「一个字符」为单位逐个落端口，二进制整块落。
-   *
-   * 为什么文本要拆成字符而不是整段写完：节流的意义就在字符之间留间隙，
-   * 整段写下去等于没有延迟。队列里存整串 + 游标（cursor）而不是预先拆成
-   * 字符数组，是为了让一次粘贴几千字符时不必先分配几千个元素的数组。
-   */
-  private queue: Array<{ kind: 'text'; data: string } | { kind: 'bytes'; data: Buffer }> = []
-  /** 队首文本已发到的下标 */
-  private cursor = 0
-  /** 正在等待的定时器；有它就不重复排程 */
-  private pumpTimer?: ReturnType<typeof setTimeout>
-  /** 逐字符间隔（毫秒），0 = 关闭 */
-  private readonly charDelayMs: number
-  /** 换行后的追加间隔（毫秒），0 = 关闭 */
-  private readonly lineDelayMs: number
+  private readonly pacer: SerialWritePacer
   /** 上一帧的最后一个字符是不是 CR（跨帧判断 CRLF 用，见 normalizeInboundNewlines） */
   private lastWasCR = false
 
@@ -247,12 +86,17 @@ export class SerialTransport implements Transport {
     this.config = options.config
     this.events = events
     this.portFactory = options.portFactory
-    this.dec = makeDecoder(options.config.charset)
-    this.encodeText = makeEncoder(options.config.charset)
+    this.dec = makeDecoder(options.config.charset, loadIconv)
+    const encodeText = makeEncoder(options.config.charset, loadIconv)
     // 构造函数里就收敛一次：串口参数在会话存续期间不会变（改参数即重连），
     // 每个字符都重新解析一遍配置纯属浪费
-    this.charDelayMs = normalizeCharDelayMs(options.config.charDelayMs)
-    this.lineDelayMs = normalizeLineDelayMs(options.config.lineDelayMs)
+    const charDelayMs = normalizeCharDelayMs(options.config.charDelayMs)
+    const lineDelayMs = normalizeLineDelayMs(options.config.lineDelayMs)
+    this.pacer = new SerialWritePacer(charDelayMs, lineDelayMs, {
+      canWrite: () => Boolean(this.port && !this.closing && this.port.isOpen),
+      writeRaw: (chunk) => this.port?.write(chunk),
+      encodeText
+    })
   }
 
   async open(_opts: TransportOpenOptions): Promise<void> {
@@ -304,29 +148,12 @@ export class SerialTransport implements Transport {
   write(data: string): void {
     if (!this.port || this.closing || !this.port.isOpen) return
     const payload = applyNewline(data, this.config.newline)
-    // 没有配置延迟时保持原来的整段直发：多数连接不需要节流，
-    // 走队列只会给键盘输入平白加一层定时器
-    if (this.charDelayMs === 0 && this.lineDelayMs === 0 && this.queue.length === 0) {
-      this.port.write(this.encodeText(payload))
-      return
-    }
-    this.queue.push({ kind: 'text', data: payload })
-    this.pump()
+    this.pacer.writeText(payload)
   }
 
   writeBytes(data: Buffer): void {
     if (!this.port || this.closing || !this.port.isOpen) return
-    /*
-     * 二进制帧不逐字节节流：ZMODEM 之类的协议靠连续字节流判帧头，
-     * 在两个字节之间插几十毫秒等于把协议拆散。它只保证「排在已排队的文本之后」，
-     * 因为文本队列里可能正卡着一条还没发完的命令。
-     */
-    if (this.queue.length === 0) {
-      this.port.write(data)
-      return
-    }
-    this.queue.push({ kind: 'bytes', data })
-    this.pump()
+    this.pacer.writeBytes(data)
   }
 
   /** 串口没有终端尺寸：显式空实现，避免调用方以为它生效了 */
@@ -398,7 +225,7 @@ export class SerialTransport implements Transport {
   close(): void {
     if (this.closing) return
     this.closing = true
-    this.resetPacing()
+    this.pacer.reset()
     this.flushDecoder()
     const port = this.port
     this.port = undefined
@@ -424,81 +251,6 @@ export class SerialTransport implements Transport {
     } catch {
       /* 解码器已释放时忽略 */
     }
-  }
-
-  /**
-   * 按配置的节奏把队列里的内容落到端口。
-   *
-   * 每次只发一个字符就返回（除非间隔是 0，那就继续循环），让出事件循环 ——
-   * 一次性把几 KB 塞进 setTimeout 回调会让主进程在粘贴长命令时卡顿，
-   * 而串口本身的速率远低于此，攒着发也没有任何收益。
-   */
-  private pump(): void {
-    if (this.pumpTimer) return
-    const port = this.port
-    if (!port || this.closing || !port.isOpen) {
-      this.queue.length = 0
-      return
-    }
-
-    while (this.queue.length > 0) {
-      const head = this.queue[0]
-
-      if (head.kind === 'bytes') {
-        port.write(head.data)
-        this.queue.shift()
-        // 二进制块之后不需要字符间隔（协议帧已经整块交给驱动），
-        // 但若用户在等下一段文本，字符间隔照样生效
-        if (this.charDelayMs > 0 && this.waitThen(this.charDelayMs)) return
-        continue
-      }
-
-      const at = this.cursor
-      const { head: ch, size } = nextUnit(head.data, at)
-      port.write(this.encodeText(ch))
-      this.cursor += size
-      if (this.cursor >= head.data.length) {
-        this.queue.shift()
-        this.cursor = 0
-      }
-
-      /*
-       * 换行处用行间延迟，其余字符用字符间隔；两个都配了时取较大的那个。
-       *
-       * 为什么取 max 而不是相加："每字符 5ms + 换行后 200ms" 的意图是
-       * 「这一行发完后停 200ms 等设备回 OK」，不是 205ms。相加会让用户
-       * 按 200 试出来的值在加了字符间隔之后莫名其妙变慢。
-       */
-      const delay = isLineBreakAt(head.data, at)
-        ? Math.max(this.lineDelayMs, this.charDelayMs)
-        : this.charDelayMs
-      if (delay > 0 && this.waitThen(delay)) return
-    }
-  }
-
-  /**
-   * 排一次定时器后继续 pump。
-   *
-   * 返回 true 表示真的排上了 —— 调用方必须立刻返回，把控制权交回事件循环；
-   * 队列已空时返回 false，调用方可以接着跑完 while（不会留下空转的定时器）。
-   */
-  private waitThen(ms: number): boolean {
-    if (this.queue.length === 0) return false
-    this.pumpTimer = setTimeout(() => {
-      this.pumpTimer = undefined
-      this.pump()
-    }, ms)
-    return true
-  }
-
-  /** 清掉待发送内容：端口没了，留着队列只会让下次 pump 撞到已失效的 port */
-  private resetPacing(): void {
-    if (this.pumpTimer) {
-      clearTimeout(this.pumpTimer)
-      this.pumpTimer = undefined
-    }
-    this.queue.length = 0
-    this.cursor = 0
   }
 
   /**
@@ -532,7 +284,7 @@ export class SerialTransport implements Transport {
   private handleClosed(err?: Error): void {
     if (this.closing) return
     this.closing = true
-    this.resetPacing()
+    this.pacer.reset()
     // 端口报错（拔线、驱动异常）时句柄仍被本进程持有：不主动 close
     // 就会一直占着 COM 口，用户重新插上也打不开，只能重启程序。
     const port = this.port

@@ -1,0 +1,77 @@
+import { IPC } from '@shared/ipc'
+import type {
+  BatchProgressEvent,
+  DiagProgressEvent,
+  DiscoverProgressEvent,
+  FirmwareLogEvent,
+  LatencyEvent,
+  MetricsEvent,
+  ReconnectEvent,
+  SerialPortInfo,
+  SessionDataEvent,
+  SessionStatusEvent,
+  SftpModeEvent,
+  TftpLogEvent,
+  TransferProgressEvent,
+  TrzszTransferState,
+  TunnelRuntimeInfo,
+  UpdateStatus,
+  ZmodemConfirmEvent,
+  ZmodemStateEvent
+} from '@shared/types'
+import { subscribe } from './ipc'
+
+export const eventsApi = {
+  sessionData: (cb: (e: SessionDataEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_SESSION_DATA, cb),
+  sessionStatus: (cb: (e: SessionStatusEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_SESSION_STATUS, cb),
+  sessionLatency: (cb: (e: LatencyEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_SESSION_LATENCY, cb),
+  transferProgress: (cb: (e: TransferProgressEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_TRANSFER_PROGRESS, cb),
+  tunnelStatus: (cb: (e: TunnelRuntimeInfo) => void): (() => void) =>
+    subscribe(IPC.EVT_TUNNEL_STATUS, cb),
+  reconnect: (cb: (e: ReconnectEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_RECONNECT, cb),
+  diagProgress: (cb: (e: DiagProgressEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_DIAG_PROGRESS, cb),
+  batchProgress: (cb: (e: BatchProgressEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_BATCH_PROGRESS, cb),
+  metrics: (cb: (e: MetricsEvent) => void): (() => void) => subscribe(IPC.EVT_METRICS, cb),
+  fwLog: (cb: (e: FirmwareLogEvent) => void): (() => void) => subscribe(IPC.EVT_FW_LOG, cb),
+  discoverProgress: (cb: (e: DiscoverProgressEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_DISCOVER_PROGRESS, cb),
+  /** 串口端口插拔：只有指纹真的变了才推 */
+  serialPorts: (cb: (e: SerialPortInfo[]) => void): (() => void) =>
+    subscribe(IPC.EVT_SERIAL_PORTS, cb),
+  /** 内置 TFTP 服务端日志：U-Boot 发起 RRQ、重传、完成、失败 */
+  tftpLog: (cb: (e: TftpLogEvent) => void): (() => void) => subscribe(IPC.EVT_TFTP_LOG, cb),
+  updateStatus: (cb: (e: UpdateStatus) => void): (() => void) =>
+    subscribe(IPC.EVT_UPDATE_STATUS, cb),
+  /** 用户点了系统通知（主进程已把窗口提到前台，这里只负责切标签 + 闪一下） */
+  notifyClick: (cb: (e: { sessionId: string }) => void): (() => void) =>
+    subscribe(IPC.EVT_NOTIFY_CLICK, cb),
+  /**
+   * trzsz 传输状态（状态条用）。
+   *
+   * 注意载荷是「sessionId 打平进来的」：主进程 send 的是 { sessionId, ...state }，
+   * 所以这里用交叉类型声明，而不是再包一层。
+   */
+  trzszState: (cb: (e: { sessionId: string } & TrzszTransferState) => void): (() => void) =>
+    subscribe(IPC.EVT_TRZSZ_STATE, cb),
+  zmodemState: (cb: (e: ZmodemStateEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_ZMODEM_STATE, cb),
+  zmodemConfirm: (cb: (e: ZmodemConfirmEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_ZMODEM_CONFIRM, cb),
+  /**
+   * 传输记录已变更（只有信号，没有内容）。
+   *
+   * 面板收到就重拉列表 —— 主进程不广播整条记录，否则渲染层要维护
+   * 一份与磁盘可能不同步的镜像。主进程侧 300ms 节流。
+   */
+  recordChanged: (cb: () => void): (() => void) => subscribe(IPC.EVT_TRANSFER_RECORD_CHANGED, cb),
+  /** 文件通道后端切换（SFTP 子系统缺失 → shell 兼容通道），一次会话只推一次 */
+  sftpMode: (cb: (e: SftpModeEvent) => void): (() => void) => subscribe(IPC.EVT_SFTP_MODE, cb)
+}
+
