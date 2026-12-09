@@ -33,6 +33,7 @@
     "src/main/ssh/textEncoding.ts",
     "src/main/util/proxySockets.ts",
     "src/shared/arpVendor.ts",
+    "src/shared/stateMachines/*.ts",
     "src/main/data/diagTemplates.ts"
   ]
 }

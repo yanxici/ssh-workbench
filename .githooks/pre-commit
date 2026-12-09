@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+node scripts/verify-file-size.cjs --staged
+
+if [ "${PORTIX_STRICT_DIFF_BUDGET:-0}" = "1" ]; then
+  node scripts/check-diff-budget.cjs --staged
+else
+  node scripts/check-diff-budget.cjs --staged --warn-only
+fi

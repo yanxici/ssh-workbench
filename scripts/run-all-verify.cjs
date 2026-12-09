@@ -186,7 +186,10 @@ const NEEDS_TSC = new Set([
   'verify-proxy.cjs',
   'verify-report.cjs',
   'verify-socks5.cjs',
-  'verify-text-range.cjs'
+  'verify-text-range.cjs',
+  'verify-sm-file-save.cjs',
+  'verify-sm-session-lifecycle.cjs',
+  'verify-sm-stream-chunk.cjs'
 ])
 
 /** --changed 模式下始终必跑的超快核心静态守卫（总耗时 < 1.5s） */
@@ -199,7 +202,9 @@ const CORE_FAST_GUARDS = [
   'verify-cross-stack-compat.cjs',
   'verify-i18n.cjs',
   'verify-privacy.cjs',
-  'verify-ipc-contract.cjs'
+  'verify-ipc-contract.cjs',
+  'verify-file-size.cjs',
+  'verify-diff-budget-tool.cjs'
 ]
 
 const argv = process.argv.slice(2)
@@ -325,6 +330,7 @@ function selectChangedScripts(allFiles, baseRef) {
     if (/hostkey|knownHosts|privateKey/i.test(p)) matchBy(/hostkey|privatekey/)
     if (/log|cast/i.test(p)) matchBy(/log-replay|session-log/)
     if (/mdns|metrics|net|parse|report|diff|zip/i.test(p)) matchBy(/mdns|metrics|net|parse|report|diff|zip/)
+    if (/stateMachines|sessionManager|RemoteEditor|stream/i.test(p)) matchBy(/verify-sm-/)
   }
 
   return {
