@@ -241,6 +241,19 @@ async function main() {
       /this\.probeBusyChecker\?\.\(record\.id\)/.test(sessionSrc) &&
       /openEditorSeq:\s*s\.openEditorSeq\s*\+\s*1/.test(storeSrc)
   )
+  check(
+    '内置编辑器在视口/内容/几何变化及切回前台后回收 CodeMirror 横向宽度锁死并隔离屏幕外长行',
+    /horizontalExtentExtension\s*\(\)/.test(editorSrc) &&
+      /syncHorizontalExtentEffect/.test(editorSrc) &&
+      /buildOffscreenDecorations/.test(editorSrc) &&
+      /\.cm-hscroll-offscreen/.test(editorSrc) &&
+      /contain:\s*'inline-size'/.test(editorSrc) &&
+      /docView\.minWidth\s*=\s*0/.test(editorSrc) &&
+      /docView\.minWidthFrom\s*=\s*0/.test(editorSrc) &&
+      /docView\.minWidthTo\s*=\s*0/.test(editorSrc) &&
+      /view\.contentDOM\.style\.flexBasis\s*=\s*''/.test(editorSrc) &&
+      /update\.docChanged/.test(editorSrc)
+  )
 
   const bundle = path.join(OUT, 'remote-editor-search.cjs')
   await esbuild.build({

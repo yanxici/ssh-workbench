@@ -75,7 +75,8 @@ const SPAWNS_ELECTRON = new Set([
   'verify-motion.cjs',
   'verify-resume-ui.cjs',
   'verify-tabmenu-e2e.cjs',
-  'verify-taskbar-aumid.cjs'
+  'verify-taskbar-aumid.cjs',
+  'verify-editor-hscroll-e2e.cjs'
 ])
 
 /**
@@ -160,6 +161,7 @@ function exclusiveOrder(a, b) {
 const ELECTRON_HEAVY_ORDER = [
   'verify-webgl.cjs',
   'verify-highlight-e2e.cjs',
+  'verify-editor-hscroll-e2e.cjs',
   'verify-trzsz-e2e.cjs',
   'verify-xterm6.cjs',
   'verify-resume-ui.cjs',
@@ -298,7 +300,7 @@ function selectChangedScripts(allFiles, baseRef) {
     if (/src\/(shared\/ipc|preload\/|main\/ipc\/)/.test(p)) matchBy(/ipc|contract/)
     if (/Connection|connectionStore|conn|externalImport/i.test(p)) matchBy(/conn|group-order|external-import|legacy-algo/)
     if (/Command|commandStore|synonyms/i.test(p)) matchBy(/command|group-order|synonyms/)
-    if (/RemoteEditor|editorSearch|editorCache/i.test(p)) matchBy(/remote-editor|native-core/)
+    if (/RemoteEditor|editorSearch|editorCache/i.test(p)) matchBy(/remote-editor|editor-hscroll|native-core/)
     if (/sftp|File|LocalPane|RemotePane|Upload|dirCache|dirLoader|shellFs|pathGuard/i.test(p)) {
       matchBy(/sftp|upload|files-refresh|dircache|dirloader|shellfs|local-fs|resume|transfer-progress|dialog-dirs/)
     }
