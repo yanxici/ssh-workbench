@@ -560,21 +560,6 @@ function runStaticChecks() {
       /onDoubleClick=\{\(\) => \{\s*if \(isBusy\) return/.test(remotePane)
   )
 
-  const tree = read('src/renderer/src/components/files/SessionFileTree.tsx')
-  check(
-    'SessionFileTree 行订阅 openingEditor / busyPaths',
-    /useSftpStore\(\(s\) => s\.openingEditor\)/.test(tree) &&
-      /useSftpStore\(\(s\) => s\.busyPaths\.includes\(busyPathKey\(sessionId, file\.path\)\)\)/.test(
-        tree
-      )
-  )
-  check(
-    'SessionFileTree 删除/改名/改权限走 busy try-finally',
-    /setPathBusy\(sessionId, file\.path, true\)[\s\S]{0,1600}?finally \{\s*setPathBusy\(sessionId, file\.path, false\)/.test(
-      tree
-    )
-  )
-
   const main = read('src/renderer/src/components/layout/MainWorkspace.tsx')
   check(
     'MainWorkspace 仅在 slow 时显示打开中占位，并可取消（双栏面板打开时铺满全宽）',

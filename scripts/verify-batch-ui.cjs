@@ -125,7 +125,6 @@ check('src/renderer/src/i18n/locales/files.ts', 'files.ui.filterNoMatch', '过�
 checkAbsent('src/renderer/src/components/files/FileFilterBar.tsx', 'window.api.sftp', '过滤条不得发 SFTP 请求')
 check('src/renderer/src/components/files/FileExplorer.tsx', 'filteredRows', '侧栏按已加载行过滤')
 check('src/renderer/src/components/files/RemotePane.tsx', 'visibleFiles', '双栏按已加载文件过滤')
-check('src/renderer/src/components/files/SessionFileTree.tsx', 'filterNeedle', '会话树按已加载节点过滤')
 
 group('B2 终端路径联动')
 check('src/renderer/src/components/terminal/TerminalView.tsx', 'selectionAsRemotePath', '绝对 POSIX 路径识别')
@@ -162,7 +161,6 @@ check('src/main/ipc/sftp.ts', 'mkdtempSync', '隔离临时目录')
 check('src/main/ipc/sftp.ts', 'shell.openPath', '系统默认程序打开')
 check('src/renderer/src/components/files/FileExplorer.tsx', 'openWithLocal', '侧栏菜单入口')
 check('src/renderer/src/components/files/RemotePane.tsx', 'openWithLocal', '双栏菜单入口')
-check('src/renderer/src/components/files/SessionFileTree.tsx', 'openWithLocal', '会话树菜单入口')
 check('src/renderer/src/components/files/TransferProgressDock.tsx', 'scanningDirs', '目录扫描状态')
 
 group('C1 超大只读日志')

@@ -31,7 +31,6 @@ const actions = [
 const callerFiles = [
   'src/renderer/src/components/files/useUploadTarget.ts',
   'src/renderer/src/components/files/FileExplorer.tsx',
-  'src/renderer/src/components/files/SessionFileTree.tsx',
   'src/renderer/src/components/files/LocalPane.tsx',
   'src/renderer/src/components/files/RemotePane.tsx',
   'src/renderer/src/components/files/FileManagerPanel.tsx'

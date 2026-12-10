@@ -43,30 +43,10 @@ const readWithDir = (file, dir) => {
 }
 
 function main() {
-  const tree = readModuleSource(ROOT, 'src/renderer/src/components/files/SessionFileTree.tsx')
   const explorer = readModuleSource(ROOT, 'src/renderer/src/components/files/FileExplorer.tsx')
   const sftp = readWithDir('src/main/ssh/sftpManager.ts', 'src/main/ssh/sftp')
 
-  /* ---- 1. 强制刷新必须绕过 30s 新鲜期 ---- */
-  check(
-    'SessionFileTree 命中新鲜缓存时仍区分强制刷新',
-    /if \(fresh && !(?:forceRefresh|force)\)/.test(tree)
-  )
-  check(
-    '不再有无条件 \'if (fresh) return\' 的早退',
-    !/if \(fresh\) \{\s*setRefreshing\(false\)\s*return/.test(tree)
-  )
-
-  /* ---- 2. 刷新按钮要有在途反馈 ---- */
-  check('SessionFileTree 刷新按钮会转', /RefreshCw size=\{12\} className=\{cn\(loadingLevels > 0 && 'animate-spin'\)\}/.test(tree))
-  check('SessionFileTree 刷新按钮加载中禁用', /disabled=\{loadingLevels > 0\}/.test(tree))
-  check('SessionFileTree 用计数而非布尔跟踪在途层级', /setLoadingLevels\(\(n\) => Math\.max\(0, n \+ \(busy \? 1 : -1\)\)\)/.test(tree))
-  check(
-    'SessionFileTree 加载起止对称维护 busy 计数',
-    /(?:onBusyRef\.current|bumpBusy)\(true\)/.test(tree) &&
-      /(?:onBusyRef\.current|bumpBusy)\(false\)/.test(tree)
-  )
-
+  /* ---- 1. 侧栏文件浏览刷新按钮反馈 ---- */
   check('FileExplorer 刷新按钮会转', /RefreshCw size=\{13\} className=\{cn\(loading && 'animate-spin'\)\}/.test(explorer))
   check('FileExplorer 刷新按钮加载中禁用', /title=\{loading \? (?:t\('files\.ui\.refreshing'\)|'正在刷新…') : (?:t\('files\.ui\.refreshDir'\)|'刷新当前目录')\}[\s\S]{0,80}disabled=\{loading\}/.test(explorer))
   check('FileExplorer forced 时即使有缓存也进 loading', /setLoading\(!hit\.cached \|\| forced\)/.test(explorer))
