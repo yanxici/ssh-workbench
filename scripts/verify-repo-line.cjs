@@ -1,8 +1,8 @@
 /**
- * 线路守卫：确认当前 checkout 是 ssh-workbench 发布主线（单一 Electron 45 栈）。
+ * 线路守卫：确认当前 checkout 是 ssh-workbench 主线（Electron 45）。
  *
  * 同时核对远端仓库 slug、技术栈主版本、TW4 配置形态和打包输出目录，
- * 防止误在旧归档分支或历史实验库 checkout 上开发或打出错误的包。
+ * 防止误在归档分支或错配环境上开发或打包。
  *
  * 用法：node scripts/verify-repo-line.cjs
  */
@@ -107,7 +107,7 @@ for (const [name, expectedMajor] of EXPECTED_DEPS) {
   check(`${name} 主版本为 ${expectedMajor}`, majorOf(version) === expectedMajor, version || '(未安装)')
 }
 
-check('Tailwind 3 遗留配置文件已移除', !fs.existsSync(path.join(ROOT, 'tailwind.config.js')))
+check('不存在遗留 tailwind.config.js', !fs.existsSync(path.join(ROOT, 'tailwind.config.js')))
 check(`打包输出目录固定为 ${EXPECTED_OUTPUT}`, buildOutputDir() === EXPECTED_OUTPUT, buildOutputDir())
 
 if (failed > 0) {

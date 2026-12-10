@@ -5,7 +5,7 @@
  * 为什么必须单独跑一遍 Electron：
  *   `node scripts/verify-serial-native.cjs` 过了，只证明「裸 Node 能加载」。
  *   但应用真正运行在 Electron 主进程里，Electron 的 V8/ABI 与同版本 Node 不同
- *   （Electron 33 是 ABI 130，裸 Node 24 是 137）。如果 serialport 的绑定不是
+ *   （Electron 45 是 ABI 150，裸 Node 24 是 137）。如果 serialport 的绑定不是
  *   NAPI 而是锁死 Node 版本，裸 node 全绿、打包后照样 ERR_DLOPEN_FAILED ——
  *   而这种错只在用户机器上炸，是发布事故而不是测试失败。
  *

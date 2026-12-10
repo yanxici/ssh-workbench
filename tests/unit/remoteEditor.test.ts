@@ -289,7 +289,7 @@ describe('remoteEditor', () => {
       expect(src).toMatch(/collectVisibleSearchHighlights/)
     })
 
-    it('搜索高亮样式使用双栈共有 --c-* 变量', () => {
+    it('搜索高亮样式使用 --c-* 主题变量', () => {
       const src = EDITOR_SRC
       expect(src).toMatch(/\.cm-searchMatch/)
       expect(src).toMatch(/\.cm-searchMatch\.cm-searchMatch-selected/)

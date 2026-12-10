@@ -1,37 +1,16 @@
-# AGENTS.md — ssh-workbench（发布主线）
+# AGENTS.md — ssh-workbench（主线）
 
-Portix / ssh-workbench 的主线仓库，GitHub: `yanxici/ssh-workbench`，Gitee 镜像: `w3554334905/ssh-workbench`（发版以 `origin` 与 tag 为准）。
-当前版本 **v2.8.1**。自 v2.8.0 起，原 Electron 45 技术栈实验线已合回本仓库，**只有一条主线**：
-**Electron 45 / React 19 / xterm 6 / Tailwind CSS 4（`@theme`）/ Vite 7 / electron-vite 5 / electron-builder 26**，打包输出目录固定为 **`dist-release`**。
+Portix / ssh-workbench 主线仓库：GitHub `yanxici/ssh-workbench`（Gitee 镜像 `w3554334905/ssh-workbench`，发版以 `origin` 与 tag 为准）。
+当前版本 **v2.8.1**，技术栈：**Electron 45 / React 19 / xterm 6 / Tailwind CSS 4（`@theme`）/ Vite 7 / electron-vite 5 / electron-builder 26**，打包目录固定 **`dist-release`**。
 
-动手前先跑线路守卫（校验 origin 与技术栈主版本；主版本部分已对齐 Electron 45 主线）：
-
-```powershell
-npm run assert:line
-```
-
-- **`archive/electron-33` 只是冻结归档分支**：v2.8.0 之前的 Electron 33 / React 18 / xterm 5 / Tailwind 3 快照留在那里，供事故对照与「老客户端行为为什么不同」取证。**不要在归档分支上开发、不要往里回灌功能**，它不再接收任何修复。
-- 原实验库仓库 `yanxici/ssh-workbench-upgrade-x` 已不再是开发目标，只是历史存档；文档里提到的双仓对照表、跨库 `git diff` 命令都已失效，别再按两条线同步代码。
-
-## 发布身份与硬约束
-
-| 维度 | 现状 |
-| --- | --- |
-| GitHub / 镜像 | `yanxici/ssh-workbench`（Gitee: `w3554334905/ssh-workbench`） |
-| 运行时 | Electron 45.3.1（Node 24 / Chromium 156 / ABI 150） |
-| 渲染层 | React 19.3.1 / xterm 6.0 / Tailwind CSS 4.3 |
-| 构建 | vite 7 / electron-vite 5 / electron-builder 26.8.1 |
-| 打包目录 | **`dist-release`**（CI 从 `electron-builder.yml` 解析，别硬编码） |
-| 发版 | `push.tags: ['v*']` 或 `workflow_dispatch` |
-
-- **发版硬约束**：tag 与 `package.json` 的 `version` 必须一致；打包目录固定 `dist-release`；Release 只上传 Setup / blockmap / `latest.yml`（zip 仅作排障 artifact）。
-- **升级不破坏原地升级**：`appId` / `productName` / `publish.repo` / NSIS 与 portable 的 `artifactName` 是自动更新和老客户端覆盖升级的契约，改任一项都会让用户装出第二份程序或更新链路静默失效。
-- **Rust 原生核心**：`native/` 随包分发，`npm install` 不编译它；打包/发版前必跑 `npm run build:native`，回退对照跑 `npm run test:native`。
+- `archive/electron-33` 是 v2.8.0 前的冻结归档分支，仅作取证对照，不开发、不回灌。
+- **发版契约**：tag 与 `package.json` `version` 一致；打包目录固定 `dist-release`；Release 只传 Setup / blockmap / `latest.yml`（zip 仅作 artifact）；勿改 `appId` / `productName` / `publish.repo` / `artifactName`（破坏原地升级）。
+- **Rust 原生核心**：`native/` 随包分发，`npm install` 不编译；打包/发版前必跑 `npm run build:native`，对照跑 `npm run test:native`。
 
 ## 常用命令与门禁
 
 ```powershell
-npm run assert:line                           # 线路守卫（依赖主版本；org 断言待主线化，见下方待办）
+npm run assert:line                           # 线路守卫（校验 origin、依赖主版本、打包目录）
 npm run check                                 # typecheck (node + web) + eslint
 npm run lint:scripts                          # 校验 scripts/**/*.cjs
 npm run test:unit                             # Vitest 单测入口（tests/**，经 scripts/run-vitest.cjs）
@@ -48,7 +27,7 @@ npm run verify:prepackage                     # 打包前完整门禁
 | 改了什么 | 必跑命令 |
 | --- | --- |
 | IPC 通道 / preload | `npm run test:ipc` |
-| 渲染层 UI 文案 / 主题动效 | `npm run verify:i18n`、`verify-design-tokens / verify-motion.cjs` |
+| 渲染层 UI 文案 / 主题动效 | `npm run verify:i18n`、`verify-theme-tokens / verify-design-tokens / verify-motion.cjs` |
 | 依赖外联 / 隐私 | `npm run verify:privacy` |
 | 文件传输 / hostkey / TFTP | `npm run test:features` |
 | 共享业务逻辑 / hooks / 纯函数 | `npm run test:unit` |
@@ -80,26 +59,15 @@ npm run verify:prepackage                     # 打包前完整门禁
 
 ## 详细专题索引（按需阅读）
 
-原 `AGENTS.md` 的长篇细则已零丢弃拆分至 `docs/agents/`：
-
 - [docs/agents/repo-and-release.md](docs/agents/repo-and-release.md)：主线身份、发版 3 条硬约束与完整发布链路、Rust 原生核心、文档同步与不入库清单。
 - [docs/agents/gates-and-review.md](docs/agents/gates-and-review.md)：完整门禁矩阵、`run-all-verify.cjs` 全量/增量用法、7 维对抗式自检清单与变异测试要求。
 - [docs/agents/conventions-and-pitfalls.md](docs/agents/conventions-and-pitfalls.md)：硬约束细则、Tailwind 4 与 Electron 45 的写法、主线特有的坑、代码约定与 Windows 完整性说明。
 
 ## 发版前必查清单
 
-1. `git remote get-url origin` 确认是 `yanxici/ssh-workbench`，`npm run check:integrity` 确认目录完整性（线路守卫见上方待办）。
+1. `npm run assert:line && npm run check:integrity` 确认主线环境与目录完整性。
 2. `npm run build:native && npm run test:docs && npm run test:unit && npm run verify:prepackage` 全绿。
 3. 核对 `package.json` 版本号、`README.md`、`README.en.md`、`AGENTS.md` 与 `CHANGELOG.md` 一致。
 4. 打 tag 后确认 Release 正文来自 `scripts/extract-release-notes.cjs`，不是占位符。
-
-## 快速检索
-
-```powershell
-git remote get-url origin
-git branch --show-current
-npm run assert:line
-rg -n 'PATTERN' src --glob '*.ts' --glob '*.tsx'
-```
 
 `CHANGELOG.md` 很大，按版本段读，别整文件灌进上下文。

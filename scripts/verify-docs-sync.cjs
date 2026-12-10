@@ -29,11 +29,6 @@
  *   7. CHANGELOG 的 [<ver>] 条目正文 ≥ 200 字符（Release 正文发版时从这里现抽，
  *      仓库不再存 release-notes-v<ver>.md）
  *
- * 统一主线后不再有「发布库 / 实验库」两条线的对照表：原来判
- * docs/agents/repo-lines-and-pitfalls.md 的版本列，该文件已随双仓口径删除，
- * 判据改为 AGENTS.md。保留旧路径只会永远报「找不到文件」——那不是文档没同步，
- * 而是判据本身失效，属于永久性假红。
- *
  * 为什么版本区一律截到「最近更新 / Recent updates」之前：
  *   锚点之后是历史记录（`### v2.7.5 · 2026-12-09`），它必须保留旧版本号，
  *   否则翻旧账的人看不到当时的版本。要是把「全文出现过 vX」当成同步证据，
@@ -180,10 +175,7 @@ check(`README.en.md 正文版本引用 = v${VER}`, () =>
   assertVersions(currentSection('README.en.md', /^##\s*Recent updates\s*$/i), VERSION_PATTERNS.en)
 )
 
-// ── 2. 主线文档 AGENTS.md（原双仓对照表已随统一主线删除）────────────────
-// 统一主线前这里判的是 docs/agents/repo-lines-and-pitfalls.md 的「两库版本列」，
-// 该文件随双仓口径一并删除。留着旧路径只会得到「找不到文件」——那不是文档没
-// 同步，而是判据指向了一个不该再存在的文档，属于永久性假红，所以改判 AGENTS.md。
+// ── 2. 主线文档 AGENTS.md ────────────────────────────────────────────
 check(`AGENTS.md 当前版本 = v${VER}`, () => {
   const lines = readLines('AGENTS.md')
   const idx = lines.findIndex((l) => /当前版本\s*\*\*v/.test(l))

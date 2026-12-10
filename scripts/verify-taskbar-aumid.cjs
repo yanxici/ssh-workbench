@@ -106,7 +106,7 @@ try {
   check('导出 APP_USER_MODEL_ID = com.sshworkbench.app', APP_USER_MODEL_ID === 'com.sshworkbench.app', APP_USER_MODEL_ID)
   check('导出 resolveWindowsAppUserModelId 函数', typeof resolveWindowsAppUserModelId === 'function')
 
-  const execA = 'D:\\ssh-workbench-upgrade\\dist-upgrade-x\\win-unpacked\\SSH Workbench.exe'
+  const execA = 'D:\\ssh-workbench\\dist-release\\win-unpacked\\SSH Workbench.exe'
   const execB = 'C:\\Users\\Alice\\AppData\\Local\\Programs\\ssh-workbench\\SSH Workbench.exe'
   const smRoot = path.join(tmpDir, 'start-menu')
   const smSub = path.join(smRoot, 'SSH Workbench')

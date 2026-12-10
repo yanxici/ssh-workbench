@@ -1,16 +1,13 @@
 # 主线身份、发版链路与原生核心
 
-## 单一主线
-
-v2.8.0 起，Electron 45 技术栈实验线已合回本仓库，只保留一条主线：
+## 主线身份
 
 | 项 | 现状 |
 | --- | --- |
 | GitHub | `yanxici/ssh-workbench` |
 | Gitee | `w3554334905/ssh-workbench`（镜像，发版以 `origin` 与 tag 为准） |
 | 本地目录 | `D:\ssh-workbench` |
-| 当前分支 | `merge/electron-45-mainline`（合入后为 `main`） |
-| 版本 | v2.8.0 |
+| 主分支 | `main` |
 | Electron | 45.3.1（Node 24 / Chromium 156 / ABI 150） |
 | React / xterm | 19.3.1 / 6.0 |
 | Tailwind | 4.3（CSS `@theme static`，仓库里没有 `tailwind.config.js`） |
@@ -18,9 +15,7 @@ v2.8.0 起，Electron 45 技术栈实验线已合回本仓库，只保留一条�
 | 打包目录 | `dist-release` |
 | 发版 | tag `v*` 或 `workflow_dispatch` |
 
-`gitee` remote 只作为发布镜像。`archive/electron-33` 是 v2.8.0 之前的冻结归档分支，只用于事故对照与老客户端行为取证，不在上面开发，也不往里回灌功能。
-
-原实验库 `yanxici/ssh-workbench-upgrade-x` 已停止作为开发目标。历史上那套「两条线同名版本、靠目录名/远端 slug 分辨、跨库 `git diff` 对照」的做法已不适用，`npm run assert:line` 现在只校验本主线的 origin 与依赖主版本。
+`archive/electron-33` 是 v2.8.0 之前的冻结归档分支，仅作事故对照与取证，不开发、不回灌。`npm run assert:line` 校验本主线的 origin、依赖主版本与打包目录。
 
 ## 发版硬约束
 

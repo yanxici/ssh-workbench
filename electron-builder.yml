@@ -22,8 +22,7 @@ directories:
   # 本地打包输出目录。CI 也从这里解析（release.yml 的 Publish 步骤读这一行），
   # 两处口径必须一致 —— 硬编码目录名后失联过一次。
   #
-  # 产物目录按线路固定命名，避免两个仓库的 win-unpacked 互相混淆：
-  # 本仓库是发布库，固定 dist-release；实验库固定 dist-upgrade-x。
+  # 产物目录固定 dist-release；
   # 版本号只写在 package.json 和产物文件名里，不再用 dist-vNN 递增目录。
   # 若目录里的旧程序仍在运行，先关闭再打包；electron-builder 会清空该目录。
   output: dist-release

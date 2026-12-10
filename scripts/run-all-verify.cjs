@@ -183,7 +183,7 @@ const CORE_FAST_GUARDS = [
   'verify-batch-a-ui.cjs',
   'verify-batch-b-ui.cjs',
   'verify-batch-c-ui.cjs',
-  'verify-cross-stack-compat.cjs',
+  'verify-theme-tokens.cjs',
   'verify-i18n.cjs',
   'verify-privacy.cjs',
   'verify-ipc-contract.cjs',
@@ -311,7 +311,7 @@ function selectChangedScripts(allFiles, baseRef) {
     if (/serial/i.test(p)) matchBy(/serial/)
     if (/tftp|firmware/i.test(p)) matchBy(/tftp/)
     if (/tunnel|proxy|socks5|backup/i.test(p)) matchBy(/tunnel|proxy|socks5|backup/)
-    if (/styles\/|theme|colorThemes|tokens|motion|Experimental|tailwind\.config/i.test(p)) {
+    if (/styles\/|theme|colorThemes|tokens|motion|Experimental/i.test(p)) {
       matchBy(/theme|design-tokens|motion|experimental-flags|p2-theme/)
     }
     if (/settings|jsonStore|repo\//i.test(p)) matchBy(/jsonstore|conn-group|repository-split|experimental-flags/)

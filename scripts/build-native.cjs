@@ -2,7 +2,7 @@
  * 编译 portix-napi 并复制成 Electron/Node 能直接 require 的 .node。
  *
  * 不做 npm rebuild，也不依赖 @napi-rs/cli：Node-API 是稳定 ABI，
- * Electron 33（发布库）与 45（实验库）可以共用同一份产物。
+ * Electron 45 与 Node 24 可共用同一份产物。
  */
 const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
