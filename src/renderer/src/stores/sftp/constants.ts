@@ -43,3 +43,13 @@ export function upsertEditorTab(list: EditorTabMeta[], tab: EditorTabMeta): Edit
 export function busyPathKey(sessionId: string, path: string): string {
   return `${sessionId}:${path}`
 }
+
+/**
+ * 工作区文件标签键：编辑器/大日志共用的稳定标识符。
+ *
+ * 用 \0 分隔避免冒号/斜杠冲突（sessionId 可能含冒号，path 必定含斜杠）；
+ * 文件路径不会包含 \0，且这个字符在 Object key 和 Map 中都安全。
+ */
+export function fileTabKey(sessionId: string, path: string): string {
+  return `${sessionId}\0${path}`
+}

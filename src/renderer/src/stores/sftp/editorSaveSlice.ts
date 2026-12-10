@@ -4,7 +4,7 @@ import { tNow } from '@/i18n/core'
 import { remoteDirname } from '@/lib/utils'
 import { invalidateDir } from '@/lib/dirCache'
 import { useToastStore } from '../toastStore'
-import { busyPathKey } from './constants'
+import { busyPathKey, fileTabKey } from './constants'
 import type { SftpState } from './types'
 
 const pendingEditorWrites = new Map<string, Promise<unknown>>()
@@ -27,9 +27,29 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
   set,
   get
 ) => ({
-  setEditorTabActive: (active) => set({ editorTabActive: active }),
+  setEditorTabActive: (active) => {
+    if (active && get().activeEditorKey) {
+      set({ editorTabActive: active, activeLogKey: null })
+    } else {
+      set({ editorTabActive: active })
+    }
+  },
 
-  setEditorDirty: (dirty) => set({ editorDirty: dirty }),
+  setEditorDirty: (dirty) => {
+    set((s) => {
+      const key = s.activeEditorKey
+      if (!key || !s.editorsByKey[key]) return { editorDirty: dirty }
+      const editor = s.editorsByKey[key]
+      const updated = { ...editor, dirty }
+      return {
+        editorDirty: dirty,
+        editorsByKey: { ...s.editorsByKey, [key]: updated },
+        editing: s.editing?.path === editor.path && s.editing.sessionId === editor.sessionId
+          ? updated
+          : s.editing
+      }
+    })
+  },
 
   noteEditorEdit: () => set((s) => ({ editorEditSeq: s.editorEditSeq + 1, editorConflict: null })),
 
@@ -132,7 +152,14 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
       detail: tNow('files.ui.toast.savedBackup', { path: editing.path })
     })
     if (savedStat && ownsDocument()) {
-      set({ editing: { ...editing, size: savedStat.size, mtime: savedStat.mtime } })
+      const editorKey = fileTabKey(sessionId, editing.path)
+      set((s) => {
+        const updated = { ...editing, size: savedStat.size, mtime: savedStat.mtime }
+        return {
+          editing: updated,
+          editorsByKey: { ...s.editorsByKey, [editorKey]: updated }
+        }
+      })
     }
     /*
      * 作废的是**父目录**的缓存，不是文件本身。

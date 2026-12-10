@@ -1,16 +1,12 @@
 import type { StateCreator } from 'zustand'
 import { call } from '@/lib/ipc'
 import { tNow } from '@/i18n/core'
-import { LARGE_LOG_BUFFER_MAX, LARGE_LOG_WINDOW } from './constants'
+import { fileTabKey, LARGE_LOG_BUFFER_MAX, LARGE_LOG_WINDOW } from './constants'
 import type { SftpState } from './types'
 
 let largeLogTailBusy = false
 let largeLogRev = 0
 
-/*
- * 向前拼接：窗口边界可能切在行中间，新块的最后一段与旧首行属于同一行。
- * 只拷贝行指针数组，不再拼出并 slice 数 MB 的连续字符串。
- */
 function prependLines(head: string[], tail: string[]): string[] {
   if (tail.length === 0) return head
   const out = head.slice(0, -1)
@@ -19,10 +15,16 @@ function prependLines(head: string[], tail: string[]): string[] {
   return out
 }
 
-/** 超过 32MB 的只读大日志窗口：打开 / 翻页 / 追尾 */
+/** 超过 32MB 的只读大日志窗口：打开 / 翻页 / 追尾 / 多标签管理 */
 export type SftpLargeLogSlice = Pick<
   SftpState,
-  'openLargeLog' | 'loadLargeLog' | 'appendLargeLogTail' | 'setLargeLogFollowing' | 'closeLargeLog'
+  | 'openLargeLog'
+  | 'loadLargeLog'
+  | 'appendLargeLogTail'
+  | 'setLargeLogFollowing'
+  | 'closeLargeLog'
+  | 'activateLogTab'
+  | 'closeLogTab'
 >
 
 export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeLogSlice> = (
@@ -34,7 +36,6 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
       errorTitle: tNow('files.ui.largeLog.openFailed')
     })
     if (!st) return
-    // 被更晚的一次打开接管：丢弃本次，避免大文件晚归覆盖刚打开的小文件编辑器
     if (seq !== undefined && get().openEditorSeq !== seq) return
     const offset = Math.max(0, st.size - LARGE_LOG_WINDOW)
     const range = await call(
@@ -43,25 +44,35 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
     )
     if (!range) return
     if (seq !== undefined && get().openEditorSeq !== seq) return
-    set({
-      largeLog: {
-        sessionId,
-        path,
-        lines: range.content.split('\n'),
-        chars: range.content.length,
-        encoding: range.encoding,
-        offset: range.offset,
-        end: range.size,
-        size: range.size,
-        mtime: range.mtime,
-        loading: false,
-        following: false,
-        rev: ++largeLogRev,
-        lastOp: 'open',
-        added: 0
-      },
+    const key = fileTabKey(sessionId, path)
+    const name = path.slice(path.lastIndexOf('/') + 1) || path
+    const newLog = {
+      sessionId,
+      path,
+      lines: range.content.split('\n'),
+      chars: range.content.length,
+      encoding: range.encoding,
+      offset: range.offset,
+      end: range.size,
+      size: range.size,
+      mtime: range.mtime,
+      loading: false,
+      following: false,
+      rev: ++largeLogRev,
+      lastOp: 'open' as const,
+      added: 0
+    }
+    set((s) => ({
+      logsByKey: { ...s.logsByKey, [key]: newLog },
+      logTabs: s.logTabs.some((t) => t.key === key)
+        ? s.logTabs
+        : [...s.logTabs, { key, sessionId, path, name }],
+      activeLogKey: key,
+      activeEditorKey: null,
+      largeLog: newLog,
+      editorTabActive: false,
       open: false
-    })
+    }))
   },
 
   loadLargeLog: async (mode) => {
@@ -95,48 +106,52 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
       const cur = s.largeLog
       if (!cur || cur.sessionId !== current.sessionId || cur.path !== current.path) return s
       const incoming = range.content.split('\n')
+      const key = fileTabKey(current.sessionId, current.path)
       if (mode === 'up') {
         const merged = prependLines(incoming, cur.lines)
         let chars = range.content.length + cur.chars
         let end = cur.end
         let n = merged.length
-        // 超上限从尾部丢行：读者正在往上翻，尾部离视口最远
         while (chars > LARGE_LOG_BUFFER_MAX && n > 1) {
           n -= 1
           chars -= merged[n].length + 1
           end = -1
         }
         if (n < merged.length) merged.length = n
-        return {
-          largeLog: {
-            ...cur,
-            lines: merged,
-            chars,
-            end,
-            offset: range.offset,
-            size: range.size,
-            mtime: range.mtime,
-            loading: false,
-            rev: ++largeLogRev,
-            lastOp: 'up',
-            added: Math.max(0, incoming.length - 1)
-          }
-        }
-      }
-      return {
-        largeLog: {
+        const updated = {
           ...cur,
-          lines: incoming,
-          chars: range.content.length,
-          end: Math.min(range.size, offset + length),
+          lines: merged,
+          chars,
+          end,
           offset: range.offset,
           size: range.size,
           mtime: range.mtime,
           loading: false,
           rev: ++largeLogRev,
-          lastOp: mode,
-          added: 0
+          lastOp: 'up' as const,
+          added: Math.max(0, incoming.length - 1)
         }
+        return {
+          largeLog: updated,
+          logsByKey: { ...s.logsByKey, [key]: updated }
+        }
+      }
+      const updated = {
+        ...cur,
+        lines: incoming,
+        chars: range.content.length,
+        end: Math.min(range.size, offset + length),
+        offset: range.offset,
+        size: range.size,
+        mtime: range.mtime,
+        loading: false,
+        rev: ++largeLogRev,
+        lastOp: mode,
+        added: 0
+      }
+      return {
+        largeLog: updated,
+        logsByKey: { ...s.logsByKey, [key]: updated }
       }
     })
   },
@@ -150,10 +165,6 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
         silent: true
       })
       if (!st || (st.size === current.size && st.mtime === current.mtime)) return
-      /*
-       * 增量追尾：窗口已贴着 EOF 且文件只是变长时，只读新增字节并接到尾行上，
-       * 不再每 1.5s 重读 1MB 再整体替换。截断/改写/增量过大/逼近上限时退回整窗重读。
-       */
       const grow = st.size - current.size
       const incremental =
         current.end === current.size &&
@@ -169,7 +180,6 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
       if (!range) return
       set((s) => {
         const cur = s.largeLog
-        // 期间用户跳了头部/向上加载：rev 变了，这次追尾结果作废
         if (
           !cur ||
           cur.sessionId !== current.sessionId ||
@@ -180,36 +190,38 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
           return s
         }
         const end = Math.min(range.size, start + length)
+        const key = fileTabKey(current.sessionId, current.path)
         if (incremental) {
-          if (!range.content) return { largeLog: { ...cur, size: range.size, mtime: range.mtime } }
-          return {
-            largeLog: {
-              ...cur,
-              lines: prependLines(cur.lines, range.content.split('\n')),
-              chars: cur.chars + range.content.length,
-              end,
-              size: range.size,
-              mtime: range.mtime,
-              rev: ++largeLogRev,
-              lastOp: 'append',
-              added: 0
-            }
+          if (!range.content) {
+            const updated = { ...cur, size: range.size, mtime: range.mtime }
+            return { largeLog: updated, logsByKey: { ...s.logsByKey, [key]: updated } }
           }
-        }
-        return {
-          largeLog: {
+          const updated = {
             ...cur,
-            lines: range.content.split('\n'),
-            chars: range.content.length,
-            offset: range.offset,
+            lines: prependLines(cur.lines, range.content.split('\n')),
+            chars: cur.chars + range.content.length,
             end,
             size: range.size,
             mtime: range.mtime,
             rev: ++largeLogRev,
-            lastOp: 'append',
+            lastOp: 'append' as const,
             added: 0
           }
+          return { largeLog: updated, logsByKey: { ...s.logsByKey, [key]: updated } }
         }
+        const updated = {
+          ...cur,
+          lines: range.content.split('\n'),
+          chars: range.content.length,
+          offset: range.offset,
+          end,
+          size: range.size,
+          mtime: range.mtime,
+          rev: ++largeLogRev,
+          lastOp: 'append' as const,
+          added: 0
+        }
+        return { largeLog: updated, logsByKey: { ...s.logsByKey, [key]: updated } }
       })
     } finally {
       largeLogTailBusy = false
@@ -217,7 +229,63 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
   },
 
   setLargeLogFollowing: (following) =>
-    set((s) => (s.largeLog ? { largeLog: { ...s.largeLog, following } } : s)),
+    set((s) => {
+      if (!s.largeLog || !s.activeLogKey) return s
+      const updated = { ...s.largeLog, following }
+      const key = s.activeLogKey
+      return {
+        largeLog: updated,
+        logsByKey: { ...s.logsByKey, [key]: updated }
+      }
+    }),
 
-  closeLargeLog: () => set({ largeLog: null })
+  closeLargeLog: () => set({ largeLog: null, activeLogKey: null, editorTabActive: false }),
+
+  activateLogTab: (key) => {
+    const log = get().logsByKey[key]
+    if (!log) return
+    set({
+      largeLog: log,
+      activeLogKey: key,
+      activeEditorKey: null,
+      editorTabActive: false,
+      open: false
+    })
+  },
+
+  closeLogTab: (key) => {
+    set((s) => {
+      const nextByKey = { ...s.logsByKey }
+      delete nextByKey[key]
+      const nextTabs = s.logTabs.filter((t) => t.key !== key)
+      const wasActive = s.activeLogKey === key
+      let nextActiveKey = s.activeLogKey
+      let nextLargeLog = s.largeLog
+      if (wasActive) {
+        const idx = s.logTabs.findIndex((t) => t.key === key)
+        const fallbackIdx = idx > 0 ? idx - 1 : nextTabs.length > 0 ? 0 : -1
+        if (fallbackIdx >= 0 && fallbackIdx < nextTabs.length) {
+          const fallback = nextTabs[fallbackIdx]
+          const fallbackLog = nextByKey[fallback.key]
+          if (fallbackLog) {
+            nextActiveKey = fallback.key
+            nextLargeLog = fallbackLog
+          } else {
+            nextActiveKey = null
+            nextLargeLog = null
+          }
+        } else {
+          nextActiveKey = null
+          nextLargeLog = null
+        }
+      }
+      return {
+        logsByKey: nextByKey,
+        logTabs: nextTabs,
+        activeLogKey: nextActiveKey,
+        largeLog: nextLargeLog,
+        editorTabActive: nextActiveKey !== null
+      }
+    })
+  }
 })

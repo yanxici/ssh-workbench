@@ -32,7 +32,12 @@ export const useSftpStore = create<SftpState>()((set, get, api) => ({
   dockCollapsed: false,
   dockClosed: false,
   editing: null,
+  editorsByKey: {},
+  activeEditorKey: null,
   editorTabs: [],
+  logsByKey: {},
+  logTabs: [],
+  activeLogKey: null,
   largeLog: null,
   editorTabActive: false,
   editorDirty: false,
@@ -55,6 +60,8 @@ export const useSftpStore = create<SftpState>()((set, get, api) => ({
 
   modeBySession: {},
 
+  clearActiveWorkspaceFileTab: () => set({ activeEditorKey: null, activeLogKey: null, editorTabActive: false }),
+
   ...createSftpNavSlice(set, get, api),
   ...createSftpUploadSlice(set, get, api),
   ...createSftpProgressSlice(set, get, api),
@@ -72,11 +79,6 @@ export const useSftpStore = create<SftpState>()((set, get, api) => ({
 onSessionClosed((sessionId) => {
   const state = useSftpStore.getState()
   state.clearMode(sessionId)
-  /*
-   * 会话在打开文件或删除目录途中被直接关掉：迟到的 IPC 回包可能永远不来，
-   * 必须立刻解掉属于该会话的占位与行锁。否则重连复用会话 id 后，
-   * 同名路径会一上线就顶着「打开中 / 删除中」。
-   */
   if (state.openingEditor?.sessionId === sessionId) state.cancelOpeningEditor()
   const prefix = `${sessionId}:`
   if (state.busyPaths.some((key) => key.startsWith(prefix))) {
@@ -85,26 +87,57 @@ onSessionClosed((sessionId) => {
     }))
   }
   /*
-   * 同时清掉属于该会话的编辑器/大日志/定位/冲突残留。
-   * 会话关掉后这些数据既读不回来，也会让标签栏留下点击即报错的死标签；
-   * 大日志的 Tail Follow 定时器还会一直对着已关闭会话轮询 stat。
-   * 有未保存修改的当前文档保留，避免关会话顺手把用户改动丢了。
+   * 清理属于该会话的编辑器/大日志标签（保留脏编辑器以免丢失未保存修改）。
+   * editorsByKey / logsByKey 中所有匹配的 sessionId 都要清理，避免悬空引用。
    */
   useSftpStore.setState((s) => {
     const dirtyTab =
       s.editorDirty && s.editing?.sessionId === sessionId ? s.editing.path : null
     const next: Partial<SftpState> = {}
-    if (s.largeLog?.sessionId === sessionId) next.largeLog = null
     if (s.revealRequest?.sessionId === sessionId) next.revealRequest = null
     if (s.editorConflict?.sessionId === sessionId) next.editorConflict = null
+    // 清理编辑器标签（保留脏的当前文档）
+    const nextEditorsByKey = { ...s.editorsByKey }
+    let editorsByKeyChanged = false
+    for (const key in nextEditorsByKey) {
+      if (nextEditorsByKey[key].sessionId === sessionId && nextEditorsByKey[key].path !== dirtyTab) {
+        delete nextEditorsByKey[key]
+        editorsByKeyChanged = true
+      }
+    }
+    if (editorsByKeyChanged) next.editorsByKey = nextEditorsByKey
     const filteredTabs = s.editorTabs.filter(
       (t) => t.sessionId !== sessionId || t.path === dirtyTab
     )
     if (filteredTabs.length !== s.editorTabs.length) next.editorTabs = filteredTabs
     if (s.editing?.sessionId === sessionId && !s.editorDirty) {
       next.editing = null
+      next.activeEditorKey = null
       next.editorTabActive = false
       next.pendingEditorOpen = null
+    } else if (s.editing?.sessionId === sessionId && s.editorDirty) {
+      const currentKey = `${sessionId}\0${s.editing.path}`
+      if (s.activeEditorKey === currentKey && !nextEditorsByKey[currentKey]) {
+        next.activeEditorKey = null
+        next.editorTabActive = false
+      }
+    }
+    // 清理大日志标签（全部清理，大日志无脏状态）
+    const nextLogsByKey = { ...s.logsByKey }
+    let logsByKeyChanged = false
+    for (const key in nextLogsByKey) {
+      if (nextLogsByKey[key].sessionId === sessionId) {
+        delete nextLogsByKey[key]
+        logsByKeyChanged = true
+      }
+    }
+    if (logsByKeyChanged) next.logsByKey = nextLogsByKey
+    const filteredLogTabs = s.logTabs.filter((t) => t.sessionId !== sessionId)
+    if (filteredLogTabs.length !== s.logTabs.length) next.logTabs = filteredLogTabs
+    if (s.largeLog?.sessionId === sessionId) {
+      next.largeLog = null
+      next.activeLogKey = null
+      next.editorTabActive = false
     }
     return next
   })

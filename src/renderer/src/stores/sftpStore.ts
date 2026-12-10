@@ -8,6 +8,7 @@ export {
   MAX_EDITOR_TABS,
   OPEN_EDITOR_SLOW_MS,
   busyPathKey,
+  fileTabKey,
   type EditorConflict,
   type EditorTabMeta,
   type UploadResult

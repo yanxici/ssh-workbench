@@ -39,7 +39,7 @@ export interface SftpState {
 
   /** 远程编辑器 */
   /**
-   * 远程编辑器：sessionId 跟着一起存，保存时不必再让面板补上下文。
+   * 单个编辑器状态（新增 dirty 字段，从全局 editorDirty 下放）。
    *
    * 大文件只有首个 256KB 存在 `content`，后续块由编辑器直接追加进 CodeMirror；
    * store 不持有完整文本，避免 20MB 字符串在 React 和编辑器里各留一份。
@@ -58,10 +58,57 @@ export interface SftpState {
     fallbackReason?: string
     /** 每次重新读取递增，供编辑器 key 强制重建文档 */
     rev: number
+    /** 未保存修改标记（切标签后保留） */
+    dirty?: boolean
   } | null
-  /** 已打开的文件标签（最多 5 个；真正的内容仍由当前活动编辑器持有） */
+  /** 多编辑器标签：key = fileTabKey(sessionId, path)，value 包含草稿与 dirty */
+  editorsByKey: Record<string, {
+    sessionId: string
+    path: string
+    content: string
+    encoding: TextEncoding
+    size: number
+    mtime?: number
+    received: number
+    loading: boolean
+    streamId: string | null
+    readMode?: RemoteTextReadMode
+    fallbackReason?: string
+    rev: number
+    dirty?: boolean
+  }>
+  /** 当前激活的编辑器 key（null = 没有活动编辑器，用户在终端或大日志） */
+  activeEditorKey: string | null
+  /** 已打开的文件标签（最多 5 个；按打开顺序排列，新标签追加到尾部） */
   editorTabs: EditorTabMeta[]
-  /** 超过 32MB 的只读大日志窗口 */
+  /** 多大日志标签：key = fileTabKey(sessionId, path) */
+  logsByKey: Record<string, {
+    sessionId: string
+    path: string
+    /** 按 '\n' 切开的行；末元素可能是不完整的尾行（或空串） */
+    lines: string[]
+    /** 缓冲区字符数（近似字节，用于 8MB 上限） */
+    chars: number
+    encoding: TextEncoding
+    /** 窗口起点字节偏移 */
+    offset: number
+    /** 窗口终点字节偏移；-1 表示因截断尾部而未知（不再增量追尾） */
+    end: number
+    size: number
+    mtime: number
+    loading: boolean
+    following: boolean
+    /** 每次内容变化递增：视图据此做滚动锚定，追尾晚归据此丢弃过期结果 */
+    rev: number
+    lastOp: 'open' | 'head' | 'tail' | 'up' | 'append'
+    /** lastOp 为 up 时插入到原首行之前的行数 */
+    added: number
+  }>
+  /** 大日志标签顺序数组（按打开顺序，配合 logsByKey） */
+  logTabs: Array<{ key: string; sessionId: string; path: string; name: string }>
+  /** 当前激活的大日志 key（null = 没有活动大日志） */
+  activeLogKey: string | null
+  /** 超过 32MB 的只读大日志窗口（向后兼容字段，同步自 logsByKey[activeLogKey]） */
   largeLog: {
     sessionId: string
     path: string
@@ -84,7 +131,7 @@ export interface SftpState {
     /** lastOp 为 up 时插入到原首行之前的行数 */
     added: number
   } | null
-  /** 编辑器文件标签是否在前台；切回终端时编辑器保持挂载，未保存内容不丢 */
+  /** 编辑器文件标签是否在前台（向后兼容字段，同步自 activeEditorKey !== null） */
   editorTabActive: boolean
   /** 编辑器脏状态镜像，供标题栏文件标签显示圆点 */
   editorDirty: boolean
@@ -235,11 +282,25 @@ export interface SftpState {
   closeEditor: () => void
   removeEditorTab: (sessionId: string, path: string) => void
   reloadEditor: () => void
+  /** 新增：更新编辑器草稿与脏状态（供编辑器实时同步未保存修改） */
+  updateEditorDraft: (key: string, content: string, dirty: boolean) => void
+  /** 新增：激活指定编辑器标签（切回文件标签页） */
+  activateEditorTab: (key: string) => void
+  /** 新增：请求关闭编辑器标签（脏则先弹确认） */
+  requestCloseEditorTab: (key?: string) => void
+  /** 新增：直接关闭编辑器标签（确认后调用） */
+  closeEditorTab: (key: string) => void
   openLargeLog: (sessionId: string, path: string, seq?: number) => Promise<void>
   loadLargeLog: (mode: 'up' | 'head' | 'tail') => Promise<void>
   appendLargeLogTail: () => Promise<void>
   setLargeLogFollowing: (following: boolean) => void
   closeLargeLog: () => void
+  /** 新增：激活指定大日志标签 */
+  activateLogTab: (key: string) => void
+  /** 新增：关闭大日志标签 */
+  closeLogTab: (key: string) => void
+  /** 新增：清除当前激活的文件标签（切回终端），不关闭已打开的标签 */
+  clearActiveWorkspaceFileTab: () => void
   saveEditor: (
     content: string,
     opts?: { close?: boolean; open?: EditorTabMeta; overwrite?: EditorConflict }
