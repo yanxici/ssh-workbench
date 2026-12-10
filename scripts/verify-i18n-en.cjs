@@ -4,7 +4,7 @@
  * and Files panel render cleanly in English with zero leaked Han UI strings and zero horizontal overflow.
  */
 const { spawn } = require('node:child_process')
-const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget } = require('./lib/cdp-ready.cjs')
+const { ANTI_OCCLUSION_ARGS } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')

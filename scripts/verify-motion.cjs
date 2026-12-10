@@ -13,11 +13,11 @@
  * 用法：node scripts/verify-motion.cjs
  */
 const { spawn } = require('node:child_process')
-const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
+const { ANTI_OCCLUSION_ARGS, waitCdpTarget } = require('./lib/cdp-ready.cjs')
+const { readModuleSource } = require('./lib/read-module.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
-const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 function pickPort(min, max) { return min + Math.floor(Math.random() * (max - min)) }
@@ -119,8 +119,7 @@ async function main() {
   const expSection = read('src/renderer/src/components/settings/ExperimentalSection.tsx')
 
   console.log('\n[A. 样式表：抬升 / 入场 / 关闭]')
-  /* 主线是 Tailwind 3：没有 @theme，--shadow-lift 直接定义在默认 :root 主题块里 */
-  check('--shadow-lift 在默认主题块定义（Tailwind 3 无 @theme）', /--shadow-lift:\s*0 1px 2px rgb\((?:0 0 0|15 23 42) \/ 0\.0[56]\)/.test(css))
+  check('@theme 把 --shadow-lift 映射成工具类变量', /--shadow-lift:\s*var\(--shadow-lift\)/.test(css))
   const liftDefs = css.match(/--shadow-lift:\s*0 /g) || []
   /* 三处主题块各一份：默认 :root、.light、.dark。少一份就会在某个主题下没有投影 */
   check('三套主题各定义一份 --shadow-lift', liftDefs.length === 3, liftDefs.length)
@@ -143,15 +142,13 @@ async function main() {
   const conn = cssBlock(css, '.conn-hint::before')
   check('连接行左条是伪元素（零布局占用）', conn.includes("content: ''") && conn.includes('position: absolute'), conn.slice(0, 140))
   check('连接行左条预设 opacity 0 再淡入', conn.includes('opacity: 0') && css.includes('.conn-hint:hover::before'))
-  /* Tailwind 3 的 rotate-90 是 --tw-rotate 合成的 transform，过渡列写 transform 才有效 */
-  check('chevron 用 transform 过渡（Tailwind 3 的 rotate-90 走 transform）', /\.chev-rot\s*{[^}]*transition:\s*transform/.test(css))
+  check('chevron 用 rotate 过渡', /\.chev-rot\s*{[^}]*transition:\s*rotate/.test(css))
   check('活动栏只改底色、不含 transform', /\.activity-item:not\(\.activity-item-active\):hover\s*{[^}]*background-color/.test(css))
 
-  /* 主线按钮是 @layer components 里的 .btn，不是 Tailwind 4 的 @utility */
-  const btnUtil = cssBlock(css, '.btn {')
+  const btnUtil = cssBlock(css, '@utility btn {')
   check('.btn 按下缩到 0.97', btnUtil.includes('active:scale-[0.97]'), btnUtil.slice(0, 200))
-  check('.btn 过渡列含 transform（Tailwind 3 按下缩放走 transform）', btnUtil.includes('transform]'))
-  check('.btn-icon 按下缩到 0.94', cssBlock(css, '.btn-icon {').includes('active:scale-[0.94]'))
+  check('.btn 过渡列覆盖 transform（TW4.3 的 scale 走 transform）', btnUtil.includes('transform'))
+  check('.btn-icon 按下缩到 0.94', cssBlock(css, '@utility btn-icon {').includes('active:scale-[0.94]'))
 
   const off = cssBlock(css, '.motion-off *:not(.xterm-cursor-blink),')
   check('.motion-off 通配关掉 transition 与 animation 且豁免 .xterm-cursor-blink', off.includes('transition: none !important') && off.includes('animation: none !important'), off.slice(0, 160))
@@ -254,7 +251,11 @@ async function main() {
      这正是开关链路要保证的东西：链路没接时 mediaReduce 为 true 而类不在，必红。 */
   check('motion-off 与系统偏好一致（链路闭合）', probe.hasOffClass === probe.mediaReduce, { hasOffClass: probe.hasOffClass, mediaReduce: probe.mediaReduce })
   check('摘掉 .motion-off 后卡片过渡恢复 transform/box-shadow', probe.liftTransition.includes('transform') && probe.liftTransition.includes('box-shadow'), probe.liftTransition)
-  check('摘掉 .motion-off 后 .btn 过渡含 transform（否则按下跳变）', probe.btnTransition.includes('transform'), probe.btnTransition)
+  check(
+    '摘掉 .motion-off 后 .btn 过渡覆盖按压缩放（transform/scale）',
+    probe.btnTransition.includes('transform') || probe.btnTransition.includes('scale'),
+    probe.btnTransition
+  )
   check('--shadow-lift 解析出实际投影而非空串', probe.shadowVar.startsWith('0 1px 2px'), probe.shadowVar)
   check('挂上 .motion-off 后卡片过渡归零', probe.liftOff === 'none', probe.liftOff)
   check('挂上 .motion-off 后 .btn 过渡归零', probe.btnOff === 'none', probe)

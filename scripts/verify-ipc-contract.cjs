@@ -15,7 +15,7 @@ const fs = require('fs')
 const path = require('path')
 const os = require('os')
 const esbuild = require('esbuild')
-const ts = require('typescript')
+const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -47,64 +47,36 @@ check('ipc.ts 常量总数为 206', constants.size === 206, String(constants.siz
 check('invoke 通道 186 个', invokeValues.size === 186, String(invokeValues.size))
 check('event 通道 20 个', eventValues.size === 20, String(eventValues.size))
 
-/* ---------- 2. ipcContract.ts / ipcContract/*.ts 覆盖 ---------- */
-const contractDir = path.join(ROOT, 'src/shared/ipcContract')
-const contractFiles = [
-  path.join(ROOT, 'src/shared/ipcContract.ts'),
-  ...(fs.existsSync(contractDir)
-    ? fs
-        .readdirSync(contractDir)
-        .filter((name) => name.endsWith('.ts'))
-        .sort()
-        .map((name) => path.join(contractDir, name))
-    : [])
-]
-const interfaceDecls = new Map()
-for (const file of contractFiles) {
-  const sourceFile = ts.createSourceFile(
-    path.basename(file),
-    fs.readFileSync(file, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS
-  )
-  for (const stmt of sourceFile.statements) {
-    if (ts.isInterfaceDeclaration(stmt)) {
-      interfaceDecls.set(stmt.name.text, { decl: stmt, sourceFile })
-    }
-  }
-}
-function collectInterfaceMembers(name, out = new Map(), visited = new Set()) {
-  if (visited.has(name)) return out
+/* ---------- 2. ipcContract.ts 覆盖 ---------- */
+// ipcContract.ts 拆为 ipcContract/*.ts 后，按接口继承链递归合并主体，避免漏收或误收无关接口
+const contractSrc = readModuleSource(ROOT, 'src/shared/ipcContract.ts')
+function interfaceBody(name, visited = new Set()) {
+  if (visited.has(name)) return ''
   visited.add(name)
-  const entry = interfaceDecls.get(name)
-  if (!entry) return out
-  const { decl, sourceFile } = entry
-  if (decl.heritageClauses) {
-    for (const clause of decl.heritageClauses) {
-      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue
-      for (const typeNode of clause.types) {
-        if (ts.isIdentifier(typeNode.expression)) {
-          collectInterfaceMembers(typeNode.expression.text, out, visited)
-        }
-      }
+  const headerRe = new RegExp(
+    `export interface ${name}\\b(?:\\s+extends\\s+([^{]+))?\\s*\\{`
+  )
+  const match = headerRe.exec(contractSrc)
+  if (!match) return ''
+  const bodyStart = match.index + match[0].length
+  // 空接口形如 `... {}`，非空接口的闭合花括号位于行首 `\n}`，避免被通道内的对象字面量提前截断
+  const bodyEnd =
+    contractSrc[bodyStart] === '}' ? bodyStart : contractSrc.indexOf('\n}', bodyStart)
+  const ownBody = bodyEnd < 0 ? '' : contractSrc.slice(bodyStart, bodyEnd)
+  const parts = []
+  if (match[1]) {
+    for (const parent of match[1].split(',').map((s) => s.trim()).filter(Boolean)) {
+      const parentBody = interfaceBody(parent, visited)
+      if (parentBody) parts.push(parentBody)
     }
   }
-  for (const member of decl.members) {
-    if (!ts.isPropertySignature(member)) continue
-    if (
-      ts.isStringLiteral(member.name) ||
-      ts.isNoSubstitutionTemplateLiteral(member.name)
-    ) {
-      out.set(member.name.text, member.type ? member.type.getText(sourceFile) : '')
-    }
-  }
-  return out
+  if (ownBody.trim()) parts.push(ownBody)
+  return parts.join('\n')
 }
-const invokeMembers = collectInterfaceMembers('IpcInvokeContract')
-const eventMembers = collectInterfaceMembers('IpcEventContract')
-const contractInvoke = new Set(invokeMembers.keys())
-const contractEvent = new Set(eventMembers.keys())
+const invokeBody = interfaceBody('IpcInvokeContract')
+const eventBody = interfaceBody('IpcEventContract')
+const contractInvoke = new Set([...invokeBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
+const contractEvent = new Set([...eventBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 
 check('IpcInvokeContract 恰好 186 条', contractInvoke.size === 186, String(contractInvoke.size))
 check('IpcEventContract 恰好 20 条', contractEvent.size === 20, String(contractEvent.size))
@@ -175,9 +147,12 @@ const HIGH_RISK_EXTRA = [
 ]
 
 // 从契约体里判断该通道是否带参数（args: [] 视为无参）
+const chunks = invokeBody.split(/\n\s{2}(?=')/)
 const argsByChannel = new Map()
-for (const [key, typeText] of invokeMembers) {
-  const hasArgs = !/args:\s*\[\s*\]/.test(typeText)
+for (const chunk of chunks) {
+  const key = chunk.match(/^'([^']+)'/)?.[1]
+  if (!key) continue
+  const hasArgs = !/args:\s*\[\s*\]/.test(chunk)
   argsByChannel.set(key, hasArgs)
 }
 

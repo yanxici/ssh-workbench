@@ -1,23 +1,23 @@
 /**
- * 主题变量回归自检（真实 Electron + CDP，走真实 UI 设置面板；上游 Tailwind 4 迁移时写的，本仓 Tailwind 3 同样适用）。
+ * Tailwind 4 主题回归自检（真实 Electron + CDP，走真实 UI 设置面板）。
  *
  * 为什么必须有这一条：
- *   本仓的语义色是两层结构 —— tailwind.config.js 把 `color-x` 映射成
- *   `rgb(var(--c-x) / <alpha-value>)`，再由 index.css 的 `:root` / `.light` / `.dark` 改 `--c-x`
- *   （上游 Tailwind 4 把这层映射搬进 CSS 的 `@theme {}` 块，形态变了，验的是同一件事）。
+ *   Tailwind 4 把 tailwind.config.js 的颜色映射搬进 CSS 的 `@theme {}` 块，
+ *   而本项目的语义色是两层结构 —— `@theme` 里 `--color-x: rgb(var(--c-x))`，
+ *   再由 `:root` / `.light` / `.dark` 改 `--c-x`。
  *
- *   这层结构最隐蔽的失败是：颜色被固化成编译期常量（`@theme` 固化就是这种退化），切 .dark 时颜色不跟着变。
+ *   这层结构最隐蔽的失败是：`@theme` 的值被固化成编译期常量，切 .dark 时颜色不跟着变。
  *   构建成功、类型检查通过、18 项 SFTP e2e 也全绿（e2e 不测主题），只有人眼能发现。
  *
  * 6 条断言：浅色初始态 → 切暗色（类名/--c-app/body 背景/body 文字）→ 切回亮色完全恢复。
- * 其中「--c-app 真的变了」是「变量没被固化」的直接证据。
+ * 其中「--c-app 真的变了」是「没有被 @theme 固化」的直接证据。
  *
  * 坑：必须用全新 user-data-dir。上一次运行残留的 theme 会让首帧不是浅色，第 1 条误判。
  *
  * 用法：node scripts/verify-theme-tw4.cjs
  */
 const { spawn } = require('node:child_process')
-const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
+const { ANTI_OCCLUSION_ARGS, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -86,7 +86,7 @@ async function runProbe() {
   if (!ready) throw new Error('应用 30s 内未就绪')
   const snap = async () => p.evaluate(`(() => { const cs = getComputedStyle(document.documentElement); return { cls: document.documentElement.className, cApp: cs.getPropertyValue('--c-app').trim(), cInk: cs.getPropertyValue('--c-ink').trim(), bodyBg: getComputedStyle(document.body).backgroundColor, bodyColor: getComputedStyle(document.body).color } })()`)
   // 通过 UI 的设置面板切主题（走真实链路：store -> settingsStore -> applyTheme）
-  const clickSettings = await p.evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x=>/设置|Settings/.test(x.getAttribute('aria-label')||x.title||'')); if(!b) return 'no-btn'; b.click(); return 'ok' })()`)
+  await p.evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x=>/设置|Settings/.test(x.getAttribute('aria-label')||x.title||'')); if(!b) return 'no-btn'; b.click(); return 'ok' })()`)
   await waitUntil(() => p.evaluate(`!![...document.querySelectorAll('button')].find(x => /^深色$|^暗色$/.test(x.textContent.trim()))`), 5000, 60)
   const light = await snap()
   console.log('light: ' + JSON.stringify(light))
@@ -96,10 +96,10 @@ async function runProbe() {
   const dark = await snap()
   console.log('dark: ' + JSON.stringify(dark) + ' knob=' + darkBtn)
   check('切暗色：html 变 .dark', /dark/.test(dark.cls), dark.cls)
-  check('切暗色：--c-app 变化（变量未被固化）', dark.cApp !== light.cApp, light.cApp + ' -> ' + dark.cApp)
+  check('切暗色：--c-app 变化（变量未被 @theme 固化）', dark.cApp !== light.cApp, light.cApp + ' -> ' + dark.cApp)
   check('切暗色：body 背景跟随', dark.bodyBg !== light.bodyBg, light.bodyBg + ' -> ' + dark.bodyBg)
   check('切暗色：body 文字色跟随', dark.bodyColor !== light.bodyColor, light.bodyColor + ' -> ' + dark.bodyColor)
-  const back = await p.evaluate(`(() => { const bs=[...document.querySelectorAll('button')]; const b=bs.find(x=>/^亮色$/.test(x.textContent.trim())); if(!b) return 'none'; b.click(); return 'ok' })()`)
+  await p.evaluate(`(() => { const bs=[...document.querySelectorAll('button')]; const b=bs.find(x=>/^亮色$/.test(x.textContent.trim())); if(!b) return 'none'; b.click(); return 'ok' })()`)
   await waitUntil(() => p.evaluate(`document.documentElement.classList.contains('light')`), 5000, 60)
   const restored = await snap()
   check('切回浅色恢复原值', restored.cApp === light.cApp && restored.bodyBg === light.bodyBg, JSON.stringify(restored))

@@ -76,7 +76,8 @@ const SPAWNS_ELECTRON = new Set([
   'verify-resume-ui.cjs',
   'verify-tabmenu-e2e.cjs',
   'verify-taskbar-aumid.cjs',
-  'verify-editor-hscroll-e2e.cjs'
+  'verify-editor-hscroll-e2e.cjs',
+  'verify-sandbox.cjs'
 ])
 
 /**
@@ -143,6 +144,7 @@ const EXCLUSIVE_SERIAL = new Set([
   'verify-notify-e2e.cjs',
   'verify-tabmenu-e2e.cjs',
   'verify-split-e2e.cjs',
+  'verify-sandbox.cjs',
   ...NEEDS_INTERACTIVE_DESKTOP
 ])
 
@@ -176,25 +178,14 @@ const ELECTRON_HEAVY_ORDER = [
 
 /** 需要先生成 .tsc-verify 编译产物的脚本 */
 const NEEDS_TSC = new Set([
-  'verify-native-core.cjs',
-  'verify-zip.cjs',
-  'verify-diff.cjs',
-  'verify-mdns.cjs',
-  'verify-metrics.cjs',
-  'verify-net.cjs',
-  'verify-parse.cjs',
-  'verify-proxy.cjs',
-  'verify-report.cjs',
-  'verify-socks5.cjs',
-  'verify-text-range.cjs',
-  'verify-sm-file-save.cjs',
-  'verify-sm-session-lifecycle.cjs',
-  'verify-sm-stream-chunk.cjs'
+  'verify-native-core.cjs'
 ])
 
 /** --changed 模式下始终必跑的超快核心静态守卫（总耗时 < 1.5s） */
 const CORE_FAST_GUARDS = [
   'verify-repo-line.cjs',
+  'verify-file-size.cjs',
+  'verify-diff-budget-tool.cjs',
   'verify-batch-a-ui.cjs',
   'verify-batch-b-ui.cjs',
   'verify-batch-c-ui.cjs',
@@ -203,8 +194,7 @@ const CORE_FAST_GUARDS = [
   'verify-i18n.cjs',
   'verify-privacy.cjs',
   'verify-ipc-contract.cjs',
-  'verify-file-size.cjs',
-  'verify-diff-budget-tool.cjs'
+  'verify-sandbox.cjs'
 ]
 
 const argv = process.argv.slice(2)
@@ -301,13 +291,26 @@ function selectChangedScripts(allFiles, baseRef) {
       runAll = true
       break
     }
+    if (/^vitest\.config\.ts$/.test(p)) {
+      runAll = true
+      break
+    }
+    if (/src\/(main\/bootstrap\/window\.ts|preload\/)/.test(p)) matchBy(/sandbox/)
     if (/^(README(\.en)?\.md|CHANGELOG\.md)$/.test(p)) matchBy(/docs-sync|release-notes/)
     if (/src\/(shared\/ipc|preload\/|main\/ipc\/)/.test(p)) matchBy(/ipc|contract/)
     if (/Connection|connectionStore|conn|externalImport/i.test(p)) matchBy(/conn|group-order|external-import|legacy-algo/)
     if (/Command|commandStore|synonyms/i.test(p)) matchBy(/command|group-order|synonyms/)
     if (/RemoteEditor|editorSearch|editorCache/i.test(p)) matchBy(/remote-editor|editor-hscroll|native-core/)
+    if (/stateMachines|RemoteEditor|sftpStore/i.test(p)) {
+      matchBy(/sm-file-save|sm-stream-chunk|sm-session-lifecycle/)
+    }
     if (/sftp|File|LocalPane|RemotePane|Upload|dirCache|dirLoader|shellFs|pathGuard/i.test(p)) {
-      matchBy(/sftp|upload|files-refresh|dircache|dirloader|shellfs|local-fs|resume|transfer-progress|dialog-dirs/)
+      matchBy(
+        /sftp|upload|files-refresh|dircache|dirloader|shellfs|local-fs|resume|transfer-progress|dialog-dirs|sm-stream-chunk/
+      )
+    }
+    if (/sessionManager|\/session\//i.test(p)) {
+      matchBy(/session|pty-resize-sync|sm-session-lifecycle/)
     }
     if (/Terminal|xterm|highlight|notify|split|paneTree|trzsz|zmodem|paste|ime|cwd/i.test(p)) {
       matchBy(/terminal|xterm|highlight|notify|split|pane-tree|trzsz|zmodem|paste|ime|cwd|cdsync|adaptive-flush|session|webgl/)
@@ -328,9 +331,10 @@ function selectChangedScripts(allFiles, baseRef) {
     if (/clip|clipboard/i.test(p)) matchBy(/clipboard/)
     if (/dialogDirs/i.test(p)) matchBy(/dialog-dirs/)
     if (/hostkey|knownHosts|privateKey/i.test(p)) matchBy(/hostkey|privatekey/)
+    if (/updater/i.test(p)) matchBy(/updater-channel/)
+    if (/supportBundle|ipc\/support|ErrorLogSection/i.test(p)) matchBy(/support-bundle/)
     if (/log|cast/i.test(p)) matchBy(/log-replay|session-log/)
     if (/mdns|metrics|net|parse|report|diff|zip/i.test(p)) matchBy(/mdns|metrics|net|parse|report|diff|zip/)
-    if (/stateMachines|sessionManager|RemoteEditor|stream/i.test(p)) matchBy(/verify-sm-/)
   }
 
   return {
@@ -350,10 +354,20 @@ if (ONLY) {
   files = files.filter((f) => parts.some((p) => f.includes(p)))
 }
 if (FAST_MODE) {
+  // verify-sandbox.cjs 支持 --static-only 静态校验，在 --fast 模式下保留并以纯静态方式执行
   files = files.filter(
-    (f) => !NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f) && !NEEDS_INTERACTIVE_DESKTOP.has(f)
+    (f) =>
+      f === 'verify-sandbox.cjs' ||
+      (!NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f) && !NEEDS_INTERACTIVE_DESKTOP.has(f))
   )
 }
+
+const VITEST_ROOT = fs.existsSync(ROOT) ? fs.realpathSync.native(ROOT) : ROOT
+const VITEST_ENTRY = path.join(VITEST_ROOT, 'node_modules', 'vitest', 'vitest.mjs')
+const SHOULD_RUN_VITEST =
+  fs.existsSync(VITEST_ENTRY) &&
+  fs.existsSync(path.join(ROOT, 'tests')) &&
+  (!ONLY || ONLY.split(',').some((p) => 'vitest'.includes(p.trim()) || p.trim().includes('vitest')))
 
 const skippedKnown = files.filter((f) => !INCLUDE_KNOWN && KNOWN_FAIL.has(f))
 const skippedDesktop = files.filter(
@@ -379,7 +393,10 @@ if (LIST_ONLY) {
   }
   console.log('\n待跑：')
   for (const f of target) {
-    const tag = NEEDS_ELECTRON.has(f)
+    const tag =
+      FAST_MODE && f === 'verify-sandbox.cjs'
+        ? ' [static-only]'
+        : NEEDS_ELECTRON.has(f)
       ? ' [electron-host]'
       : SPAWNS_ELECTRON.has(f)
         ? ' [electron-cdp]'
@@ -391,6 +408,9 @@ if (LIST_ONLY) {
               ? ' [serial]'
               : ''
     console.log('  RUN   ' + f + tag)
+  }
+  if (SHOULD_RUN_VITEST) {
+    console.log('  RUN   vitest (tests/**/*.test.ts)' + (CHANGED_MODE ? ' [related]' : ''))
   }
   console.log(`\n共 ${target.length} 个，跳过 ${skippedSet.size} 个`)
   process.exit(0)
@@ -449,7 +469,11 @@ function runScript(f, el, extraEnv = null) {
     if (!WITH_BENCH) env.PORTIX_VERIFY_NO_BENCH = '1'
 
     const cmd = needsEl ? el : process.execPath
-    const child = spawn(cmd, [path.join('scripts', f)], {
+    const scriptArgs = [path.join('scripts', f)]
+    if (FAST_MODE && f === 'verify-sandbox.cjs') {
+      scriptArgs.push('--static-only')
+    }
+    const child = spawn(cmd, scriptArgs, {
       cwd: ROOT,
       env,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -473,6 +497,56 @@ function runScript(f, el, extraEnv = null) {
         for (const line of text.slice(-12)) console.log('        ' + line)
       }
       resolve({ file: f, ok, skipped: false, ms, out })
+    }
+
+    child.on('error', (err) => {
+      out += '\n' + String(err)
+      finish(false)
+    })
+    child.on('close', (code) => {
+      finish(code === 0)
+    })
+  })
+}
+
+/** 运行 Vitest 单元测试阶段（--changed 时优先按改动文件走 --related） */
+function runVitestSuite() {
+  return new Promise((resolve) => {
+    const t0 = Date.now()
+    let relatedFiles = []
+    if (CHANGED_MODE && changedSummary && !changedSummary.runAll && changedSummary.changedList.length > 0) {
+      relatedFiles = changedSummary.changedList.filter(
+        (p) => /\.(ts|tsx|js|cjs|mjs)$/.test(p) && fs.existsSync(path.join(ROOT, p))
+      )
+    }
+    const args =
+      relatedFiles.length > 0
+        ? [VITEST_ENTRY, 'related', ...relatedFiles, '--run', '--passWithNoTests']
+        : [VITEST_ENTRY, 'run', '--passWithNoTests']
+
+    // Windows 下须同时用 realpathSync.native 规范化入口与 cwd，防止小写盘符触发双份 Vitest ESM 实例
+    const child = spawn(process.execPath, args, {
+      cwd: VITEST_ROOT,
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+
+    let out = ''
+    child.stdout.on('data', (chunk) => {
+      out += chunk.toString('utf8')
+    })
+    child.stderr.on('data', (chunk) => {
+      out += chunk.toString('utf8')
+    })
+
+    const finish = (ok) => {
+      const ms = Date.now() - t0
+      console.log(`  ${ok ? 'PASS' : 'FAIL'}  vitest (tests/)  ${ms}ms`)
+      if (!ok) {
+        const lines = out.trim().split('\n')
+        for (const line of lines.slice(-20)) console.log('        ' + line)
+      }
+      resolve({ file: 'vitest (tests/)', ok, skipped: false, ms, out })
     }
 
     child.on('error', (err) => {
@@ -623,17 +697,31 @@ async function main() {
   const el = electronBin()
   const results = []
 
+  if (SHOULD_RUN_VITEST) {
+    const vitestRes = await runVitestSuite()
+    results.push(vitestRes)
+  }
+
   if (SERIAL) {
     console.log(`[调度] 串行模式（共 ${target.length} 个脚本）`)
     await runPool(target, 1, el, results)
   } else {
     const phase3Exclusive = target.filter((f) => EXCLUSIVE_SERIAL.has(f)).sort(exclusiveOrder)
+    const isStaticSandboxOnly = (f) => FAST_MODE && f === 'verify-sandbox.cjs'
+    const phase3Filtered = phase3Exclusive.filter((f) => !isStaticSandboxOnly(f))
     const phaseSharedUi = SHARED_UI_ELECTRON.filter((f) => target.includes(f))
-    const poolable = target.filter((f) => !EXCLUSIVE_SERIAL.has(f) && !SHARED_UI_SET.has(f))
+    const poolable = target.filter(
+      (f) => (!EXCLUSIVE_SERIAL.has(f) || isStaticSandboxOnly(f)) && !SHARED_UI_SET.has(f)
+    )
 
     const phaseSharedStub = poolable.filter((f) => SHARED_STUB_SERIAL.has(f))
     const phaseElectron = poolable
-      .filter((f) => !SHARED_STUB_SERIAL.has(f) && (NEEDS_ELECTRON.has(f) || SPAWNS_ELECTRON.has(f)))
+      .filter(
+        (f) =>
+          !isStaticSandboxOnly(f) &&
+          !SHARED_STUB_SERIAL.has(f) &&
+          (NEEDS_ELECTRON.has(f) || SPAWNS_ELECTRON.has(f))
+      )
       .sort((a, b) => {
         const ia = ELECTRON_HEAVY_ORDER.indexOf(a)
         const ib = ELECTRON_HEAVY_ORDER.indexOf(b)
@@ -644,7 +732,11 @@ async function main() {
     // .tsc-verify 已在 runTscOnce() 编好且不会在非独占阶段被删，把 NEEDS_TSC 并入纯 Node 池 LPT 调度，
     // 消除 verify-native-core.cjs 独自卡住后续 70+ 脚本的空等屏障
     const phaseNode = poolable
-      .filter((f) => !SHARED_STUB_SERIAL.has(f) && !NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f))
+      .filter(
+        (f) =>
+          isStaticSandboxOnly(f) ||
+          (!SHARED_STUB_SERIAL.has(f) && !NEEDS_ELECTRON.has(f) && !SPAWNS_ELECTRON.has(f))
+      )
       .sort((a, b) => {
         const ia = NODE_HEAVY_ORDER.indexOf(a)
         const ib = NODE_HEAVY_ORDER.indexOf(b)
@@ -654,7 +746,7 @@ async function main() {
       })
 
     console.log(
-      `[调度] 高速安全并发（${IS_CI ? 'CI模式，' : ''}Node=${NODE_JOBS}，Electron=${ELECTRON_JOBS}；阶段1(node+tsc)=${phaseNode.length}+${phaseSharedStub.length}，阶段2(共享UI会话)=${phaseSharedUi.length}，阶段3(独立electron)=${phaseElectron.length}，阶段4(独占)=${phase3Exclusive.length}）`
+      `[调度] 高速安全并发（${IS_CI ? 'CI模式，' : ''}Node=${NODE_JOBS}，Electron=${ELECTRON_JOBS}；阶段1(node+tsc)=${phaseNode.length}+${phaseSharedStub.length}，阶段2(共享UI会话)=${phaseSharedUi.length}，阶段3(独立electron)=${phaseElectron.length}，阶段4(独占)=${phase3Filtered.length}）`
     )
 
     await Promise.all([
@@ -666,7 +758,7 @@ async function main() {
 
     await runPool(phaseElectron, ELECTRON_JOBS, el, results)
 
-    await runPool(phase3Exclusive, 1, el, results)
+    await runPool(phase3Filtered, 1, el, results)
   }
 
   const failed = results.filter((r) => !r.ok && !r.skipped)

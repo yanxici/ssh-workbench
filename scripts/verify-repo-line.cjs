@@ -1,9 +1,8 @@
 /**
- * 线路守卫：确认当前 checkout 是 ssh-workbench 发布库。
+ * 线路守卫：确认当前 checkout 是 ssh-workbench 发布主线（单一 Electron 45 栈）。
  *
- * 两条线当前版本号相同，目录名也都可能带 ssh-workbench，因此不能靠目录名、
- * 分支名或 package.json 的 version 判断。这里同时核对远端仓库 slug、技术栈
- * 指纹和打包输出目录，防止在实验库代码上发版或把产物打进错误的目录。
+ * 同时核对远端仓库 slug、技术栈主版本、TW4 配置形态和打包输出目录，
+ * 防止误在旧归档分支或历史实验库 checkout 上开发或打出错误的包。
  *
  * 用法：node scripts/verify-repo-line.cjs
  */
@@ -15,13 +14,13 @@ const ROOT = path.join(__dirname, '..')
 const EXPECTED_SLUG = 'yanxici/ssh-workbench'
 const EXPECTED_OUTPUT = 'dist-release'
 const EXPECTED_DEPS = [
-  ['electron', 33],
-  ['react', 18],
-  ['@xterm/xterm', 5],
-  ['tailwindcss', 3],
-  ['electron-vite', 2],
-  ['vite', 5],
-  ['electron-builder', 25]
+  ['electron', 45],
+  ['react', 19],
+  ['@xterm/xterm', 6],
+  ['tailwindcss', 4],
+  ['electron-vite', 5],
+  ['vite', 7],
+  ['electron-builder', 26]
 ]
 
 let failed = 0
@@ -73,11 +72,11 @@ function buildOutputDir() {
   return match ? match[1].replace(/^['"]|['"]$/g, '') : ''
 }
 
-console.log('线路校验：ssh-workbench 发布库\n')
+console.log('线路校验：ssh-workbench 发布主线 (Electron 45)\n')
 
 const origin = git(['remote', 'get-url', 'origin'])
 const originSlug = origin.ok ? repoSlug(origin.value) : ''
-check('origin 指向发布库', originSlug === EXPECTED_SLUG, {
+check('origin 指向发布主线', originSlug === EXPECTED_SLUG, {
   expected: EXPECTED_SLUG,
   actual: origin.ok ? origin.value : origin.error
 })
@@ -98,7 +97,7 @@ try {
   process.exit(1)
 }
 
-check('package.json repository 指向发布库', repoSlug(pkg.repository?.url || '') === EXPECTED_SLUG, {
+check('package.json repository 指向发布主线', repoSlug(pkg.repository?.url || '') === EXPECTED_SLUG, {
   expected: EXPECTED_SLUG,
   actual: pkg.repository?.url || ''
 })
@@ -108,7 +107,7 @@ for (const [name, expectedMajor] of EXPECTED_DEPS) {
   check(`${name} 主版本为 ${expectedMajor}`, majorOf(version) === expectedMajor, version || '(未安装)')
 }
 
-check('Tailwind 3 配置文件存在', fs.existsSync(path.join(ROOT, 'tailwind.config.js')))
+check('Tailwind 3 遗留配置文件已移除', !fs.existsSync(path.join(ROOT, 'tailwind.config.js')))
 check(`打包输出目录固定为 ${EXPECTED_OUTPUT}`, buildOutputDir() === EXPECTED_OUTPUT, buildOutputDir())
 
 if (failed > 0) {
@@ -116,4 +115,4 @@ if (failed > 0) {
   process.exit(1)
 }
 
-console.log('\n线路校验通过：当前 checkout 是发布库，可以继续开发或打包。\n')
+console.log('\n线路校验通过：当前 checkout 是 ssh-workbench 发布主线 (Electron 45)，可以继续开发或打包。\n')

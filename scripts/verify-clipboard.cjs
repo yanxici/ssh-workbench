@@ -1,9 +1,7 @@
 /**
- * 剪贴板通道自检（IPC 契约：CLIP_READ 必须交回 string，不能把 Promise 漏给调用方）。
+ * 剪贴板通道自检（Electron 45 的 async clipboard 适配）。
  *
- * 背景：上游 Electron 45 按 RFC 0019 把 clipboard 的 readText / writeText 改成返回 Promise；
- * 本仓仍是 Electron 33，两个 API 同步返回 string —— 所以这条断言在当前是「契约不许退化」的
- * 护栏，将来升 Electron 时会变成「不许漏 await」的护栏。
+ * 背景：Electron 45 按 RFC 0019 把 clipboard 的 readText / writeText 改成返回 Promise。
  * 这是**最容易静默坏掉**的那类变更：
  *   `parseSshCommand(clipboard.readText())` 在 45 下编译不过（TS 会报），但若某处
  *   用了 `as unknown as string` 或 any，运行时拿到的是 Promise 对象，正则永远不匹配，

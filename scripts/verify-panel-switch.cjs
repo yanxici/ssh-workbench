@@ -20,7 +20,7 @@
  * 用法：node scripts/verify-panel-switch.cjs
  */
 const { spawn } = require('node:child_process')
-const { ANTI_OCCLUSION_ARGS, waitPort, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
+const { ANTI_OCCLUSION_ARGS, waitCdpTarget, waitUntil } = require('./lib/cdp-ready.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -111,11 +111,6 @@ async function main() {
    *   骨架 = .panel-shell[aria-busy="true"]；真实面板 = .panel-shell:not([aria-busy])。
    * 这个区分度是这条用例成立的前提 —— 不分的话两种状态都算「有内容」，断言恒真。
    */
-  const observe = `(() => {
-    const skeleton = document.querySelectorAll('.panel-shell[aria-busy=\"true\"]').length
-    const real = document.querySelectorAll('.panel-shell:not([aria-busy])').length
-    return { skeleton, real }
-  })()`
   /*
    * 计时必须在页面内做：每次 evaluate 往返约 40ms，若在 Node 侧轮询，
    * 量出来的「骨架时长」其实是轮询开销（第一版实测 320ms，全是往返成本）。
@@ -146,15 +141,12 @@ async function main() {
       '})()'
     ].join('\n')
   }
-  let sawBlank = 0
   const results = []
 
   for (const name of PANELS) {
     const r = await p.evaluate(timePanelScript(name))
     if (r.err) { results.push({ name, err: r.err }); continue }
     results.push({ name, ...r })
-    if (r.sawBlank) sawBlank++
-    if (r.ms < 0) sawBlank++
     /* 关掉再开下一个，模拟真实切换节奏 */
     await p.evaluate(clickByText(name))
     await sleep(200)
@@ -174,7 +166,7 @@ async function main() {
   check('累计空白 <= 100ms（无持续白屏）', blankMs.length > 0 && blankMs.every((ms) => ms <= 100), blankMs)
   const contentTimes = results.filter((x) => !x.err).map((x) => x.ms)
   check('内容出现 <= 700ms（含面板自身取数）', contentTimes.length > 0 && contentTimes.every((ms) => ms <= 700), contentTimes)
-  check('等待期间有骨架覆盖或首帧直出（无持续空白）', results.filter((x) => !x.err).every((x) => x.sawSkeleton === true || (x.ms >= 0 && x.ms <= 50)), results.filter((x) => !x.err && x.sawSkeleton === false && x.ms > 50))
+  check('等待期间有骨架覆盖（或瞬时渲染 ≤ 50ms，不再是空白）', results.filter((x) => !x.err).every((x) => x.sawSkeleton === true || (x.ms >= 0 && x.ms <= 50)), results.filter((x) => !x.err && x.sawSkeleton === false && !(x.ms >= 0 && x.ms <= 50)))
   check('每个面板切换后都出现真实内容（非骨架）', results.filter((x) => !x.err).every((x) => x.ms >= 0), results.filter((x) => x.ms < 0))
 
   console.log('')

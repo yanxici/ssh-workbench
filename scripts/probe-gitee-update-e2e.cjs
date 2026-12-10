@@ -3,7 +3,6 @@
 const { spawn } = require('child_process')
 const path = require('path')
 const fs = require('fs')
-const os = require('os')
 
 const PORT = process.argv[2] || '9411'
 const FEED = process.env.FEED || 'https://gitee.com/w3554334905/ssh-workbench/releases/download/v2.2.0'
@@ -50,7 +49,6 @@ function connect(url) {
   const env = { ...process.env, SSHWB_UPDATE_URL: FEED }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(EXE, ['--user-data-dir=' + UDD, '--remote-debugging-port=' + PORT], { env, stdio: 'ignore', cwd: 'D:\\ssh-workbench' })
-  const logs = []
   try {
     const t = await getTarget()
     const cdp = connect(t.webSocketDebuggerUrl)

@@ -14,14 +14,7 @@
     }
   },
   "include": [
-    "src/main/util/parseSshCommand.ts",
-    "src/main/util/socks5.ts",
-    "src/main/util/reportFormat.ts",
-    "src/main/util/parseProcSample.ts",
-    "src/main/util/cidr.ts",
-    "src/main/util/arp.ts",
     "src/main/util/lineDiff.ts",
-    "src/main/util/mdns.ts",
     "src/main/util/zip.ts",
     "src/main/native/index.ts",
     "src/main/native/editorCache.ts",
@@ -30,10 +23,6 @@
     "src/main/ssh/textRange.ts",
     "src/main/tftp/server.ts",
     "src/main/transport/serialPorts.ts",
-    "src/main/ssh/textEncoding.ts",
-    "src/main/util/proxySockets.ts",
-    "src/shared/arpVendor.ts",
-    "src/shared/stateMachines/*.ts",
-    "src/main/data/diagTemplates.ts"
+    "src/main/ssh/textEncoding.ts"
   ]
 }

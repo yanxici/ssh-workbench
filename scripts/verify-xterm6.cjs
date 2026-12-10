@@ -1,5 +1,5 @@
 /**
- * 终端渲染自检（上游在 xterm 6 迁移时写的，本仓 xterm 5.5 同样适用）：用真实 Electron 应用 + 真实 SSH 会话驱动终端。
+ * xterm 6 迁移自检：用真实 Electron 应用 + 真实 SSH 会话驱动终端。
  *
  * 为什么不用「打包源码直接跑」的方式（verify-serial.cjs 的做法）：
  *   xterm 的行为大量依赖真实 DOM 与渲染器 —— `.xterm-rows` 的行数、`.xterm-viewport`
@@ -88,7 +88,7 @@ async function main() {
         ? path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
         : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron')
   if (!fs.existsSync(electronExe)) {
-    throw new Error('找不到 Electron 二进制：' + electronExe + '（先 npm install：Electron 33 的 postinstall 会下载运行时二进制）')
+    throw new Error('找不到 Electron 二进制：' + electronExe + '（先 npx install-electron --no）')
   }
   const app = spawn(electronExe, ['.', '--user-data-dir=' + USERDATA, '--remote-debugging-port=' + APP_PORT, '--disable-gpu', '--no-sandbox', ...ANTI_OCCLUSION_ARGS], {
     cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe']
@@ -138,7 +138,7 @@ async function main() {
    */
   check('终端已渲染（容器 + 屏幕尺寸）', dom.hasXterm && dom.screenH > 0, JSON.stringify(dom))
   // 输入命令看回显
-  const out = await p.evaluate(`(async () => { await window.api.session.write('xterm6-lab-t', 'echo XTERM6_OK\\r').catch(()=>{}); return 'sent' })()`)
+  await p.evaluate(`(async () => { await window.api.session.write('xterm6-lab-t', 'echo XTERM6_OK\\r').catch(()=>{}); return 'sent' })()`)
   // 用真实会话 id 再写一次：从 store 里取
   await sleep(300)
   const typed = await p.evaluate(`(async () => { const el = document.querySelector('.xterm-helper-textarea'); if(!el) return 'no-textarea'; const ev = new KeyboardEvent('keydown', { key:'Enter', keyCode:13, bubbles:true }); el.dispatchEvent(ev); return 'ok' })()`)
@@ -172,7 +172,7 @@ async function main() {
   }
 
   // 搜索 addon：Ctrl+F 打开搜索条后输入关键字
-  const sr = await p.evaluate(`(() => {
+  await p.evaluate(`(() => {
     const x = document.querySelector('.xterm')
     if (!x) return { err: 'no xterm' }
     x.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }))

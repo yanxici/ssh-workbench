@@ -15,18 +15,7 @@
  * 判据（AGENTS.md 2.6：修复没落地时必须会红）：
  *   - 开启模式下必须真的出现 .xterm-decoration —— 否则测的其实是「关着的高亮」，
  *     比值恒等于 1，压测就成了摆设；
- *   - 开启模式中位耗时 / 关闭模式中位耗时 <= MAX_RATIO，且绝对耗时有上限。
- *
- * MAX_RATIO 为什么跟着 xterm 主版本走（本仓与上游唯一的差别就在这里）：
- *   同一台机器、同一天、同一份 highlightRuntime 代码、同样 1200 行 / 84019 字节 / 33 个装饰：
- *     本仓  @xterm/xterm 5.5.0 + Electron 33  → 开启 290ms / 关闭 59ms = 4.92x
- *     上游  @xterm/xterm 6.x   + Electron 45  → 开启 122ms / 关闭 62ms = 1.97x
- *   「关闭」一侧两仓几乎一样（59 vs 62ms），多出来的开销全在装饰的刷新路径上：
- *   xterm 6 把 .xterm-decoration 做成透明的定位空壳、上色交给行渲染器，
- *   xterm 5 仍是每个装饰一个实体 DOM 元件、随行刷新反复处理。
- *   这是技术栈边界，不是移植引入的退化，所以 5.x 线放宽到 6.5x —— 仍能抓住
- *   「装饰路径被写成每次刷新全量重建」这类数量级退化；将来技术栈追平 xterm 6，
- *   这个常量会自动收紧回 3.0（绝对值上限 20s 与装饰数区分度断言两仓一致）。
+ *   - 开启模式中位耗时 / 关闭模式中位耗时 <= 3.0，且绝对耗时有上限。
  *
  * 用法：node scripts/perf-highlight.cjs
  */
@@ -47,20 +36,6 @@ const PORT = String(APP_PORT)
 const LINES = Number(process.env.HL_PERF_LINES || 1200)
 const ROUNDS = 3
 const LINE_BODY = 'build[FwUpdate] target=7628 slot=B progress=XX% checksum=0x9f3a21 OK'
-
-/**
- * 高亮开销上限：xterm 6 的装饰是空壳（见头注释实测），3.0x 够用；
- * xterm 5.x 每条装饰是随行刷新的实体 DOM 元件，基线 4.92x，放宽到 6.5x。
- */
-const XTERM_MAJOR = (() => {
-  try {
-    const pkg = require(path.join(ROOT, 'node_modules', '@xterm', 'xterm', 'package.json'))
-    return Number(String(pkg.version).split('.')[0]) || 5
-  } catch {
-    return 5
-  }
-})()
-const MAX_RATIO = XTERM_MAJOR >= 6 ? 3.0 : 6.5
 
 const children = []
 function killTree(c) { if (!c || c.killed) return; try { spawn('taskkill', ['/PID', String(c.pid), '/T', '/F'], { stdio: 'ignore' }) } catch {} }
@@ -319,7 +294,7 @@ async function main() {
   console.log('\n端到端中位：开启 ' + Math.round(mOn) + 'ms / 关闭 ' + Math.round(mOff) + 'ms = ' + ratio.toFixed(2) + 'x')
   check('开启模式下确实产生了装饰（否则量的是没开的高亮）', onDecos > 0, onDecos)
   check('关闭模式下一条装饰都没有（区分度）', offDecos === 0, offDecos)
-  check('高亮开销 <= ' + MAX_RATIO.toFixed(1) + 'x（xterm ' + XTERM_MAJOR + '.x 基线）', ratio <= MAX_RATIO, { ratio: Number(ratio.toFixed(2)), max: MAX_RATIO, xterm: XTERM_MAJOR, on: onTimes, off: offTimes })
+  check('高亮开销 <= 3.0x', ratio <= 3.0, { ratio: Number(ratio.toFixed(2)), on: onTimes, off: offTimes })
   check('开启模式绝对耗时 <= 20s', mOn <= 20000, Math.round(mOn))
 
   const errs = (p.errs || []).filter((e) => !/ResizeObserver|DevTools|Autofill/.test(e))

@@ -22,6 +22,8 @@
 #   pwsh scripts/check-integrity.ps1 -Fix -Quiet
 #   pwsh scripts/check-integrity.ps1 -Guard           # 装硬锁：拒绝 WRITE_OWNER，从源头打不上 Low
 #   pwsh scripts/check-integrity.ps1 -Unguard         # 摘掉硬锁
+#   pwsh scripts/check-integrity.ps1 -CleanDist       # 打包前清旧产物：先杀占用 dist* 的进程再删目录
+#     （dist* 里可能有已交付的 zip，所以不挂进 build:win，按需手动跑；npm run clean:dist）
 #
 # -Guard 的代价（务必知悉）：
 #   硬锁 = 给根目录加 Everyone 拒绝 WRITE_OWNER（含 (OI)(CI) 继承）。
@@ -42,15 +44,46 @@ param(
   # 这些目录名在递归时整体跳过（大且无关）
   [string[]]$Skip = @('node_modules', '.git', '_piai_probe', '.claude-flow', '.swc'),
   # 加锁/解锁的目标；默认与 Roots 相同
-  [string[]]$GuardRoots = @()
+  [string[]]$GuardRoots = @(),
+  # 打包前置：先结束占用 dist* 的残留进程，再删掉旧产物目录。
+  # 旧 dist 里若有正在运行的 exe，后面的 icacls 会对它无限期阻塞（2026-11-20 事故）。
+  [switch]$CleanDist
 )
 
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+
+# ---- 打包前置：清掉旧产物目录里的占用进程与目录本身 ----
+# 为什么必须在 Roots 计算之前：默认扫描根 = 仓根 + 所有 dist*。
+# 旧 dist 若还留着正在运行的 exe，icacls 会在它身上永久阻塞（2026-11-20 事故：
+# 旧版 exe 从 09:46 挂到 14:13 打包完，dist-v32 删不掉 → 扫描根多一棵活树 → 挂死）。
+$script:SkipDist = @()
+if ($CleanDist) {
+  $staleDirs = @(Get-ChildItem $repoRoot -Directory -Filter "dist*" -ErrorAction SilentlyContinue)
+  foreach ($d in $staleDirs) {
+    $holders = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+      $_.Path -and $_.Path.StartsWith($d.FullName, [StringComparison]::OrdinalIgnoreCase)
+    })
+    foreach ($h in $holders) {
+      if (-not $Quiet) { Write-Host "  结束占用进程: $($h.ProcessName) (pid $($h.Id))" -ForegroundColor DarkYellow }
+      Stop-Process -Id $h.Id -Force -ErrorAction SilentlyContinue
+    }
+    if ($holders.Count -gt 0) { Start-Sleep -Milliseconds 400 }
+    Remove-Item $d.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $d.FullName) {
+      Write-Host "  旧产物删不掉，已从扫描根排除: $($d.Name)" -ForegroundColor DarkYellow
+      $script:SkipDist = @($script:SkipDist) + $d.FullName
+    } elseif (-not $Quiet) {
+      Write-Host "  已清理旧产物: $($d.Name)" -ForegroundColor DarkGray
+    }
+  }
+}
+
 if ($Roots.Count -eq 0) {
   $Roots = @($repoRoot)
-  $distDirs = Get-ChildItem $repoRoot -Directory -Filter "dist*" -ErrorAction SilentlyContinue
+  $distDirs = Get-ChildItem $repoRoot -Directory -Filter "dist*" -ErrorAction SilentlyContinue |
+    Where-Object { $script:SkipDist -notcontains $_.FullName }
   foreach ($d in $distDirs) { $Roots += $d.FullName }
   $Roots = $Roots | Select-Object -Unique
 }
@@ -59,6 +92,39 @@ if ($GuardRoots.Count -eq 0) { $GuardRoots = $Roots }
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator
 )
+
+# ---- icacls 统一入口：每次调用都有硬超时 ----
+# 2026-11-20 事故：对含「正在运行的 exe」的 dist 目录执行 icacls，进程会永久阻塞；
+# 无超时时整个脚本挂死，调用方（CI / agent）只能干等 20 分钟。
+# 这里给每次调用封顶，超时就 kill + 记账，让流程走下去。
+$script:IcaclsTimeoutMs = 8000
+$script:IcaclsTimeouts = 0
+$script:IcaclsTimeoutPaths = New-Object System.Collections.ArrayList
+
+function Invoke-Icacls([string]$Target, [string[]]$ExtraArgs = @()) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = [System.IO.Path]::Combine($env:SystemRoot, "System32", "icacls.exe")
+  $psi.Arguments = (@('"' + $Target + '"') + $ExtraArgs) -join ' '
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $p = [System.Diagnostics.Process]::Start($psi)
+  try {
+    # 先异步读，避免输出超过管道缓冲时 WaitForExit 死锁
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $null = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($script:IcaclsTimeoutMs)) {
+      try { $p.Kill() } catch {}
+      $script:IcaclsTimeouts++
+      [void]$script:IcaclsTimeoutPaths.Add($Target)
+      return [pscustomobject]@{ TimedOut = $true; Text = "" }
+    }
+    return [pscustomobject]@{ TimedOut = $false; Text = $outTask.Result }
+  } finally {
+    try { $p.Dispose() } catch {}
+  }
+}
 
 function Write-Step([string]$Text, [string]$Color = "Gray") {
   if (-not $Quiet) { Write-Host $Text -ForegroundColor $Color }
@@ -78,8 +144,10 @@ $guardSid = "*S-1-1-0"   # Everyone：对所有令牌生效，含沙箱的受限
 #   子目录继承了父级的锁时，对它 /remove:d 不会生效 —— 这是正确行为，
 #   不能当成失败，否则每次对 dist* 子目录跑 -Unguard 都会误报。
 function Get-GuardState([string]$Dir) {
-  $lines = @(icacls $Dir 2>$null | Select-String "\(DENY\)\(WO\)")
-  if ($lines.Count -eq 0) { return [pscustomobject]@{ Any = $false; Explicit = $false } }
+  $r = Invoke-Icacls $Dir
+  if ($r.TimedOut) { return [pscustomobject]@{ Any = $false; Explicit = $false; TimedOut = $true } }
+  $lines = @(($r.Text.Split([char[]](13,10), [System.StringSplitOptions]::RemoveEmptyEntries)) | Select-String "\(DENY\)\(WO\)")
+  if ($lines.Count -eq 0) { return [pscustomobject]@{ Any = $false; Explicit = $false; TimedOut = $false } }
   $explicit = $false
   foreach ($l in $lines) {
     # 只含 (I) 不带 (OI)/(CI) 的是纯继承项
@@ -142,23 +210,20 @@ if ($Guard -or $Unguard) {
 # 第一级：每棵树一次 icacls /T，只问「这棵树里有没有 Low」
 # ---------------------------------------------------------------------------
 function Test-TreeHasLow([string]$Dir) {
-  $out = & icacls $Dir /T /C 2>$null
-  return [bool]($out | Select-String "Low Mandatory")
+  $r = Invoke-Icacls $Dir @('/T', '/C')
+  return (-not $r.TimedOut) -and [bool](($r.Text.Split([char[]](13,10), [System.StringSplitOptions]::RemoveEmptyEntries)) | Select-String "Low Mandatory")
 }
 
-# 并行版：一次把多棵树丢进 ForEach-Object -Parallel，把单次 icacls 约 190ms 的
-# 进程启动成本摊到 8 路并发上（实测串行 7018ms → 并行 3086ms）。
+# 串行版：并行 runspace 里拿不到 Invoke-Icacls，且一个卡死的 runspace 会拖住整批
+# （ForEach-Object -Parallel 没有超时手段）。实测 16~18 棵树串行约 7s，用这点时间
+# 换「任何一次 icacls 都不会无限阻塞」是划算的。
 function Get-TreeLowMap([string[]]$Dirs) {
   if ($Dirs.Count -eq 0) { return @{} }
-  $rows = $Dirs | ForEach-Object -Parallel {
-    $out = & icacls $_ /T /C 2>$null
-    [pscustomobject]@{
-      Path = $_
-      HasLow = [bool]($out | Select-String "Low Mandatory")
-    }
-  } -ThrottleLimit 8
   $map = @{}
-  foreach ($r in $rows) { $map[$r.Path] = $r.HasLow }
+  foreach ($d in $Dirs) {
+    $r = Invoke-Icacls $d @('/T', '/C')
+    $map[$d] = (-not $r.TimedOut) -and [bool](($r.Text.Split([char[]](13,10), [System.StringSplitOptions]::RemoveEmptyEntries)) | Select-String "Low Mandatory")
+  }
   return $map
 }
 
@@ -205,7 +270,10 @@ function Get-ChildPathsSkipping([string]$Dir, [switch]$DirectoryOnly, [switch]$F
 # 第二级：只在命中 Low 的子树里精确定位（目录 + exe/dll）
 # ---------------------------------------------------------------------------
 function Get-MandatoryLabelFromIcacls([string]$Path) {
-  $line = (icacls $Path 2>$null | Select-String "Mandatory Label" | Select-Object -First 1).Line
+  $r = Invoke-Icacls $Path
+  if ($r.TimedOut) { return $null }
+  $line = (($r.Text.Split([char[]](13,10), [System.StringSplitOptions]::RemoveEmptyEntries)) | Select-String "Mandatory Label" | Select-Object -First 1)
+  if ($line) { $line = "$line" }
   if (-not $line) { return $null }
   if ($line -match 'Low Mandatory') { return "Low" }
   if ($line -match 'Medium Mandatory') { return "Medium" }
@@ -275,6 +343,11 @@ if (-not $Quiet) {
     if (-not (Test-Path $g)) { continue }
     $gs = if (Test-GuardInstalled $g) { "硬锁已装" } else { "无硬锁" }
     Write-Host ("  [guard] {0} — {1}" -f $g, $gs) -ForegroundColor DarkGray
+  }
+  if ($script:IcaclsTimeouts -gt 0) {
+    Write-Host "  [warn] $($script:IcaclsTimeouts) 次 icacls 超时（$($script:IcaclsTimeoutMs)ms），已跳过：" -ForegroundColor Yellow
+    $script:IcaclsTimeoutPaths | Select-Object -First 8 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkYellow }
+    Write-Host "    这些路径的完整性标签未确认，可能有运行中的进程占着它们" -ForegroundColor DarkGray
   }
 }
 

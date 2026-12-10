@@ -1,9 +1,9 @@
 /**
- * 对话框默认目录记忆自检（自建记忆，不指望 OS 记住上次目录）。
+ * 对话框默认目录记忆自检（Electron 43 行为变更适配）。
  *
  * 背景：
- *   Electron 的 `dialog.show*Dialog` 不保证记住上次浏览的目录（上游 Electron 43 起更是
- *   在没给 `defaultPath` 时直接落到「下载」）。本项目有 13 处系统对话框，
+ *   Electron 43 起，`dialog.show*Dialog` 在没给 `defaultPath` 时默认落到「下载」
+ *   文件夹，且操作系统不再帮应用记住上次浏览的目录。本项目有 13 处系统对话框，
  *   逐个手写 defaultPath 会漂移，所以收敛到 util/dialogDirs.ts。
  *
  * 断言要点（每条都问过「修复没落地时会不会红」）：

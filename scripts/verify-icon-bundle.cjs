@@ -1,14 +1,13 @@
 /**
- * 图标导入方式的回归（命名空间导入不许回来）+ 主 chunk 体积护栏。
+ * 图标库升级的回归（lucide-react 0.469 -> 1.72）。
  *
  * 为什么要有这个脚本：
- *   本仓图标库仍是 lucide-react 0.469 —— `import * as Lucide from 'lucide-react'`
- *   这种命名空间导入会把整个 barrel 拖进包里，tree-shaking 裁不掉。上游把 lucide
- *   升到 1.x（7,061 个导出）时正被这件事咬过：renderer 主 chunk 从 2,677 kB 涨到
- *   3,274 kB（+597 kB），改成具名导入后回落到 1,802 kB。本仓当前主 chunk ~1,614 kB，
- *   护栏阈值 2,300 kB。
+ *   lucide 1.x 把所有图标从「一个 barrel 文件 re-export」改成了 7061 个导出，
+ *   并且 0.x 时代那种 `import * as Lucide from 'lucide-react'` 的命名空间导入
+ *   在 1.x 里**不再能被 tree-shaking 裁掉**——实测让 renderer 主 chunk 从
+ *   2,677 kB 涨到 3,274 kB（+597 kB），再把白名单改成具名导入后回落到 1,802 kB。
  *
- *   这类问题类型检查与 UI e2e 都发现不了：构建成功、功能正常、只是变胖几百 kB。
+ *   这类问题类型检查与 UI e2e 都发现不了：构建成功、功能正常、只是变胖 600 kB。
  *   所以只能用量化断言把它钉住。
  *
  * 两条断言：

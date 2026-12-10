@@ -15,10 +15,10 @@ const ts = require('typescript')
 const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
-const src = readModuleSource(
+const src = `${readModuleSource(
   ROOT,
   'src/renderer/src/components/files/SessionFileTree.tsx'
-).replace(/\r\n/g, '\n')
+).replace(/\r\n/g, '\n')}\n`
 
 function extract(name) {
   const m = src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\r?\\n}\\r?\\n`))
@@ -97,15 +97,16 @@ const fixed = [
 const cases = [...fixed, ...Array.from({ length: N }, randomPath)]
 
 /* ---------- 1+2：引用还原 + 注入金丝雀（批量，每个 shell 一次进程） ---------- */
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cdsync-'))
+// os.tmpdir() 在 Windows 上可能是 ADMINI~1 短路径，WSL bash 的 cwd 映射不认它；
+// 先展开成真实长路径，下面的相对 cd 才能落在同一目录。
+const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cdsync-')))
 const canary = path.join(work, 'CANARY').replace(/\\/g, '/')
 const shells = ['bash', 'dash'].filter((sh) => spawnSync(sh, ['-c', 'true']).status === 0)
 
 for (const sh of shells) {
   const script = cases.map((p) => `printf '%s\\0' ${shellQuote(p)}`).join('\n')
-  const scriptFile = path.join(work, `roundtrip-${sh}.sh`)
-  fs.writeFileSync(scriptFile, script)
-  const r = spawnSync(sh, [scriptFile], { cwd: work, maxBuffer: 1 << 28 })
+  // 从 stdin 执行：WSL bash 不认 C:\... 形式的脚本路径，而 cwd 会被正确映射到 /mnt/...
+  const r = spawnSync(sh, [], { cwd: work, input: script, maxBuffer: 1 << 28 })
   const out = r.stdout.toString('utf8').split('\0')
   out.pop()
   check(`${sh} 退出码`, r.status === 0, `status=${r.status} stderr=${r.stderr.toString().slice(0, 200)}`)
@@ -146,12 +147,19 @@ for (const d of dirCases) {
 }
 
 for (const sh of shells) {
-  // 全部使用 shell 内建 cd / pwd / echo（dirCases 已过滤换行和制表符），避免外部 tr 进程分叉放大延迟与句柄抖动
-  const lines = createdDirs.map((d) => `cd ${shellQuote(d)} && pwd -P || echo FAIL`)
-  // 写成脚本文件执行：-c 传大段脚本会超过 Windows 命令行长度上限
-  const cdFile = path.join(work, `cd-${sh}.sh`)
-  fs.writeFileSync(cdFile, lines.join('\n'))
-  const r = spawnSync(sh, [cdFile], { cwd: work, maxBuffer: 1 << 26 })
+  // 全部使用 shell 内建 cd / pwd / echo（dirCases 已过滤换行和制表符），切回 BASE="$PWD"
+  // 代替子 shell `(cd ...)`：避免 Windows 下模拟 fork() 放大数百倍延迟（~215s → ~5s），
+  // 仍逐个目录执行真实 cd 与 pwd -P 校验。
+  // 路径相对 work 传给 shell：Win32 的 C:\... 会被 WSL bash 当成字符串吞掉反斜杠
+  const lines = [
+    'BASE="$PWD"',
+    ...createdDirs.map((d) => {
+      const rel = path.relative(work, d).replace(/\\/g, '/')
+      return `if cd -- ${shellQuote(rel)}; then pwd -P; cd -- "$BASE" || exit 1; else echo FAIL; fi`
+    })
+  ]
+  // 从 stdin 执行：-c 传大段脚本会超过 Windows 命令行长度上限
+  const r = spawnSync(sh, [], { cwd: work, input: lines.join('\n'), maxBuffer: 1 << 26 })
   if (r.error) throw r.error
   const out = r.stdout.toString('utf8').split(/\r?\n/)
   out.pop()
@@ -190,7 +198,11 @@ if (isUnsafe) {
   }
 }
 
-fs.rmSync(work, { recursive: true, force: true })
+try {
+  fs.rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 })
+} catch (e) {
+  console.warn(`清理临时目录失败（不影响断言结果）：${e.message}`)
+}
 
 console.log(`shells: ${shells.join(', ') || '(无)'}  用例: ${cases.length}`)
 console.log(`通过 ${pass}  失败 ${fail}`)

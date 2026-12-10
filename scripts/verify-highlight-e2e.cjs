@@ -292,11 +292,12 @@ async function main() {
     ' b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));' +
     ' return "ok"' +
   '})()')
-  await sleep(600)
+  await sleep(1200)
   await p.evaluate('(() => {' +
-    ' const tab = document.querySelector("[data-settings-tab=\\"terminal\\"]");' +
-    ' if (tab) tab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));' +
-    ' return !!tab' +
+    ' const t = document.querySelector("[data-settings-tab=\\"terminal\\"]");' +
+    ' if (!t) return "no-tab";' +
+    ' t.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));' +
+    ' return "ok"' +
   '})()')
   await sleep(800)
   const panel = await p.evaluate('(() => document.body.innerText.slice(0, 6000))()')

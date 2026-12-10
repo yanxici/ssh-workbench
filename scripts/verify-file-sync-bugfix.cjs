@@ -21,7 +21,6 @@ const ts = require('typescript')
 const vm = require('node:vm')
 const { EditorState } = require('@codemirror/state')
 const { history, undo, isolateHistory } = require('@codemirror/commands')
-const { readModuleSource } = require('./lib/read-module.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const OUT = path.join(ROOT, '.tsc-verify')
@@ -54,10 +53,8 @@ const STORE_STUBS = {
     const state = { uploadTaskId: null, uploadedPath: null, markUploaded() {} }
     export const useFirmwareStore = { getState: () => state }
   `,
-  '@/lib/taskNotify': `
-    export function queueTransferNotify() {}
-    export function notifyTask() {}
-  `,
+  '@/lib/taskNotify': `export function queueTransferNotify() {}
+export function notifyTask() {}`,
   './sessionStore': `
     export const useSessionStore = { getState: () => ({ sessions: [] }) }
     export function pickSshSession() { return null }
@@ -661,17 +658,15 @@ async function editorRaceFixture(store) {
   }
   function pauseNext(method) {
     const original = api[method]
-    let signalStarted
-    let finish
-    const started = new Promise(resolve => { signalStarted = resolve })
-    const released = new Promise(resolve => { finish = resolve })
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
     api[method] = async (...args) => {
       api[method] = original
-      signalStarted()
-      await released
+      entered.resolve()
+      await release.promise
       return original(...args)
     }
-    return { started, finish }
+    return { started: entered.promise, finish: release.resolve }
   }
   const open = file => store.getState().openEditor('s1', file)
   await open('/A')
@@ -875,7 +870,17 @@ async function caseShellSameLengthConflict(useSftpStore, SftpManager) {
 /* ------------------------------ 静态断言 ------------------------------ */
 
 function staticChecks() {
-  const editor = readModuleSource(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx')
+  const editorDir = path.join(ROOT, 'src/renderer/src/components/files/remoteEditor')
+  const editor = [
+    fs.readFileSync(path.join(ROOT, 'src/renderer/src/components/files/RemoteEditor.tsx'), 'utf8'),
+    ...(fs.existsSync(editorDir)
+      ? fs
+          .readdirSync(editorDir)
+          .sort()
+          .filter((name) => /\.(ts|tsx)$/.test(name))
+          .map((name) => fs.readFileSync(path.join(editorDir, name), 'utf8'))
+      : [])
+  ].join('\n')
   const finishCalls = (editor.match(/finishEditorStream\(streamId\)/g) || []).length
   check('流式读取收尾（完成 / 失败）都同步 store.loading', finishCalls >= 2, finishCalls)
 }

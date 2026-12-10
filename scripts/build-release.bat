@@ -81,6 +81,16 @@ if %ERRORLEVEL% NEQ 0 (
 )
 echo.
 
+REM 刷新任务栏图标快捷方式：主进程设了 AUMID，任务栏按钮图标会按
+REM 「AUMID -> 开始菜单 lnk -> 该 lnk 的图标」解析，而输出目录每版都换
+REM （dist-v30 -> v31 ...），旧 lnk 指空就退化成白方块占位图。
+echo 🔗 刷新任务栏图标快捷方式...
+pwsh -NoProfile -File "%~dp0fix-shortcut.ps1"
+if %ERRORLEVEL% NEQ 0 (
+    echo ⚠️  快捷方式刷新失败（任务栏图标可能还是白方块），稍后手动跑 scripts\fix-shortcut.ps1
+)
+echo.
+
 echo =========================================
 echo   构建完成！
 echo =========================================

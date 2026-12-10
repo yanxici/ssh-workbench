@@ -1,18 +1,10 @@
 /**
- * 双栈兼容静态守卫（Tailwind 3 发布线 / Tailwind 4 实验线同源保护）。
+ * 主题令牌一致性静态守卫（单一 Tailwind 4 主线；TW3 已于 v2.8.0 退役）。
  *
- * 历史教训：RemoteEditor.tsx 在实验库（TW4）直接写了 var(--color-panel) / var(--font-mono)，
- * 原样同步到发布库（TW3）后 tsc 与单测全绿，但运行时因为 TW3 没有 @theme 生成的 --color-*
- * 和 --font-mono，CodeMirror 行号栏背景退化为 transparent，横向滚动时正文穿透与行号重叠。
- *
- * 本脚本在两条线共用同一份逻辑：
- *   1. 双线通用：禁止在 src/renderer/src 的 TS/TSX 中引用 TW4 @theme 独有变量
- *      （--color-* / --spacing-* / --radius-* / --text-* / --animate-*），
- *      以及无回退链的 var(--font-*)；颜色一律用双库共有的 rgb(var(--c-*))。
- *   2. TW3 发布线追加：
- *      - 禁止出现 TW4 独有工具类（outline-hidden / rounded-xs / shadow-xs / bg-linear-* /
- *        inset-ring* / field-sizing-*）；
- *      - 校验 src/renderer/src 中所有无兜底的 var(--xxx) 都已在样式或脚本里定义。
+ * 保留既有脚本名以兼容历史钩子与门禁调用；聚焦单一 TW4 主线的样式令牌口径：
+ *   1. TS/TSX 颜色一律通过三通道变量 rgb(var(--c-*)) 消费，不直接写 var(--color-*)；
+ *   2. TS/TSX 引用 var(--font-*) 时提供显式兜底字体链（或改用 font-mono 工具类）；
+ *   3. 确认主线样式使用 Tailwind 4（不存在已退役的 tailwind.config.js）。
  *
  * 用法：node scripts/verify-cross-stack-compat.cjs
  */
@@ -24,7 +16,7 @@ const RENDERER_SRC = path.join(ROOT, 'src', 'renderer', 'src')
 
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const twSpec = pkg.devDependencies?.tailwindcss || pkg.dependencies?.tailwindcss || ''
-const isTw3 = /^[^\d]*3\./.test(twSpec)
+const isTw4 = /^[^\d]*4\./.test(twSpec)
 
 function walk(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -82,31 +74,29 @@ function stripCommentsKeepLines(src) {
 
 const files = walk(RENDERER_SRC)
 const strippedByFile = new Map()
-const definedVars = new Set()
 
 for (const file of files) {
   const raw = fs.readFileSync(file, 'utf8')
   const stripped = stripCommentsKeepLines(raw)
   strippedByFile.set(file, stripped)
-
-  for (const m of stripped.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) {
-    definedVars.add(m[1])
-  }
-  for (const m of stripped.matchAll(/['"](--[a-zA-Z0-9_-]+)['"]/g)) {
-    definedVars.add(m[1])
-  }
 }
 
-const TW4_ONLY_VAR_PREFIX = /^--(color|spacing|radius|text|animate)-/
+const RAW_THEME_VAR_PREFIX = /^--(color|spacing|radius|text|animate)-/
 const TW4_FONT_VAR = /^--font-/
-const TW4_ONLY_CLASS =
-  /\b(outline-hidden|rounded-xs|shadow-xs|bg-linear-(?:to-[trbl]{1,2}|[0-9]+)|inset-ring(?:-[a-zA-Z0-9_/[\]-]+)?|field-sizing-(?:content|fixed))\b/g
 
 const errors = []
+
+if (!isTw4) {
+  errors.push(`package.json 的 tailwindcss 应为 4.x 主线版本，当前为：${twSpec || '(缺失)'}`)
+}
+if (fs.existsSync(path.join(ROOT, 'tailwind.config.js'))) {
+  errors.push('主线已切换为 Tailwind 4，不应保留遗留的 tailwind.config.js')
+}
 
 for (const file of files) {
   const rel = path.relative(ROOT, file).replace(/\\/g, '/')
   const isCss = file.endsWith('.css')
+  if (isCss) continue
   const lines = strippedByFile.get(file).split('\n')
 
   for (let idx = 0; idx < lines.length; idx++) {
@@ -117,42 +107,29 @@ for (const file of files) {
       const varName = m[1]
       const hasFallback = Boolean(m[2])
 
-      if (!isCss && TW4_ONLY_VAR_PREFIX.test(varName)) {
+      if (RAW_THEME_VAR_PREFIX.test(varName)) {
         errors.push(
-          `${rel}:${lineNo} 禁止在 TS/TSX 中使用 TW4 @theme 变量 var(${varName})，请改用 rgb(var(--c-*)) 或双库共有变量`
+          `${rel}:${lineNo} 禁止在 TS/TSX 中直接消费 @theme 变量 var(${varName})，请改用 rgb(var(--c-*)) 令牌`
         )
         continue
       }
-      if (!isCss && TW4_FONT_VAR.test(varName) && !hasFallback) {
+      if (TW4_FONT_VAR.test(varName) && !hasFallback) {
         errors.push(
-          `${rel}:${lineNo} var(${varName}) 在 TW3 发布库中未定义，请使用 font-mono 类或补全显式字体兜底链`
+          `${rel}:${lineNo} var(${varName}) 缺少字体兜底链，请使用 font-mono 类或补全显式兜底`
         )
         continue
-      }
-      if (isTw3 && !hasFallback && !varName.startsWith('--tw-') && !definedVars.has(varName)) {
-        errors.push(
-          `${rel}:${lineNo} TW3 发布库未定义 CSS 变量 var(${varName}) 且无兜底值`
-        )
-      }
-    }
-
-    if (isTw3) {
-      for (const m of line.matchAll(TW4_ONLY_CLASS)) {
-        errors.push(
-          `${rel}:${lineNo} TW3 发布库禁止使用 TW4 独有工具类 "${m[1]}"`
-        )
       }
     }
   }
 }
 
-const lineLabel = isTw3 ? `Tailwind 3 发布线 (${twSpec})` : `Tailwind 4 实验线 (${twSpec})`
+const lineLabel = `Tailwind 4 主线 (${twSpec})`
 if (errors.length === 0) {
-  console.log(`PASS verify-cross-stack-compat [${lineLabel}] (${files.length} 个文件，0 处不兼容)`)
+  console.log(`PASS verify-cross-stack-compat [${lineLabel}] (${files.length} 个文件，0 处令牌不规范)`)
   process.exit(0)
 }
 
-console.error(`FAIL verify-cross-stack-compat [${lineLabel}] 发现 ${errors.length} 处跨栈不兼容：`)
+console.error(`FAIL verify-cross-stack-compat [${lineLabel}] 发现 ${errors.length} 处问题：`)
 for (const err of errors) {
   console.error(`  - ${err}`)
 }

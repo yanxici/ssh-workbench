@@ -199,8 +199,6 @@ async function main() {
    * 整串判非法、setter 静默保留初始值 10px sans-serif —— 图集按 10px 光栅化、
    * 再塞进按配置字号算出的格子里，表现就是「字变小、笔画细、看着像字距变宽」。
    * 渲染层用 canvasFont.ts 的 normalize 补丁兜住了；这里直接看真实 fillText 用的 font。
-   * 本仓装的是 @xterm/addon-webgl 0.18.0（xterm 5.5 线；上述复现出自上游 0.19.0/xterm 6 线），
-   * 补丁与自检照旧保留 —— 存在即无害，将来换 addon 版本时它就是护栏。
    */
   const px = (b.fontUniq || []).map((f) => parseFloat((/(\d+(?:\.\d+)?)px/.exec(f) || [])[1] || '0'))
   const wantPx = 13.5 * (b.dpr || 1)
