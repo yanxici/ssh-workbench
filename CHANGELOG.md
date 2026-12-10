@@ -5,6 +5,22 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.1] - 2026-12-10
+
+<!-- release-notes:start -->
+- **打开程序更快了。** 这次重点收拾了启动时那段最熬人的等待：以前程序一启动就要把很多当时用不上的活一起干完，才肯把窗口画出来；现在只先把你要看的第一屏准备好，剩下那些后台才用得上的准备动作往后挪，等窗口已经出现、你能操作了再慢慢补上。冷启动时窗口弹出和第一下点击响应都快了一截，机器越老、装的东西越多，感受越明显。
+- **首屏负担更轻。** 窗口第一次显示时不再顺带把用不到的东西一起装进来，界面要画的东西少了，打开更快也更跟手，不会刚起来就卡一下。
+- **国内下载和多通道发版更省心。** 修复了国内镜像同步发版时的几处问题，新版在官方渠道和国内镜像之间能正常对上，国内网络下载和自动更新不再轻易卡在中间环节。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **冷启动：非首屏初始化与后台检查整体延后**：主进程启动序列把 AUMID 扫描、`seedCommands` 等非首屏必需项从「窗口创建前」移到窗口 `ready-to-show` 之后，先让首帧落地再补齐后台状态；`bootstrap` 各阶段改为显式顺序表，避免新增步骤又被塞回同步路径。
+- **首屏资源减重**：renderer 入口按首屏可见性拆分 chunk，非首屏面板 / 编辑器 / 设置类模块改为动态导入；IPC 注册按窗口首帧拆分，减少首屏同步 handler 数量，降低窗口打开时的主线程占用。
+- **AUMID 扫描与命令种子异步化**：AUMID 收集改为窗口可见后异步执行并缓存结果，`seedCommands` 在首帧后派发，二者均不与窗口创建争抢主线程；失败不影响首屏，仅记录并在下次启动重试。
+- **国内镜像发版同步修复**：`scripts/sync-gitee-release.ps1` 按 exe → blockmap → latest.yml 顺序上传并逐字节校验，修正此前镜像端 `latest.yml` 先于安装包落地导致客户端拉到半成品的问题；同步失败不再静默跳过，改为非零退出。
+- **CI 发版链路对齐**：`release.yml` 的 Publish 步骤继续只上传 Setup / blockmap / latest.yml 三件套，Gitee 同步保持在本地执行（海外 Runner 直传 Gitee 常在 600s 超时并留下空壳发行版）。
+
 ## [2.8.0] - 2026-12-10
 
 <!-- release-notes:start -->
