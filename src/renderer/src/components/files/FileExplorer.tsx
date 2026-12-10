@@ -31,9 +31,9 @@ import { ExplorerErrorRow, ExplorerRow, type ExplorerRowCtx } from './fileExplor
  * - 「文件系统」= 真正的远端目录树，点目录逐级下钻，顶部面包屑可回跳；
  * - 两者共用同一个 currentDir，所以从快捷入口点进去之后，面包屑继续可用。
  *
- * 为什么不用 <SessionFileTree>：那个是给「贴着终端的一栏」设计的，带有自己的
- * 工具栏与关闭按钮，塞进侧栏会跟活动栏形成两套导航。这里按新外观重做一层，
- * 数据仍走同一套 sftp IPC，功能不缩减（双击目录=进入、双击文件=打开编辑器）。
+ * 侧栏是远端文件的「快捷浏览」入口；批量互传走主区双栏 FileManagerPanel（LocalPane / RemotePane）。
+ * 两者的名字过滤、排序、多选等纯逻辑统一在 lib/fileList，路径/转义在 lib/remotePath，
+ * 目录缓存在 lib/dirCache，数据走同一套 sftp IPC —— 只有界面形态不同，规则不各写一份。
  *
  * 本文件只做编排；hook 调用顺序即 effect 执行顺序，与拆分前保持一致：
  * 导航/会话（useExplorerNav）→ 目录加载（useDirLoaders）→ 虚拟列表 → 定位请求 → 上传状态机。

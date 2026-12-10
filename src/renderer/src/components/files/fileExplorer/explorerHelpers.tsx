@@ -3,6 +3,8 @@ import { FileText, Folder, HardDrive, Home } from 'lucide-react'
 import type { RemoteFile } from '@shared/types'
 import type { I18nKey } from '@/i18n'
 import { remoteDirname } from '@/lib/utils'
+import { compareDirFirst } from '@/lib/fileList'
+import { expandChain } from '@/lib/remotePath'
 
 /*
  * 侧栏文件面板（FileExplorer）的常量、行模型与纯辅助函数。
@@ -80,12 +82,7 @@ export function buildRows(
   const walk = (dir: string, depth: number, files: RemoteFile[]): void => {
     if (seen.has(dir)) return
     seen.add(dir)
-    // 目录在前、文件在后，各自按名称排序（与 VS Code 一致）
-    const sorted = [...files].sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1
-      return a.name.localeCompare(b.name, 'en')
-    })
-    for (const f of sorted) {
+    for (const f of [...files].sort(compareDirFirst)) {
       out.push({ file: f, depth })
       if (f.type === 'directory' && openDirs.has(f.path)) {
         const failed = dirErrors.get(f.path)
@@ -103,15 +100,11 @@ export function buildRows(
 
 /** 面包屑：把路径拆成可点的段 */
 export function buildCrumbs(currentDir: string): Array<{ label: string; path: string }> {
-  const p = currentDir || '/'
-  const parts = p.split('/').filter(Boolean)
-  const out: Array<{ label: string; path: string }> = [{ label: '/', path: '/' }]
-  let acc = ''
-  for (const part of parts) {
-    acc = `${acc}/${part}`
-    out.push({ label: part, path: acc })
-  }
-  return out
+  const chain = expandChain(currentDir || '/').map((path) => ({
+    label: path.slice(path.lastIndexOf('/') + 1),
+    path
+  }))
+  return [{ label: '/', path: '/' }, ...chain]
 }
 
 /** 右键目标对应的「落点目录」：文件行落到它自己的父目录，空白处落到 currentDir */

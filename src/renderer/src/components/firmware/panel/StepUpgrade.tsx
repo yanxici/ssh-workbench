@@ -4,7 +4,8 @@ import { Play, Timer, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import { ConfirmDialog } from '@/components/ui'
-import { expandFilePlaceholder, shellQuotePath, useFirmwareStore } from '@/stores/firmwareStore'
+import { shellQuote } from '@/lib/remotePath'
+import { expandFilePlaceholder, useFirmwareStore } from '@/stores/firmwareStore'
 import { StepCard } from './StepCard'
 
 /** ④ 执行升级：命令可编辑 + 常用模板 + 超时 + 实时输出与结果 */
@@ -40,7 +41,7 @@ export function StepUpgrade(): React.JSX.Element {
             const base = command.trim()
             useFirmwareStore
               .getState()
-              .setUpgradeCommand(base ? `${base} ${shellQuotePath(uploadedPath)}` : shellQuotePath(uploadedPath))
+              .setUpgradeCommand(base ? `${base} ${shellQuote(uploadedPath)}` : shellQuote(uploadedPath))
           }}
         >
           {t('panel.firmware.insertFilePath')}
@@ -50,7 +51,7 @@ export function StepUpgrade(): React.JSX.Element {
           disabled={!uploadedPath}
           onClick={() =>
             uploadedPath &&
-            useFirmwareStore.getState().setUpgradeCommand(`sysupgrade -n ${shellQuotePath(uploadedPath)}`)
+            useFirmwareStore.getState().setUpgradeCommand(`sysupgrade -n ${shellQuote(uploadedPath)}`)
           }
         >
           {t('panel.firmware.tplSysupgrade')}
@@ -59,7 +60,7 @@ export function StepUpgrade(): React.JSX.Element {
           className="btn h-6 px-2 text-2xs"
           disabled={!uploadedPath}
           onClick={() =>
-            uploadedPath && useFirmwareStore.getState().setUpgradeCommand(`fwupdate ${shellQuotePath(uploadedPath)}`)
+            uploadedPath && useFirmwareStore.getState().setUpgradeCommand(`fwupdate ${shellQuote(uploadedPath)}`)
           }
         >
           {t('panel.firmware.tplFwupdate')}

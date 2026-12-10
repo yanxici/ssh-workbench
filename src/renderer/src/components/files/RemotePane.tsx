@@ -17,6 +17,7 @@ import {
 import type { RemoteFile } from '@shared/types'
 import { busyPathKey, useSftpStore } from '@/stores/sftpStore'
 import { cn, formatBytes, formatTime, parseOctalMode, remoteDirname } from '@/lib/utils'
+import { filterByName, nextSelection } from '@/lib/fileList'
 import {
   ConfirmDialog,
   ContextMenu,
@@ -79,17 +80,8 @@ export function RemotePane(): React.JSX.Element {
   const selSet = useMemo(() => new Set(sel), [sel])
   /* 行级忙碌态：删除/改名/改权限在途，或文件正在被打开 */
   const busySet = useMemo(() => new Set(busyPaths), [busyPaths])
-  const visibleFiles = useMemo(() => {
-    const needle = filter.trim().toLowerCase()
-    if (!needle) return files
-    return files.filter((f) => f.name.toLowerCase().includes(needle))
-  }, [files, filter])
+  const visibleFiles = useMemo(() => filterByName(files, filter, (f) => f.name), [files, filter])
 
-  /*
-   * 渲染截断：5000 项的目录一次性铺开 DOM，光节点创建就够卡。
-   * 与 FileExplorer/SessionFileTree 用同一个上限口径（300），
-   * 超出部分给「还有 N 项」，用户主动点才全量渲染。
-   */
   /* 设计 token 灰度：为 true 时行使用 24px 固定行高 */
   const tokensOn = useTokenFlag('sftp')
 
@@ -114,11 +106,7 @@ export function RemotePane(): React.JSX.Element {
     overscan: 8
   })
   const clickRow = (path: string, e: MouseEvent): void => {
-    if (e.ctrlKey || e.metaKey) {
-      setSel(selSet.has(path) ? sel.filter((p) => p !== path) : [...sel, path])
-    } else {
-      setSel([path])
-    }
+    setSel(nextSelection(sel, path, e.ctrlKey || e.metaKey))
   }
 
   const menuItems = (path: string): MenuEntry[] => {

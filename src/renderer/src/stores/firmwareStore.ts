@@ -8,6 +8,7 @@ import type {
 import { tNow } from '@/i18n/core'
 import { call } from '@/lib/ipc'
 import { uid } from '@/lib/utils'
+import { shellQuote } from '@/lib/remotePath'
 import { pickSshSession, useSessionStore } from './sessionStore'
 import { useToastStore } from './toastStore'
 import { notifyTask } from '@/lib/taskNotify'
@@ -30,18 +31,14 @@ interface WaitState {
 
 let waitTimer: ReturnType<typeof setInterval> | null = null
 
-/** shell 单引号转义：路径里可能带空格，裸拼会被拆成多个参数 */
-export function shellQuotePath(p: string): string {
-  return "'" + p.replace(/'/g, "'\\''") + "'"
-}
-
 /**
  * 把命令里的 {{file}} 占位符替换成（已转义的）远端固件路径。
  * 没有占位符、或还没有上传路径时原样返回 —— 用户可能就写了完整命令。
+ * 转义统一走 lib/remotePath.shellQuote：路径里可能带空格或单引号，裸拼会被拆成多个参数。
  */
 export function expandFilePlaceholder(command: string, uploadedPath: string | null): string {
   if (!uploadedPath || !command.includes('{{file}}')) return command
-  return command.split('{{file}}').join(shellQuotePath(uploadedPath))
+  return command.split('{{file}}').join(shellQuote(uploadedPath))
 }
 
 interface FirmwareState {

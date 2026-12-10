@@ -15,6 +15,7 @@ import type { LocalFile } from '@shared/types'
 import { useSftpStore } from '@/stores/sftpStore'
 import { call } from '@/lib/ipc'
 import { cn, formatBytes, formatTime, localDirname } from '@/lib/utils'
+import { nextSelection } from '@/lib/fileList'
 import {
   ConfirmDialog,
   ContextMenu,
@@ -77,11 +78,7 @@ export function LocalPane(): React.JSX.Element {
   })
 
   const clickRow = (path: string, e: MouseEvent): void => {
-    if (e.ctrlKey || e.metaKey) {
-      setSel(selSet.has(path) ? sel.filter((p) => p !== path) : [...sel, path])
-    } else {
-      setSel([path])
-    }
+    setSel(nextSelection(sel, path, e.ctrlKey || e.metaKey))
   }
 
   const menuItems = (path: string): MenuEntry[] => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { tNow } from '@/i18n'
 import { invalidateDir, loadDirs, peekDir } from '@/lib/dirCache'
 import { requestDirs } from '@/lib/dirLoader'
+import { filterByName } from '@/lib/fileList'
 import { buildRows, PREFETCH_DIRS, type TreeNode } from './explorerHelpers'
 import type { DirState } from './useDirState'
 
@@ -273,12 +274,10 @@ export function useDirLoaders({
     [roots, subDirs, openDirs, dirErrors]
   )
 
-  const filteredRows = useMemo(() => {
-    if (!rows) return null
-    const needle = filter.trim().toLowerCase()
-    if (!needle) return rows
-    return rows.filter((row) => row.file.name.toLowerCase().includes(needle))
-  }, [rows, filter])
+  const filteredRows = useMemo(
+    () => (rows ? filterByName(rows, filter, (row) => row.file.name) : null),
+    [rows, filter]
+  )
 
   return { rows, filteredRows }
 }

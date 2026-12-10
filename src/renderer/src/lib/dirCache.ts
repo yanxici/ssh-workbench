@@ -1,7 +1,7 @@
 /**
  * 远端目录缓存（方案 A）。
  *
- * 问题：SessionFileTree 的 useEffect 依赖 [sessionId, path, version]，
+ * 问题：文件树按 [sessionId, path, version] 拉目录，
  * 折叠再展开、切走再切回来都会重新发一次 sftp.list。慢链路上每次几百毫秒，
  * 用户感知就是「点开要等一会」。
  *

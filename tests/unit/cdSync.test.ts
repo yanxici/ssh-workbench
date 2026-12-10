@@ -2,11 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import {
-  expandChain,
-  isUnsafeForTerminal,
-  shellQuote
-} from '@/components/files/sessionFileTree/treeHelpers'
+import { expandChain, isUnsafeForTerminal, shellQuote } from '@/lib/remotePath'
 import { afterAll, describe, expect, it } from 'vitest'
 
 const NASTY = [
