@@ -30,10 +30,12 @@ import { TerminalStatusOverlay } from './terminalView/TerminalStatusOverlay'
  */
 export function TerminalView({
   session,
-  active
+  active,
+  visible = active
 }: {
   session: SessionUi
   active: boolean
+  visible?: boolean
 }): React.JSX.Element {
   const sessionId = session.id
   const containerRef = useRef<HTMLDivElement>(null)
@@ -60,6 +62,7 @@ export function TerminalView({
   useTerminalSettings({
     sessionId,
     active,
+    visible,
     sessionStatus: session.status,
     termRef,
     webglRef,

@@ -9,10 +9,17 @@ import { isCanvasFontApplied } from '@/lib/canvasFont'
 import { hasOpenOverlay } from '@/lib/overlayKeys'
 import { fitAndSyncSize } from './fitSync'
 import type { MutableRef } from './types'
+import {
+  shouldDisposeWebGL,
+  shouldMountWebGL,
+  disposeWebGLSafely,
+  loadAndMountWebGL
+} from './webglLifecycle'
 
 interface TerminalSettingsOptions {
   sessionId: string
   active: boolean
+  visible: boolean
   sessionStatus: SessionUi['status']
   termRef: MutableRef<Terminal | null>
   webglRef: MutableRef<{ dispose(): void } | null>
@@ -27,6 +34,7 @@ interface TerminalSettingsOptions {
 export function useTerminalSettings({
   sessionId,
   active,
+  visible,
   sessionStatus,
   termRef,
   webglRef,
@@ -44,57 +52,41 @@ export function useTerminalSettings({
   const themeMode = useSettingsStore((s) => s.settings.theme)
   const colorTheme = useSettingsStore((s) => s.settings.colorTheme)
 
-  /* ---------- WebGL 按需动态加载 + 后台标签上下文释放 ---------- */
+  /* ---------- WebGL 按需动态加载 + 不可见标签上下文释放 ---------- */
   useEffect(() => {
     const term = termRef.current
     if (!term) return
-    if (!active || terminalRenderer === 'dom') {
-      if (webglRef.current) {
-        try {
-          webglRef.current.dispose()
-        } catch {
-          /* 已释放 */
-        }
-        webglRef.current = null
+
+    if (!visible || terminalRenderer === 'dom') {
+      if (shouldDisposeWebGL(visible, terminalRenderer, webglRef.current !== null)) {
+        disposeWebGLSafely(webglRef)
       }
       return
     }
     if (webglRef.current) return
-    if (!isCanvasFontApplied(terminalPrefs.fontFamily, terminalPrefs.fontSize)) {
+
+    const fontCheckPassed = isCanvasFontApplied(terminalPrefs.fontFamily, terminalPrefs.fontSize)
+    if (!fontCheckPassed) {
       console.info('[terminal] canvas font not applied, falling back to DOM renderer')
       return
     }
-    let cancelled = false
-    void import('@xterm/addon-webgl')
-      .then(({ WebglAddon }) => {
-        if (cancelled || termRef.current !== term) return
-        try {
-          const webgl = new WebglAddon()
-          webgl.onContextLoss(() => {
-            try {
-              webgl.dispose()
-            } catch {
-              /* 已释放 */
-            }
-            if (webglRef.current === webgl) webglRef.current = null
-          })
-          term.loadAddon(webgl)
-          webglRef.current = webgl
-          requestAnimationFrame(() => {
-            if (!cancelled && termRef.current === term) fitAndSyncSize(sessionId)
-          })
-        } catch {
-          /* 无 WebGL2 / 驱动限制：静默回落 DOM */
-        }
-      })
-      .catch(() => {
-        /* ignore */
-      })
-    return () => {
-      cancelled = true
+
+    if (
+      !shouldMountWebGL(visible, terminalRenderer, webglRef.current !== null, fontCheckPassed)
+    ) {
+      return
     }
+    return loadAndMountWebGL(term, webglRef, {
+      loader: () => import('@xterm/addon-webgl'),
+      isStillValid: () => termRef.current === term && webglRef.current === null,
+      onLoaded: () => {
+        requestAnimationFrame(() => {
+          if (termRef.current === term) fitAndSyncSize(sessionId)
+        })
+      }
+    })
   }, [
-    active,
+    visible,
     sessionId,
     terminalRenderer,
     terminalPrefs.fontFamily,

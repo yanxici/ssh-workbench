@@ -111,6 +111,7 @@ export function MainWorkspace({
     focused: boolean
     multi: boolean
     zoomed: boolean
+    isVisibleAndActive: boolean
   }[] = []
   let activeOwnerId: string | null = null
   let activeTree: PaneNode | null = null
@@ -135,16 +136,18 @@ export function MainWorkspace({
       // 会话已被关掉但树还没 reconcile：先留空，下一次 reconcile 会把它摘掉
       if (!byId.has(sessionId)) continue
       const isZoomTarget = zoomed && sessionId === zoomedId
+      const shown = !zoomed || isZoomTarget
       panes.push({
         sessionId,
         ownerId: s.id,
         paneIndex: Math.max(0, leaves.indexOf(sessionId)) + 1,
         rect: isZoomTarget ? { x: 0, y: 0, w: 100, h: 100 } : originalRect,
         visible,
-        shown: !zoomed || isZoomTarget,
+        shown,
         focused: sessionId === activeId,
         multi,
-        zoomed
+        zoomed,
+        isVisibleAndActive: visible && shown
       })
     }
   }
@@ -296,7 +299,11 @@ export function MainWorkspace({
                       */}
                     <div className="min-h-0 flex-1">
                       <Suspense fallback={<div className="h-full w-full bg-app" />}>
-                        <TerminalView session={s} active={p.focused} />
+                        <TerminalView
+                          session={s}
+                          active={p.focused}
+                          visible={p.isVisibleAndActive}
+                        />
                       </Suspense>
                     </div>
                   </div>

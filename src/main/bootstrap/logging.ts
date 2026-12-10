@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TerminalRenderer } from '@shared/types'
+import { ensureElectronCacheGuard } from './electronCacheGuard'
 
 export interface StartupPrefs {
   softwareRender: boolean
@@ -86,6 +87,20 @@ export function readStartupPrefsSync(): StartupPrefs {
 }
 
 export function applyPreReadyFlags(): StartupPrefs {
+  // 跨 Electron 主版本升级时需在 app.whenReady() 之前同步清掉旧渲染缓存，避免无窗口启动
+  try {
+    const cacheGuard = ensureElectronCacheGuard(app.getPath('userData'))
+    if (cacheGuard.removedDirs.length > 0) {
+      bootLog(
+        `electron cache guard cleaned (${cacheGuard.previousMajor ?? 'legacy'} -> ${cacheGuard.currentMajor ?? 'unknown'}):`,
+        cacheGuard.removedDirs.join(', ')
+      )
+    }
+  } catch (err) {
+    // 守卫容错：绝不阻断应用启动
+    console.warn('[main] electron cache guard unexpected error:', err)
+  }
+
   const startupPrefs = readStartupPrefsSync()
   const softwareRender = startupPrefs.softwareRender
   // 默认 DOM 渲染不拉起空转 GPU 进程（可省 ~50-90 MB 内存）；选择 WebGL 或自动且未强制软渲染时保留硬件加速
