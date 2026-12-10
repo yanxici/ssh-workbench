@@ -1,10 +1,9 @@
 import type * as React from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Check } from 'lucide-react'
 import { SERIAL_BAUD_PRESETS } from '@shared/serialBaud'
 import type { SessionUi } from '@/stores/sessionStore'
 import { useSessionStore } from '@/stores/sessionStore'
-import type { DomRef } from '@/lib/domRef'
 import { call } from '@/lib/ipc'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
@@ -13,7 +12,7 @@ import { Sep } from './statusMeta'
 export interface BaudMenu {
   baudOpen: boolean
   setBaudOpen: (next: boolean | ((v: boolean) => boolean)) => void
-  baudRef: DomRef<HTMLDivElement>
+  baudRef: RefObject<HTMLDivElement | null>
 }
 
 /**
@@ -79,7 +78,7 @@ export function SerialSegment({
 
   return (
     <>
-      <span className="rounded bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">
+      <span className="rounded-sm bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">
         SERIAL
       </span>
       {serialFrame && (

@@ -167,28 +167,35 @@ export function fail(err: unknown): void {
 export function applyProxy(proxyUrl?: string): void {
   const trimmed = (proxyUrl ?? '').trim()
   rt.currentProxyUrl = trimmed
-  try {
-    const ses = getUpdaterSession()
-    if (!trimmed) {
-      // 空值 = 跟随系统代理。显式 setProxy({mode:'system'}) 而不是不调用，
-      // 是因为用户可能刚从「用代理」切回「自动」，不重置会一直走旧的。
-      rt.proxyReady = ses.setProxy({ mode: 'system' }).catch((err) => {
+  if (!trimmed) {
+    // 空值 = 跟随系统代理。显式 setProxy({mode:'system'}) 而不是不调用，
+    // 是因为用户可能刚从「用代理」切回「自动」，不重置会一直走旧的。
+    rt.log('[updater] proxy: system')
+    rt.proxyReady = (async () => {
+      try {
+        const ses = getUpdaterSession()
+        await ses.setProxy({ mode: 'system' })
+      } catch (err) {
         rt.log('[updater] setProxy(system) failed:', errorMessage(err))
-      })
-      rt.log('[updater] proxy: system')
-      return
-    }
-    const safeUrl = redactUrl(trimmed)
-    rt.log('[updater] proxy:', safeUrl)
-    rt.proxyReady = ses
-      .setProxy({ mode: 'fixed_servers', proxyRules: trimmed, proxyBypassRules: '<local>' })
-      .catch((err) => {
-        rt.log('[updater] setProxy failed:', errorMessage(err))
-        setPhase('error', { error: `更新代理地址无效：${safeUrl}` })
-      })
-  } catch (err) {
-    rt.log('[updater] setProxy failed:', errorMessage(err))
+      }
+    })()
+    return
   }
+  const safeUrl = redactUrl(trimmed)
+  rt.log('[updater] proxy:', safeUrl)
+  rt.proxyReady = (async () => {
+    try {
+      const ses = getUpdaterSession()
+      await ses.setProxy({
+        mode: 'fixed_servers',
+        proxyRules: trimmed,
+        proxyBypassRules: '<local>'
+      })
+    } catch (err) {
+      rt.log('[updater] setProxy failed:', errorMessage(err))
+      setPhase('error', { error: `更新代理地址无效：${safeUrl}` })
+    }
+  })()
 }
 
 /**

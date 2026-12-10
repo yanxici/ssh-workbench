@@ -1,10 +1,10 @@
+import type * as React from 'react'
 import { useMemo, useRef } from 'react'
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
-import type { DomRef } from '@/lib/domRef'
 import { keepFocused, LIST_PAD, ROW_EST, rowKey, type MutRef, type TreeNode } from './explorerHelpers'
 
 export interface ExplorerVirtual {
-  scrollRef: DomRef<HTMLDivElement>
+  scrollRef: React.RefObject<HTMLDivElement | null>
   rowEls: MutRef<Map<string, HTMLElement>>
   focusKeyRef: MutRef<string | null>
   pendingFocusRef: MutRef<string | null>

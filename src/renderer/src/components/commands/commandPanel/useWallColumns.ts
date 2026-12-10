@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { wallColumns } from '@/lib/commandWall'
-import type { DomRef } from '@/lib/domRef'
 
 /**
  * 命令墙宽度 → 列数。
@@ -9,7 +8,7 @@ import type { DomRef } from '@/lib/domRef'
  * 窗口尺寸不变时它照样会变。首帧宽度为 0，wallColumns 回退 4 列，
  * 不会出现「先渲染窄列再跳宽」的闪动。
  */
-export function useWallColumns(): { wallRef: DomRef<HTMLDivElement>; cols: number } {
+export function useWallColumns(): { wallRef: RefObject<HTMLDivElement | null>; cols: number } {
   const wallRef = useRef<HTMLDivElement>(null)
   const [wallWidth, setWallWidth] = useState(0)
   useEffect(() => {

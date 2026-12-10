@@ -225,7 +225,7 @@ export function LocalPane(): React.JSX.Element {
                   }}
                   onContextMenu={(e) => openMenu(e, f.path)}
                   className={cn(
-                    'flex h-full cursor-default items-center gap-2 rounded px-2 text-xs',
+                    'flex h-full cursor-default items-center gap-2 rounded-sm px-2 text-xs',
                     selSet.has(f.path)
                       ? 'bg-accent/15 text-ink'
                       : 'text-ink-2 hover:bg-hover/60'

@@ -107,7 +107,7 @@ export function TransferProgressDock(): React.JSX.Element | null {
   return (
     <div
       className={cn(
-        'fixed bottom-[calc(var(--size-statusbar)+8px)] right-3 z-[35] animate-slide-up',
+        'fixed bottom-[calc(var(--size-statusbar)+8px)] right-3 z-35 animate-slide-up',
         collapsed ? 'w-[248px]' : 'w-[380px] max-w-[calc(100vw-24px)]'
       )}
     >

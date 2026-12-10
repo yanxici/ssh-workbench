@@ -128,7 +128,7 @@ export function UpdateBadge(): React.JSX.Element | null {
          * on-brand（品牌色之上的字色）落在这里会失去对比度。
          */
         className={cn(
-          'no-drag inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-2xs',
+          'no-drag inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-2xs',
           'text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink',
           panelOpen && 'bg-hover text-ink'
         )}
@@ -184,7 +184,7 @@ export function UpdateBadge(): React.JSX.Element | null {
             </div>
             <button
               type="button"
-              className="titlebar-btn !h-6 !w-6 text-ink-3 !hover:bg-hover !hover:text-ink"
+              className="titlebar-btn h-6! w-6! text-ink-3 hover:bg-hover! hover:text-ink!"
               title={t('common.ui.close')}
               aria-label={t('common.ui.close')}
               onClick={() => setPanelOpen(false)}
@@ -197,7 +197,7 @@ export function UpdateBadge(): React.JSX.Element | null {
             <div className="border-b border-edge-soft px-3 py-2.5">
               <div className="h-1.5 overflow-hidden rounded-full bg-raised">
                 <div
-                  className="h-full rounded-full bg-brand transition-[width] duration-200"
+                  className="h-full rounded-full bg-brand transition-[width] duration-150"
                   style={{ width: `${Math.max(1, Math.min(100, status.percent ?? 0))}%` }}
                 />
               </div>
@@ -215,7 +215,7 @@ export function UpdateBadge(): React.JSX.Element | null {
 
           {status.releaseNotes && (status.phase === 'available' || status.phase === 'downloaded') && (
             <div className="scroll-thin max-h-40 overflow-y-auto border-b border-edge-soft px-3 py-2">
-              <pre className="whitespace-pre-wrap break-words font-sans text-2xs leading-relaxed text-ink-2">
+              <pre className="whitespace-pre-wrap wrap-break-word font-sans text-2xs leading-relaxed text-ink-2">
                 {status.releaseNotes}
               </pre>
             </div>
@@ -226,7 +226,7 @@ export function UpdateBadge(): React.JSX.Element | null {
               <>
                 <button
                   type="button"
-                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity hover:opacity-90"
+                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity duration-150 hover:opacity-90"
                   onClick={() => void download()}
                 >
                   <Download size={12} className="shrink-0" />
@@ -234,7 +234,7 @@ export function UpdateBadge(): React.JSX.Element | null {
                 </button>
                 <button
                   type="button"
-                  className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded px-2 text-2xs text-ink-3 hover:bg-hover hover:text-ink"
+                  className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-sm px-2 text-2xs text-ink-3 hover:bg-hover hover:text-ink"
                   onClick={() => void later()}
                 >
                   {t('common.update.later')}
@@ -252,7 +252,7 @@ export function UpdateBadge(): React.JSX.Element | null {
               <>
                 <button
                   type="button"
-                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity hover:opacity-90"
+                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity duration-150 hover:opacity-90"
                   onClick={() => void install()}
                 >
                   <RotateCcw size={12} className="shrink-0" />
@@ -260,7 +260,7 @@ export function UpdateBadge(): React.JSX.Element | null {
                 </button>
                 <button
                   type="button"
-                  className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded px-2 text-2xs text-ink-3 hover:bg-hover hover:text-ink"
+                  className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-sm px-2 text-2xs text-ink-3 hover:bg-hover hover:text-ink"
                   onClick={() => void later()}
                 >
                   {t('common.update.later')}
@@ -272,7 +272,7 @@ export function UpdateBadge(): React.JSX.Element | null {
               <button
                 type="button"
                 disabled
-                className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded border border-edge px-2 text-2xs text-ink-3"
+                className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm border border-edge px-2 text-2xs text-ink-3"
               >
                 <Loader2 size={12} className="shrink-0 animate-spin" />
                 <span className="truncate">{t('common.update.pleaseWait')}</span>
@@ -282,7 +282,7 @@ export function UpdateBadge(): React.JSX.Element | null {
             <button
               type="button"
               className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-2xs text-ink-3',
+                'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-2 text-2xs text-ink-3',
                 'hover:bg-hover hover:text-ink'
               )}
               title={t('common.update.openRelease')}
@@ -292,7 +292,7 @@ export function UpdateBadge(): React.JSX.Element | null {
             </button>
             <button
               type="button"
-              className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-sm px-2 text-2xs text-ink-3 hover:bg-hover hover:text-ink"
+              className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-sm px-2 text-2xs text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
               title={t('common.update.recheck')}
               onClick={() => void check()}
             >

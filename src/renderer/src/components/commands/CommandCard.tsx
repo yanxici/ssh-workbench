@@ -185,7 +185,7 @@ export function CommandCard({
          * 交叉轴上子项宽度由内容决定，少了 width 基准 line-clamp 的 overflow 不参与收缩，
          * 长名字会把卡片撑出边界（旧实现踩过：129 张里 92 张中招）。
          */}
-        <span className="cmd-title-balance line-clamp-2 w-full min-w-0 break-words text-2xs font-medium leading-[1.3] text-ink">
+        <span className="cmd-title-balance line-clamp-2 w-full min-w-0 wrap-break-word text-2xs font-medium leading-[1.3] text-ink">
           <Highlight text={c.name} indices={hit?.nameIndices ?? []} />
         </span>
 
@@ -205,7 +205,7 @@ export function CommandCard({
             role="button"
             tabIndex={-1}
             className={cn(
-              'flex h-[16px] w-[16px] items-center justify-center rounded bg-app/85 text-ink-3 hover:text-warning',
+              'flex h-[16px] w-[16px] items-center justify-center rounded-sm bg-app/85 text-ink-3 hover:text-warning',
               pinned && 'text-warning'
             )}
             title={pinned ? t('cmd.card.unpin') : t('cmd.card.pin')}

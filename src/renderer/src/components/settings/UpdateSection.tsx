@@ -80,7 +80,7 @@ export function UpdateSection(): React.JSX.Element {
               <div className="mt-1.5 space-y-1">
                 <div className="h-1 overflow-hidden rounded-full bg-edge-soft">
                   <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-300"
+                    className="h-full rounded-full bg-accent transition-[width] duration-150"
                     style={{ width: `${Math.max(1, status?.percent ?? 0)}%` }}
                   />
                 </div>
@@ -98,7 +98,7 @@ export function UpdateSection(): React.JSX.Element {
               </div>
             )}
             {phase === 'available' && status?.releaseNotes && (
-              <div className="selectable scroll-thin mt-1 max-h-24 overflow-y-auto whitespace-pre-line break-words text-3xs leading-relaxed text-ink-3">
+              <div className="selectable scroll-thin mt-1 max-h-24 overflow-y-auto whitespace-pre-line wrap-break-word text-3xs leading-relaxed text-ink-3">
                 {status.releaseNotes}
               </div>
             )}

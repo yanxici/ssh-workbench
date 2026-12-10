@@ -39,5 +39,5 @@ export function DiffStatusChip({
     error: ['bg-danger/10 text-danger', t('panel.backup.chipReadFail')]
   } as const
   const [cls, label] = map[diff.status]
-  return <span className={cn('shrink-0 rounded px-1 py-px text-3xs', cls)}>{label}</span>
+  return <span className={cn('shrink-0 rounded-sm px-1 py-px text-3xs', cls)}>{label}</span>
 }

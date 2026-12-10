@@ -310,7 +310,7 @@ export function RemotePane(): React.JSX.Element {
                   openMenu(e, f.path)
                 }}
                 className={cn(
-                  'flex h-full cursor-default items-center gap-2 rounded px-2 text-xs',
+                  'flex h-full cursor-default items-center gap-2 rounded-sm px-2 text-xs',
                   tokensOn && 'file-row-token-inner',
                   selSet.has(f.path) ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60',
                   isBusy && 'opacity-60'

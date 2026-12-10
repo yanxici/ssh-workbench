@@ -76,6 +76,7 @@ export async function openSerial(
         .catch(() => {})
     }
     ctx.serialWaiting.delete(sessionId)
+    ctx.pendingSizes.delete(sessionId)
     ctx.emitStatus(record, 'connected')
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)

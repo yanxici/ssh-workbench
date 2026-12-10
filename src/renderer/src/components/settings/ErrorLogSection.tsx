@@ -139,9 +139,8 @@ export function ErrorLogSection(): React.JSX.Element {
           <FileDown size={12} />
         </button>
         {/*
-         * 诊断包：不依赖具体会话，连不上 / 闪退 / 更新失败都能导。
-         * 与「导出错误日志」的分工是这个多带了版本、系统、设置、启动日志。
-         */}
+          * 诊断包不依赖错误条数：即便没有报错，版本/设置/启动日志也是排障需要的现场，所以不禁用
+          */}
         <button
           className="btn-icon h-7 w-7"
           title={t('settings.ext.errorLog.exportBundleTitle')}
@@ -216,7 +215,7 @@ export function ErrorLogSection(): React.JSX.Element {
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-xs text-ink">{e.title}</span>
                     {e.count > 1 && (
-                      <span className="shrink-0 rounded bg-raised px-1 font-mono text-3xs text-ink-3">
+                      <span className="shrink-0 rounded-sm bg-raised px-1 font-mono text-3xs text-ink-3">
                         ×{e.count}
                       </span>
                     )}
@@ -227,7 +226,7 @@ export function ErrorLogSection(): React.JSX.Element {
                     {e.version && <span className="shrink-0">v{e.version}</span>}
                   </div>
                   {open && e.detail && (
-                    <pre className="selectable mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-app p-1.5 font-mono text-3xs text-ink-2">
+                    <pre className="selectable mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-app p-1.5 font-mono text-3xs text-ink-2">
                       {e.detail}
                     </pre>
                   )}

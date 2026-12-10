@@ -123,7 +123,7 @@ export function SyncBar({ ownerId, syncOn }: { ownerId: string; syncOn: boolean 
         onClick={() => toggleSync(ownerId)}
         title={syncOn ? t('workspace.sync.on') : t('workspace.sync.off')}
         className={cn(
-          'flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-2xs transition-colors duration-150',
+          'flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-150',
           syncOn
             ? 'border-warning/60 bg-warning/20 text-warning hover:bg-warning/30'
             : 'border-edge bg-raised text-ink-3 hover:text-ink-2'

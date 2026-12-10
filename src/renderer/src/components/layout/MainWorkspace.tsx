@@ -272,7 +272,7 @@ export function MainWorkspace({
                 >
                   <div
                     className={cn(
-                      'relative flex h-full w-full flex-col overflow-hidden rounded',
+                      'relative flex h-full w-full flex-col overflow-hidden rounded-sm',
                       // 焦点格描边：分屏之后「命令会落到哪一格」必须是看一眼就知道的
                       p.multi && p.focused && 'ring-1 ring-accent/45',
                       p.multi && !p.focused && 'ring-1 ring-edge/70'

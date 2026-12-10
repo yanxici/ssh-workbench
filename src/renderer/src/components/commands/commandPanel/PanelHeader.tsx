@@ -184,7 +184,7 @@ export function PanelFilters({
             <button
               key={s.scope.kind}
               className={cn(
-                'flex h-6 items-center gap-1 whitespace-nowrap rounded px-1.5 text-2xs transition-colors duration-150',
+                'flex h-6 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-2xs transition-colors duration-150',
                 on
                   ? 'bg-app font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)]'
                   : 'text-ink-3 hover:text-ink-2'

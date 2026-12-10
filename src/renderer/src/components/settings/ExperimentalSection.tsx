@@ -46,9 +46,6 @@ export function ExperimentalSection(): React.JSX.Element {
     void update({ experimental: { tokens: { ...tokens, [id]: on } } })
   }
   const anyOn = PANELS.some((p) => tokens[p.id] === true)
-  // 系统「减少动态效果」优先于应用开关（settingsStore.applyMotion 用同一判据）。
-  // 把生效状态摆到界面上，避免开关看着是开、界面却完全静止时被当成坏了。
-  const systemReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   return (
     <>
@@ -57,10 +54,7 @@ export function ExperimentalSection(): React.JSX.Element {
           <Toggle checked={tokens[p.id] === true} onChange={(on) => setOne(p.id, on)} />
         </Row>
       ))}
-      <Row
-        label={t('settings.ext.exp.motion')}
-        hint={`${t('settings.ext.exp.motionHint')}${systemReduced ? t('settings.ext.exp.motionSystemReduced') : ''}`}
-      >
+      <Row label={t('settings.ext.exp.motion')} hint={t('settings.ext.exp.motionHint')}>
         <Toggle
           checked={settings.experimental?.motion !== false}
           onChange={(on) => void update({ experimental: { ...settings.experimental, motion: on } })}

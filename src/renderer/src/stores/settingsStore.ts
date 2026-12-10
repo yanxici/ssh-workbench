@@ -29,7 +29,7 @@ const FALLBACK: AppSettings = {
   logTimestamp: true,
   dangerPatterns: ['rm -rf', 'mkfs', 'dd if=', 'shutdown', 'reboot', 'poweroff'],
   strictHostKey: true,
-  /* 与主进程 DEFAULT_SETTINGS 对齐：缺省全部关闭（旧视觉），终端用 DOM 渲染器；动效缺省开启 */
+  /* 与主进程 DEFAULT_SETTINGS 对齐：缺省全部关闭（旧视觉），终端用 DOM 渲染器 */
   experimental: { tokens: {}, terminalRenderer: 'dom', motion: true },
   connectionGroupCollapsed: {}
 }
@@ -83,19 +83,19 @@ function applyTheme(mode: ThemeMode, colorTheme: string | undefined): void {
   applyThemeVars(getThemeVariant(colorTheme, dark).vars)
 }
 
-/** 系统级「减少动态效果」偏好 */
+/**
+ * 动效总开关 → html 上的 .motion-off。
+ *
+ * 系统级 prefers-reduced-motion 也在这里折算，而不是另写一段 CSS 媒体查询：
+ * 关闭规则只有 index.css 里那一份 .motion-off 块，不会出现
+ * 「CSS 按系统偏好关了、JS 还在补帧」的两套规则漂移。
+ *
+ * 缺省视为开：只有明确关闭（设置里关，或系统要求减少动态效果）才挂类。
+ */
 function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-/**
- * 动效总开关 → html 上的 .motion-off。
- *
- * 两个输入（应用内开关、系统偏好）折算成同一个类，而不是两套规则：
- * 关动效只有一份 CSS（见 index.css 的 .motion-off），类在就全停。
- * 系统偏好优先：它说减少，就减少，不管设置里勾了什么 —— 那是无障碍诉求，
- * 不是审美偏好；反过来系统关掉后要能恢复，所以这里是「重算」而不是「只关」。
- */
 function applyMotion(enabled: boolean | undefined): void {
   const off = enabled === false || prefersReducedMotion()
   document.documentElement.classList.toggle('motion-off', off)
@@ -136,7 +136,10 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
         const current = useSettingsStore.getState().settings
         if (current.theme === 'system') applyTheme('system', current.colorTheme)
       })
-      // 系统偏好变化时重算（不是只关）：用户可能在系统里关掉「减少动态效果」，此时要恢复
+      /*
+       * 系统「减少动态效果」在运行中被切换时，也必须立刻跟上：
+       * 只在 load 时读一次的话，用户改完系统设置得重启应用才生效。
+       */
       window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => {
         applyMotion(useSettingsStore.getState().settings.experimental?.motion)
       })

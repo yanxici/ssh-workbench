@@ -120,7 +120,7 @@ export function Toggle({
        */}
       <span
         className={cn(
-          'absolute left-px top-px h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150',
+          'absolute left-px top-px h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150',
           checked ? 'translate-x-4' : 'translate-x-0'
         )}
       />

@@ -60,7 +60,7 @@ export function BackupDiffPane({
           <div
             key={i}
             className={cn(
-              'whitespace-pre-wrap break-words px-1',
+              'whitespace-pre-wrap wrap-break-word px-1',
               line.type === 'add' && 'bg-success/10 text-success',
               line.type === 'del' && 'bg-danger/10 text-danger',
               line.type === 'same' && 'text-ink-3'

@@ -31,7 +31,7 @@ export function TerminalStatusOverlay({ session }: { session: SessionUi }): Reac
   const { t } = useI18n()
   const sessionId = session.id
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-app/[0.88] p-4">
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-app/88 p-4">
       {session.status === 'connecting' && (
         <div className="flex items-center gap-2.5 rounded-lg border border-edge bg-panel px-5 py-3.5 text-xs text-ink-2 shadow-pop">
           <Loader2 size={15} className="animate-spin text-accent" />

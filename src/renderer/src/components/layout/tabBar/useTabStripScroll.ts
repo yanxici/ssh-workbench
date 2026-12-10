@@ -3,13 +3,13 @@ import {
   useEffect,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent
+  type MouseEvent as ReactMouseEvent,
+  type RefObject
 } from 'react'
-import type { DomRef } from '@/lib/domRef'
 import { MIN_THUMB } from './constants'
 
 export interface TabStripScroll {
-  stripRef: DomRef<HTMLDivElement>
+  stripRef: RefObject<HTMLDivElement | null>
   overflow: boolean
   trackW: number
   thumbW: number

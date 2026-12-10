@@ -216,9 +216,15 @@ export function registerConnectionIpc(): void {
   })
 
   handle(IPC.CONN_HAS_SECRET, (id: string) => hasSecret(id))
+  /*
+   * Electron 45 把 clipboard 的四个读写方法按 W3C Clipboard API 改成 Promise：
+   * readText() 现在返回 Promise<string>，不再是同步字符串（RFC 0019 的重构）。
+   * 所以这里必须 await —— 少一个 await 不是「写错了」，而是拿到一个 Promise 对象
+   * 送进 parseSshCommand，正则匹配永远失败，表现为「剪贴板识别按钮没反应」。
+   */
   handle(IPC.CONN_PARSE_SSH_CMD, async (text?: string) => {
-    // eslint-disable-next-line @typescript-eslint/await-thenable -- Electron 33 同步返回 string、45 返回 Promise；verify-clipboard 强制保留 await 护栏
-    const fromClip = typeof text === 'string' && text ? text : await clipboard.readText()
+    const fromClip =
+      typeof text === 'string' && text ? text : await clipboard.readText()
     return parseSshCommand(fromClip)
   })
 }

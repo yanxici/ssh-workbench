@@ -1,8 +1,634 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+@theme static {
+  --color-chrome: rgb(var(--c-chrome));
+  --color-app: rgb(var(--c-app));
+  --color-panel: rgb(var(--c-panel));
+  --color-raised: rgb(var(--c-raised));
+  --color-hover: rgb(var(--c-hover));
+  --color-edge: rgb(var(--c-edge));
+  --color-edge-soft: rgb(var(--c-edge-soft));
+  --color-ink: rgb(var(--c-ink));
+  --color-ink-2: rgb(var(--c-ink-2));
+  --color-ink-3: rgb(var(--c-ink-3));
+  --color-brand: rgb(var(--c-brand));
+  --color-on-brand: rgb(var(--c-on-brand));
+  --color-select: rgb(var(--c-select));
+  --color-accent: rgb(var(--c-accent));
+  --color-on-accent: rgb(var(--c-on-accent));
+  --color-success: rgb(var(--c-success));
+  --color-warning: rgb(var(--c-warning));
+  --color-danger: rgb(var(--c-danger));
+
+  --font-sans:
+    Inter, system-ui, -apple-system, Segoe UI, PingFang SC, Microsoft YaHei,
+    sans-serif;
+  --font-mono: JetBrains Mono, Fira Code, Consolas, monospace;
+
+  --text-3xs: 10px;
+  --text-3xs--line-height: 16px;
+  --text-2xs: 11px;
+  --text-2xs--line-height: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 15px;
+  --text-base--line-height: 24px;
+
+  --shadow-card: var(--shadow-card);
+  --shadow-pop: var(--shadow-pop);
+  --shadow-pop-lg: var(--shadow-pop-lg);
+  /* 卡片抬升投影：--shadow-pop 是浮层用的（24px 大模糊），
+     卡片 hover 只需「离桌面 1px」，单列一档，不改 pop 的语义 */
+  --shadow-lift: var(--shadow-lift);
+  --shadow-glow:
+    0 0 0 1px rgb(var(--c-accent) / 0.35),
+    0 0 18px -4px rgb(var(--c-accent) / 0.5);
+
+  --animate-fade-in: fade-in 0.15s ease-out;
+  --animate-fade-out: fade-out 0.12s ease-in forwards;
+  --animate-pop-in: pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-pop-out: pop-out 0.12s ease-in forwards;
+  --animate-slide-up: slide-up 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-slide-out: slide-out 0.14s ease-in forwards;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  --animate-flash-ok: flash-ok 0.6s ease-out;
+
+  /* ================= 设计 token（阶段 1） ================= */
+  /* 间距阶梯：4px 基准 5 档。取消 10px(2.5)/6px(1.5) 作为常用档 ——
+     审计显示这两档与 px-2/px-3 混用，是「各面板行高不一致」的直接来源。 */
+  --spacing-1: 4px;
+  --spacing-2: 8px;
+  --spacing-3: 12px;
+  --spacing-4: 16px;
+  --spacing-6: 24px;
+
+  /* 圆角阶梯：3 档 + full。取消 rounded-xl（审计中仅 1 处，收敛到 lg） */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  /* 动效：3 档时长 + 单条主缓动
+     （原 0.15/0.16/0.2s 三档贴脸，且 ease-out 与 cubic-bezier 混用） */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* 语义尺寸：只收敛「重复 >=3 次」的任意值（Q9=a） */
+  --size-rail: 248px;      /* 替代 4 处 w-[248px] */
+  --size-statusbar: 28px;  /* 替代 8 处 bottom-[28px]；与 .statusbar 同口径 */
+  --size-titlebar: 36px;   /* 替代 8 处 top-[36px]；与 .titlebar 的 h-9 对齐 */
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes fade-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+  @keyframes pop-out {
+    from {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+    to {
+      opacity: 0;
+      transform: scale(0.96) translateY(4px);
+    }
+  }
+  @keyframes slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes slide-out {
+    from {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+  @keyframes pulse-soft {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @keyframes flash-ok {
+    0% {
+      background-color: rgb(var(--c-success) / 0.25);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
+}
+
+/*
+  The default border color has changed to `currentcolor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+}
 
 /* ================================================================== *
+ *  组件类
+ * ================================================================== */
+
+@utility btn {
+  /* ---------- 按钮 ---------- */
+  /* active 补按下回弹：按钮没有按下反馈时，用户会怀疑点没点中。
+     只做 scale、不做位移 —— 全局按钮一屏几十个，位移会让整块界面都在抖。 */
+  @apply inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-edge
+      bg-raised px-2.5 text-xs font-medium text-ink-2
+      transition-[color,background-color,border-color,transform,scale] duration-150
+      hover:bg-hover hover:text-ink
+      active:scale-[0.97] active:duration-75
+      disabled:pointer-events-none disabled:opacity-45;
+}
+
+@utility btn-primary {
+  @apply border-transparent bg-accent text-on-accent hover:bg-accent/90 hover:text-on-accent;
+}
+
+@utility btn-danger {
+  @apply border-transparent bg-danger text-white hover:bg-danger/90 hover:text-white;
+}
+
+@utility btn-ghost {
+  @apply border-transparent bg-transparent hover:bg-hover;
+}
+
+@utility btn-icon {
+  @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-3
+      transition-[color,background-color,transform,scale] duration-150
+      hover:bg-hover hover:text-ink
+      active:scale-[0.94] active:duration-75
+      disabled:pointer-events-none disabled:opacity-45;
+}
+
+@utility input {
+  /* ---------- 表单 ---------- */
+  @apply h-7 w-full rounded-md border border-edge bg-app px-2 text-xs text-ink outline-hidden
+      transition-colors duration-150 placeholder:text-ink-3
+      focus:border-accent/70 focus:ring-2 focus:ring-accent/15;
+}
+
+@utility textarea {
+  @apply w-full resize-none rounded-md border border-edge bg-app px-2 py-1.5 text-xs text-ink
+      outline-hidden transition-colors duration-150 placeholder:text-ink-3
+      focus:border-accent/70 focus:ring-2 focus:ring-accent/15;
+}
+
+@utility field-label {
+  @apply mb-1 block text-2xs font-medium tracking-wide text-ink-3;
+}
+
+/* FieldRow：两个 Field 并排，标签行 / 控件行各自对齐（见 ui/index.tsx FieldRow） */
+.field-grid {
+  @apply grid grid-cols-2 gap-x-3;
+  grid-template-rows: auto auto;
+}
+
+.field-grid > .field {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  min-width: 0;
+}
+
+@utility menu {
+  /* ---------- 右键菜单 ---------- */
+  @apply fixed z-50 min-w-[168px] animate-pop-in overflow-hidden rounded-lg border border-edge
+      bg-panel p-1 shadow-pop;
+}
+
+@utility menu-item {
+  @apply flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs
+      text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink;
+}
+
+@utility menu-item-danger {
+  @apply text-danger/90 hover:bg-danger/10 hover:text-danger;
+}
+
+@utility menu-sep {
+  @apply my-1 h-px bg-edge-soft;
+}
+
+@utility modal-overlay {
+  /* ---------- 弹窗 ---------- */
+  /* 不用 backdrop-blur：Windows 上关掉浮层后合成器会残留缩放帧，整窗文字发虚，
+     而且 2px 模糊本身几乎看不出来。改用稍深的纯色遮罩，同时对 GPU 更友好。 */
+  @apply fixed inset-0 z-40 flex animate-fade-in items-start justify-center bg-black/55
+      p-4 pt-[12vh];
+}
+
+@utility modal {
+  @apply flex max-h-[76vh] w-full max-w-lg animate-pop-in flex-col overflow-hidden rounded-xl
+      border border-edge bg-panel shadow-pop;
+}
+
+@utility modal-overlay-exit {
+  @apply pointer-events-none animate-fade-out;
+}
+
+@utility modal-exit {
+  @apply animate-pop-out;
+}
+
+@utility modal-header {
+  @apply flex shrink-0 items-center justify-between border-b border-edge-soft px-4 py-3;
+}
+
+@utility modal-title {
+  @apply text-sm font-semibold text-ink;
+}
+
+@utility modal-body {
+  @apply min-h-0 flex-1 overflow-y-auto px-4 py-4;
+}
+
+@utility modal-footer {
+  @apply flex shrink-0 items-center justify-end gap-2 border-t border-edge-soft px-4 py-3;
+}
+
+@utility kbd {
+  /* ---------- 其他 ---------- */
+  /* 键帽：inline-flex 保证与文字基线对齐，also used by CommandCenter 的 Hint */
+  @apply inline-flex items-center justify-center rounded-sm border border-edge bg-raised px-1.5
+      py-0.5 font-mono text-3xs leading-none text-ink-2;
+}
+
+@utility badge {
+  @apply inline-flex items-center gap-1 rounded-full border border-edge bg-raised px-2 py-0.5
+      text-2xs text-ink-2;
+}
+
+@utility titlebar {
+  /* ---------- 外壳三段：标题栏 / 活动栏 / 状态栏 ---------- */
+
+  /*
+   * 标题栏：中性面板底 + 一条极细下边框（36px，与 --size-titlebar 同口径）。
+   *
+   * 品牌绿从「面」降级为「点」：只出现在 Logo 徽标、激活标签顶部的 2px 指示线、
+   * 活动栏激活条上。整条 44px 绿底在暗色主题下会跟画布打架，而且标签被
+   * 上下两条绿边夹成「三条色带」——这正是用户反馈「标签不满格」的来源之一。
+   * 中性底 + 单条指示线之后，标题栏与工作区属于同一套明度阶梯，
+   * 只有「当前在哪」用一个色点表示，符合仪表盘的克制表达。
+   */
+  @apply flex h-9 shrink-0 items-center border-b border-edge bg-chrome text-ink;
+}
+
+@utility titlebar-btn {
+  /* 标题栏图标按钮：中性描边感，悬停只叠一层 hover 底 —— 不做投影与位移 */
+  @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-3
+      transition-colors duration-150 hover:bg-hover hover:text-ink
+      disabled:pointer-events-none disabled:opacity-40;
+}
+
+@utility activity-item {
+  /* 活动栏条目：44px 窄轨，图标竖排。激活项 = 左侧 2px 品牌条 + 内嵌浮块 */
+  @apply relative flex h-11 w-full items-center justify-center text-ink-3
+      transition-colors duration-150 hover:text-ink;
+}
+
+@utility activity-item-active {
+  @apply text-ink;
+}
+
+@utility statusbar {
+  /* 状态栏：面板底 + 极细上边框（28px，与 --size-statusbar 同口径）。
+     数字一律等宽（tabular-nums），否则延迟/尺寸变化时整条状态栏会左右抖动。 */
+  @apply flex shrink-0 items-center gap-3 border-t border-edge bg-panel px-3 text-2xs
+      text-ink-3 tabular-nums;
+  height: var(--size-statusbar);
+}
+
+@utility seg-item {
+  /* 分段控件：选中只改底色，不做位移/缩放 */
+  @apply flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs text-ink-3
+      transition-colors duration-150 hover:bg-hover hover:text-ink-2;
+}
+
+@utility seg-item-active {
+  @apply bg-hover text-ink;
+}
+
+@utility panel-head {
+  /* ---------- 侧栏面板骨架 ---------- *
+   * 6 个侧栏面板（连接/文件/命令/历史/日志/隧道）原来各写各的头部：
+   * 有的是 p-2，有的 px-1.5 py-1，标题有的 13px 有的 12px，图标按钮有的
+   * h-7 有的 h-6。并排放时高度差 2~4px，切换面板会看到内容整体上下跳动。
+   * 这几条类把「头部 32px / 工具栏 32px / 行高一致」定死，改面板时直接复用。
+   */
+  @apply flex h-8 shrink-0 items-center gap-1 border-b border-edge px-2;
+}
+
+@utility panel-title {
+  @apply truncate text-xs font-semibold tracking-[-0.01em] text-ink;
+}
+
+@utility panel-count {
+  @apply shrink-0 rounded-full bg-chrome px-1.5 font-mono text-3xs leading-4 text-ink-3;
+}
+
+@utility panel-toolbar {
+  @apply flex shrink-0 items-center gap-1 border-b border-edge px-2 py-1.5;
+}
+
+@utility panel-body {
+  @apply scroll-thin min-h-0 flex-1 overflow-y-auto p-1;
+}
+
+@utility conn-row-cv {
+  /*
+   * 屏幕外行跳过渲染（等效虚拟滚动）。
+   *
+   * 连接可能有几千条，全部实例化会同时挂上几千个 DOM 节点与事件监听，
+   * 输入搜索时会明显掉帧。content-visibility: auto 让浏览器跳过视口外
+   * 子树的布局/绘制，滚到近处才补齐；contain-intrinsic-size 提供占位高度，
+   * 避免滚动条乱跳。
+   *
+   * 为什么不用 react-window：这里是「多个分组 + sticky 分组头 + 行高可变」
+   * 的结构，重写成扁平虚拟列表要拆掉分组语义，得不偿失。
+   *
+   * 为什么不只给连接列表用：文件树 / 双栏也有 300 行渲染上限（ROW_LIMIT=300
+   * 在 LocalPane / RemotePane / FileExplorer 各有一份），300 行仍全部在 DOM 里
+   * 全量布局，深目录滚动时是纯浪费。所以泛化成 .row-cv，按各自行高分别给
+   * contain-intrinsic-size —— 行高填错会让滚动条抖动，必须分开写。
+   */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
+}
+
+@utility file-row-cv {
+  /* 文件树：h-6 + text-xs，固定行高 24px（4px 栅格） */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
+}
+
+/*
+ * 列表密度：只放大连接行与文件行。
+ * compact 不写任何覆盖，保持所有既有行高；standard 才加高，避免影响单格终端。
+ */
+[data-density='standard'] .conn-row-cv,
+[data-density='standard'] .conn-row-token {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+[data-density='standard'] .file-row-cv,
+[data-density='standard'] .density-file-row {
+  height: 1.75rem;
+}
+
+/* 小配置文件轻量语法着色（仅 <2 MB，viewport 级装饰） */
+.cm-syn-comment {
+  color: rgb(var(--c-ink-3));
+  font-style: italic;
+}
+
+.cm-syn-string {
+  color: rgb(var(--c-success));
+}
+
+.cm-syn-number {
+  color: rgb(var(--c-warning));
+}
+
+.cm-syn-keyword {
+  color: rgb(var(--c-accent));
+  font-weight: 600;
+}
+
+@utility row {
+  /* 列表行：统一圆角、左右内距与 hover 色 */
+  @apply relative flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5
+      text-left transition-colors duration-150;
+}
+
+@utility row-hover {
+  @apply hover:bg-hover;
+}
+
+/* ---------------- 阶段 1：token 版行（受 flag 控制启用） ---------------- */
+/*
+ * 为什么新开 .row-token / .file-row-token 而不是直接改 .row：
+ *   flag 必须能「一键回到旧视觉」。改 .row 会让旧路径一起变；
+ *   两套并存、按 flag 选类名，才符合「可独立回滚」的硬约束。
+ *
+ * 行高从 py-1.5(6px) 收到 py-1(4px)：字 12px + 行高 16px + 上下各 4px = 24px 内容高，
+ * 加 2×2px 边框留白 = 28px 固定行。虚拟化（阶段 3）需要固定行高，这里一并定下来。
+ */
+/*
+ * 面板外壳与左轨宽度。
+ *
+ * 这两个 utility 收敛的是审计里「重复 >=3 次」的任意值：
+ *   bottom-[26px] top-[38px] 出现在 8 个面板的根节点（状态栏高 / 标题栏高）；
+ *   w-[248px] 出现在 3 个面板的左轨。
+ * 每处各写一份数字，改一处就会漏掉其余 —— 这正是不一致的来源。
+ */
+@utility panel-shell {
+  bottom: var(--size-statusbar);
+  top: var(--size-titlebar);
+}
+
+@utility rail-w {
+  width: var(--size-rail);
+}
+
+@utility row-token {
+  /* text-xs 必须显式写：不写会继承 body 的 15px/22px，实测行高 32px 而不是 24px */
+  @apply relative flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1 text-left text-xs;
+  transition: background-color var(--duration-fast) var(--ease-out-expo),
+    color var(--duration-fast) var(--ease-out-expo);
+}
+
+@utility file-row-token-inner {
+  /*
+   * 虚拟列表里的一行：外层是绝对定位的定位盒（高度由虚拟化给定），
+   * 内层负责实际排版。所以 .file-row-token 上那些 padding 不能再用 ——
+   * 高度已经由外层写死，内层只需填满并垂直居中。
+   */
+  transition: background-color var(--duration-fast) var(--ease-out-expo);
+}
+
+@utility conn-row-token {
+  /* 连接行：与 row-token 同一行高口径（py-1 → 28px）。
+     旧版是 py-1.5（+6px），是「切面板时列表高度跳」的来源之一。 */
+  transition: background-color var(--duration-fast) var(--ease-out-expo),
+    color var(--duration-fast) var(--ease-out-expo);
+}
+
+@utility file-row-token {
+  @apply flex cursor-default items-center gap-2 rounded-sm px-2 py-1 text-xs;
+  /*
+   * 不在这里加 content-visibility / contain-intrinsic-size。
+   *
+   * 实测：contain-intrinsic-size 的估高会**参与**实际布局而不是只在未渲染时顶替，
+   * 写 28 得到 36px、写 24 得到 32px，始终比 py-1+text-xs 的 24px 多 8px。
+   * 也就是说这两个属性一旦挂上去，「统一行高」就当场失效 —— 而这正是本阶段的目标。
+   *
+   * 旧类 .file-row-cv 之所以没出问题，是因为它本来就配 22px 估高 + py-[3px]（28px），
+   * 两者对不上也不明显。新 token 要求行高精确，估高就必须让位。
+   * 阶段 3 上真虚拟化（react-virtual）之后由 JS 控制行高，这个属性本来也不需要。
+   */
+}
+
+@utility row-active {
+  @apply bg-select;
+}
+
+/* ================================================================== *
+ *  工具类
+ * ================================================================== */
+
+@utility drag-region {
+  -webkit-app-region: drag;
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@utility tabs-scroll {
+  /*
+   * 标签条横向滚动容器：隐藏原生滚动条，改用自绘的 .tabs-scrollbar。
+   * 隐藏的原因不是审美 —— 原生横向条在 44px 标题栏里要吃掉 8px 高度，
+   * 标签就撑不满（满高约定会破）。自绘条用 absolute 悬浮，不占布局。
+   * 必须保留 overflow-x:auto：滚动能力本身要靠它，只是把「条」藏起来。
+   */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+@utility tabs-scrollbar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 5px;
+  background: transparent;
+  cursor: default;
+  z-index: 5;
+}
+
+@utility tabs-scrollbar-thumb {
+  /*
+   * 标签条已从品牌绿底搬到中性面板底，滑轨不能再跟 on-brand 走 ——
+   * on-brand 是「品牌色上的字色」，脱离品牌底之后它在暗色主题下会变成
+   * 深色半透明（几乎看不见）。统一用 ink-3：任何主题下它都在 panel 上
+   * 有足够对比度，并且语义就是「次要的界面元素」。
+   */
+  position: absolute;
+  top: 0;
+  height: 5px;
+  border-radius: 3px;
+  background: rgb(var(--c-ink-3) / 0.45);
+  cursor: grab;
+
+  &:hover {
+    background: rgb(var(--c-ink-3) / 0.7);
+  }
+
+  &:active {
+    background: rgb(var(--c-ink-3) / 0.85);
+    cursor: grabbing;
+  }
+}
+
+@utility dark {
+  /* 暗色主题里 ink-3 与 panel 的明度差更小，滑轨要压得更实一点才看得见 */
+  & .tabs-scrollbar-thumb {
+    background: rgb(var(--c-ink-3) / 0.55);
+  }
+
+  & .tabs-scrollbar-thumb:hover {
+    background: rgb(var(--c-ink-3) / 0.8);
+  }
+}
+
+@utility scroll-thin {
+  /* 细滚动条 */
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--c-edge)) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background: rgb(var(--c-edge));
+    background-clip: content-box;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--c-ink-3));
+    background-clip: content-box;
+  }
+}
+
+@layer utilities {
+  /* ================================================================== *
  *  主题变量 —— 兜底值。
  *  实际值由 settingsStore 从 theme/colorThemes.ts 写入 html 的内联样式
  *  （优先级更高），这里只保证「样式表加载完成 → 主题写入前」这一瞬间
@@ -12,111 +638,106 @@
  *  颜色全部以「R G B」三通道书写，配合 tailwind 的 <alpha-value>。
  * ================================================================== */
 
-:root {
-  --c-chrome: 252 252 252;
-  --c-app: 255 255 255;
-  --c-panel: 255 255 255;
-  --c-raised: 255 255 255;
-  --c-hover: 242 250 246;
-  --c-edge: 226 226 226;
-  --c-edge-soft: 240 240 240;
-  --c-ink: 0 0 0;
-  --c-ink-2: 24 24 24;
-  --c-ink-3: 92 92 92;
-  --c-brand: 4 120 87;
-  --c-on-brand: 255 255 255;
-  --c-select: 236 253 245;
-  --c-accent: 4 120 87;
-  --c-on-accent: 255 255 255;
-  --c-success: 5 150 105;
-  --c-warning: 180 83 9;
-  --c-danger: 220 38 38;
+  :root {
+    --c-chrome: 252 252 252;
+    --c-app: 255 255 255;
+    --c-panel: 255 255 255;
+    --c-raised: 255 255 255;
+    --c-hover: 242 250 246;
+    --c-edge: 226 226 226;
+    --c-edge-soft: 240 240 240;
+    --c-ink: 0 0 0;
+    --c-ink-2: 24 24 24;
+    --c-ink-3: 92 92 92;
+    --c-brand: 4 120 87;
+    --c-on-brand: 255 255 255;
+    --c-select: 236 253 245;
+    --c-accent: 4 120 87;
+    --c-on-accent: 255 255 255;
+    --c-success: 5 150 105;
+    --c-warning: 180 83 9;
+    --c-danger: 220 38 38;
 
-  /* 浮层投影：浅色主题下 45% 黑会糊成一团脏灰，压到 16% 才像「纸片浮起」。
-     暗色主题反过来需要更深的投影才有层次，所以投影也走变量。 */
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-pop: 0 8px 24px -8px rgb(0 0 0 / 0.14), 0 2px 6px -2px rgb(0 0 0 / 0.08);
-  --shadow-pop-lg: 0 16px 48px -12px rgb(0 0 0 / 0.18), 0 4px 10px -4px rgb(0 0 0 / 0.1);
-  /* 抬升投影：卡片悬停轻抬 1px 时用。比 --shadow-pop 更薄更近 ——
-     浮层是「弹出来盖住内容」，抬升只是「被指尖顶起」，投影重了就成了浮层。 */
-  --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -8px rgb(0 0 0 / 0.1);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+    --shadow-pop:
+      0 8px 24px -8px rgb(0 0 0 / 0.14), 0 2px 6px -2px rgb(0 0 0 / 0.08);
+    --shadow-pop-lg:
+      0 16px 48px -12px rgb(0 0 0 / 0.18),
+      0 4px 10px -4px rgb(0 0 0 / 0.1);
+    --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -8px rgb(0 0 0 / 0.1);
 
-  /* 设计 token（阶段 1）：动效时长 / 主缓动 / 语义尺寸。
-     面板外壳（panel-shell）、左轨（rail-w）与行 token 都消费这几个变量，
-     散落的 top-[38px] / bottom-[26px] / w-[248px] 收敛到这里，改一处即全局生效。 */
-  --duration-fast: 120ms;
-  --duration-base: 180ms;
-  --duration-slow: 240ms;
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --size-rail: 248px;
-  --size-statusbar: 28px;
-  --size-titlebar: 36px;
+    color-scheme: light;
+  }
 
-  color-scheme: light;
-}
+  /* 亮色：显式带 .light 时等同默认 */
+  .light {
+    --c-chrome: 252 252 252;
+    --c-app: 255 255 255;
+    --c-panel: 255 255 255;
+    --c-raised: 255 255 255;
+    --c-hover: 242 250 246;
+    --c-edge: 226 226 226;
+    --c-edge-soft: 240 240 240;
+    --c-ink: 0 0 0;
+    --c-ink-2: 24 24 24;
+    --c-ink-3: 92 92 92;
+    --c-brand: 4 120 87;
+    --c-on-brand: 255 255 255;
+    --c-select: 236 253 245;
+    --c-accent: 4 120 87;
+    --c-on-accent: 255 255 255;
+    --c-success: 5 150 105;
+    --c-warning: 180 83 9;
+    --c-danger: 220 38 38;
 
-/* 亮色：显式带 .light 时等同默认 */
-.light {
-  --c-chrome: 252 252 252;
-  --c-app: 255 255 255;
-  --c-panel: 255 255 255;
-  --c-raised: 255 255 255;
-  --c-hover: 242 250 246;
-  --c-edge: 226 226 226;
-  --c-edge-soft: 240 240 240;
-  --c-ink: 0 0 0;
-  --c-ink-2: 24 24 24;
-  --c-ink-3: 92 92 92;
-  --c-brand: 4 120 87;
-  --c-on-brand: 255 255 255;
-  --c-select: 236 253 245;
-  --c-accent: 4 120 87;
-  --c-on-accent: 255 255 255;
-  --c-success: 5 150 105;
-  --c-warning: 180 83 9;
-  --c-danger: 220 38 38;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+    --shadow-pop:
+      0 8px 24px -8px rgb(0 0 0 / 0.14), 0 2px 6px -2px rgb(0 0 0 / 0.08);
+    --shadow-pop-lg:
+      0 16px 48px -12px rgb(0 0 0 / 0.18),
+      0 4px 10px -4px rgb(0 0 0 / 0.1);
+    --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -8px rgb(0 0 0 / 0.1);
 
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-pop: 0 8px 24px -8px rgb(0 0 0 / 0.14), 0 2px 6px -2px rgb(0 0 0 / 0.08);
-  --shadow-pop-lg: 0 16px 48px -12px rgb(0 0 0 / 0.18), 0 4px 10px -4px rgb(0 0 0 / 0.1);
-  --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -8px rgb(0 0 0 / 0.1);
+    color-scheme: light;
+  }
 
-  color-scheme: light;
-}
-
-/* 暗色兜底：settingsStore 会同时给 html 挂 .dark，
+  /* 暗色兜底：settingsStore 会同时给 html 挂 .dark，
    这样「暗色」在样式表层面也是自洽的，不必依赖内联变量先落地。 */
-.dark {
-  --c-chrome: 6 6 6;
-  --c-app: 0 0 0;
-  --c-panel: 0 0 0;
-  --c-raised: 10 10 10;
-  --c-hover: 16 28 22;
-  --c-edge: 34 34 34;
-  --c-edge-soft: 24 24 24;
-  --c-ink: 255 255 255;
-  --c-ink-2: 224 224 224;
-  --c-ink-3: 148 148 148;
-  --c-brand: 46 211 154;
-  --c-on-brand: 0 0 0;
-  --c-select: 8 42 31;
-  --c-accent: 46 211 154;
-  --c-on-accent: 0 0 0;
-  --c-success: 46 211 154;
-  --c-warning: 245 185 66;
-  --c-danger: 248 113 113;
+  .dark {
+    --c-chrome: 6 6 6;
+    --c-app: 0 0 0;
+    --c-panel: 0 0 0;
+    --c-raised: 10 10 10;
+    --c-hover: 16 28 22;
+    --c-edge: 34 34 34;
+    --c-edge-soft: 24 24 24;
+    --c-ink: 255 255 255;
+    --c-ink-2: 224 224 224;
+    --c-ink-3: 148 148 148;
+    --c-brand: 46 211 154;
+    --c-on-brand: 0 0 0;
+    --c-select: 8 42 31;
+    --c-accent: 46 211 154;
+    --c-on-accent: 0 0 0;
+    --c-success: 46 211 154;
+    --c-warning: 250 204 21;
+    --c-danger: 248 113 113;
 
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.28);
-  --shadow-pop: 0 10px 38px -10px rgb(0 0 0 / 0.55), 0 10px 20px -15px rgb(0 0 0 / 0.4);
-  --shadow-pop-lg: 0 24px 64px -16px rgb(0 0 0 / 0.7), 0 8px 24px -12px rgb(0 0 0 / 0.5);
-  --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 20px -10px rgb(0 0 0 / 0.6);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.28);
+    --shadow-pop:
+      0 10px 38px -10px rgb(0 0 0 / 0.55), 0 10px 20px -15px rgb(0 0 0 / 0.4);
+    --shadow-pop-lg:
+      0 24px 64px -16px rgb(0 0 0 / 0.7), 0 8px 24px -12px rgb(0 0 0 / 0.5);
+    /* 暗色下投影几乎看不见（黑底上叠黑），抬升主要靠更深的边而不是投影 */
+    --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 20px -10px rgb(0 0 0 / 0.6);
 
-  color-scheme: dark;
-}
+    color-scheme: dark;
+  }
 
-/* ================================================================== *
+  /* ================================================================== *
  *  基础
  * ================================================================== */
+}
 
 @layer base {
   html,
@@ -163,405 +784,6 @@
 }
 
 /* ================================================================== *
- *  组件类
- * ================================================================== */
-
-@layer components {
-  /* ---------- 按钮 ---------- */
-  .btn {
-    @apply inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-edge
-      bg-raised px-2.5 text-xs font-medium text-ink-2
-      transition-[color,background-color,border-color,transform] duration-150
-      hover:bg-hover hover:text-ink
-      active:scale-[0.97]
-      disabled:pointer-events-none disabled:opacity-45;
-  }
-
-  .btn-primary {
-    @apply border-transparent bg-accent text-on-accent hover:bg-accent/90 hover:text-on-accent;
-  }
-
-  .btn-danger {
-    @apply border-transparent bg-danger text-white hover:bg-danger/90 hover:text-white;
-  }
-
-  .btn-ghost {
-    @apply border-transparent bg-transparent hover:bg-hover;
-  }
-
-  .btn-icon {
-    @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-3
-      transition-[color,background-color,transform] duration-150 hover:bg-hover hover:text-ink
-      active:scale-[0.94]
-      disabled:pointer-events-none disabled:opacity-45;
-  }
-
-  /* ---------- 表单 ---------- */
-  .input {
-    @apply h-7 w-full rounded-md border border-edge bg-app px-2 text-xs text-ink outline-none
-      transition-colors duration-150 placeholder:text-ink-3
-      focus:border-accent/70 focus:ring-2 focus:ring-accent/15;
-  }
-
-  .textarea {
-    @apply w-full resize-none rounded-md border border-edge bg-app px-2 py-1.5 text-xs text-ink
-      outline-none transition-colors duration-150 placeholder:text-ink-3
-      focus:border-accent/70 focus:ring-2 focus:ring-accent/15;
-  }
-
-  .field-label {
-    @apply mb-1 block text-2xs font-medium tracking-wide text-ink-3;
-  }
-
-  /* FieldRow：两个 Field 并排，标签行 / 控件行各自对齐（见 ui/index.tsx FieldRow） */
-  .field-grid {
-    @apply grid grid-cols-2 gap-x-3;
-    grid-template-rows: auto auto;
-  }
-
-  .field-grid > .field {
-    display: grid;
-    grid-row: span 2;
-    grid-template-rows: subgrid;
-    row-gap: 0;
-    min-width: 0;
-  }
-
-  /* ---------- 右键菜单 ---------- */
-  .menu {
-    @apply fixed z-50 min-w-[168px] animate-pop-in overflow-hidden rounded-lg border border-edge
-      bg-panel p-1 shadow-pop;
-  }
-
-  .menu-item {
-    @apply flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs
-      text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink;
-  }
-
-  .menu-item-danger {
-    @apply text-danger/90 hover:bg-danger/10 hover:text-danger;
-  }
-
-  .menu-sep {
-    @apply my-1 h-px bg-edge-soft;
-  }
-
-  /* ---------- 弹窗 ---------- */
-  /* 不用 backdrop-blur：Windows 上关掉浮层后合成器会残留缩放帧，整窗文字发虚，
-     而且 2px 模糊本身几乎看不出来。改用稍深的纯色遮罩，同时对 GPU 更友好。 */
-  .modal-overlay {
-    @apply fixed inset-0 z-40 flex animate-fade-in items-start justify-center bg-black/55
-      p-4 pt-[12vh];
-  }
-
-  .modal {
-    @apply flex max-h-[76vh] w-full max-w-lg animate-pop-in flex-col overflow-hidden rounded-xl
-      border border-edge bg-panel shadow-pop;
-  }
-
-  .modal-overlay-exit {
-    @apply pointer-events-none animate-fade-out;
-  }
-
-  .modal-exit {
-    @apply animate-pop-out;
-  }
-
-  .modal-header {
-    @apply flex shrink-0 items-center justify-between border-b border-edge-soft px-4 py-3;
-  }
-
-  .modal-title {
-    @apply text-sm font-semibold text-ink;
-  }
-
-  .modal-body {
-    @apply min-h-0 flex-1 overflow-y-auto px-4 py-4;
-  }
-
-  .modal-footer {
-    @apply flex shrink-0 items-center justify-end gap-2 border-t border-edge-soft px-4 py-3;
-  }
-
-  /* ---------- 其他 ---------- */
-  /* 键帽：inline-flex 保证与文字基线对齐，also used by CommandCenter 的 Hint */
-  .kbd {
-    @apply inline-flex items-center justify-center rounded border border-edge bg-raised px-1.5
-      py-0.5 font-mono text-3xs leading-none text-ink-2;
-  }
-
-  .badge {
-    @apply inline-flex items-center gap-1 rounded-full border border-edge bg-raised px-2 py-0.5
-      text-2xs text-ink-2;
-  }
-
-  /* ---------- 外壳三段：标题栏 / 活动栏 / 状态栏 ---------- */
-
-  /*
-   * 标题栏：中性面板底 + 一条极细下边框（36px，与 --size-titlebar 同口径）。
-   *
-   * 品牌绿从「面」降级为「点」：只出现在 Logo 徽标、激活标签顶部的 2px 指示线、
-   * 活动栏激活条上。中性底 + 单条指示线让标题栏与工作区处于同一套明度阶梯。
-   */
-  .titlebar {
-    @apply flex h-9 shrink-0 items-center border-b border-edge bg-chrome text-ink;
-  }
-
-  /* 标题栏图标按钮：中性描边感，悬停只叠一层 hover 底 —— 不做投影与位移 */
-  .titlebar-btn {
-    @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-3
-      transition-colors duration-150 hover:bg-hover hover:text-ink
-      disabled:pointer-events-none disabled:opacity-40;
-  }
-
-  /* 活动栏条目：44px 窄轨，图标竖排。激活项 = 左侧 2px 品牌条 + 内嵌浮块 */
-  .activity-item {
-    @apply relative flex h-11 w-full items-center justify-center text-ink-3
-      transition-colors duration-150 hover:text-ink;
-  }
-
-  .activity-item-active {
-    @apply text-ink;
-  }
-
-  /* 状态栏：面板底 + 极细上边框（28px，与 --size-statusbar 同口径）。
-     数字一律等宽（tabular-nums），否则延迟/尺寸变化时整条状态栏会左右抖动。 */
-  .statusbar {
-    @apply flex shrink-0 items-center gap-3 border-t border-edge bg-panel px-3 text-2xs
-      text-ink-3 tabular-nums;
-    height: var(--size-statusbar);
-  }
-
-  /* 分段控件：选中只改底色，不做位移/缩放 */
-  .seg-item {
-    @apply flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-ink-3
-      transition-colors duration-150 hover:bg-hover hover:text-ink-2;
-  }
-
-  .seg-item-active {
-    @apply bg-hover text-ink;
-  }
-
-  /* ---------- 侧栏面板骨架 ---------- *
-   * 6 个侧栏面板（连接/文件/命令/历史/日志/隧道）原来各写各的头部：
-   * 有的是 p-2，有的 px-1.5 py-1，标题有的 13px 有的 12px，图标按钮有的
-   * h-7 有的 h-6。并排放时高度差 2~4px，切换面板会看到内容整体上下跳动。
-   * 这几条类把「头部 32px / 工具栏 32px / 行高一致」定死，改面板时直接复用。
-   */
-  .panel-head {
-    @apply flex h-8 shrink-0 items-center gap-1 border-b border-edge px-2;
-  }
-
-  .panel-title {
-    @apply truncate text-xs font-semibold tracking-[-0.01em] text-ink;
-  }
-
-  .panel-count {
-    @apply shrink-0 rounded-full bg-chrome px-1.5 font-mono text-3xs leading-4 text-ink-3;
-  }
-
-  .panel-toolbar {
-    @apply flex shrink-0 items-center gap-1 border-b border-edge px-2 py-1.5;
-  }
-
-  .panel-body {
-    @apply scroll-thin min-h-0 flex-1 overflow-y-auto p-1;
-  }
-
-  /*
-   * 屏幕外行跳过渲染（等效虚拟滚动）。
-   *
-   * 连接可能有几千条，全部实例化会同时挂上几千个 DOM 节点与事件监听，
-   * 输入搜索时会明显掉帧。content-visibility: auto 让浏览器跳过视口外
-   * 子树的布局/绘制，滚到近处才补齐；contain-intrinsic-size 提供占位高度，
-   * 避免滚动条乱跳。
-   *
-   * 为什么不用 react-window：这里是「多个分组 + sticky 分组头 + 行高可变」
-   * 的结构，重写成扁平虚拟列表要拆掉分组语义，得不偿失。
-   *
-   * 为什么不只给连接列表用：文件树 / 双栏也有 300 行渲染上限（ROW_LIMIT=300
-   * 在 LocalPane / RemotePane / FileExplorer 各有一份），300 行仍全部在 DOM 里
-   * 全量布局，深目录滚动时是纯浪费。所以泛化成 .row-cv，按各自行高分别给
-   * contain-intrinsic-size —— 行高填错会让滚动条抖动，必须分开写。
-   */
-  .conn-row-cv {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 52px;
-  }
-
-  /* 文件树：h-6 + text-xs，固定行高 24px（4px 栅格） */
-  .file-row-cv {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 24px;
-  }
-
-  /* 列表行：统一圆角、左右内距与 hover 色 */
-  .row {
-    @apply relative flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5
-      text-left transition-colors duration-150;
-  }
-
-  .row-hover {
-    @apply hover:bg-hover;
-  }
-
-  .row-active {
-    @apply bg-select;
-  }
-}
-
-/* ================================================================== *
- *  工具类
- * ================================================================== */
-
-@layer utilities {
-  .drag-region {
-    -webkit-app-region: drag;
-  }
-
-  .no-drag {
-    -webkit-app-region: no-drag;
-  }
-
-  /*
-   * 标签条横向滚动容器：隐藏原生滚动条，改用自绘的 .tabs-scrollbar。
-   * 隐藏的原因不是审美 —— 原生横向条在 44px 标题栏里要吃掉 8px 高度，
-   * 标签就撑不满（满高约定会破）。自绘条用 absolute 悬浮，不占布局。
-   * 必须保留 overflow-x:auto：滚动能力本身要靠它，只是把「条」藏起来。
-   */
-  .tabs-scroll {
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
-
-  .tabs-scroll::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
-  .tabs-scrollbar {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    height: 5px;
-    background: transparent;
-    cursor: default;
-    z-index: 5;
-  }
-
-  /*
-   * 标签条已从品牌绿底搬到中性面板底，滑轨不能再跟 on-brand 走 ——
-   * 统一用 ink-3：任何主题下它都在 panel 上有足够对比度。
-   */
-  .tabs-scrollbar-thumb {
-    position: absolute;
-    top: 0;
-    height: 5px;
-    border-radius: 3px;
-    background: rgb(var(--c-ink-3) / 0.45);
-    cursor: grab;
-  }
-
-  .tabs-scrollbar-thumb:hover {
-    background: rgb(var(--c-ink-3) / 0.7);
-  }
-
-  .tabs-scrollbar-thumb:active {
-    background: rgb(var(--c-ink-3) / 0.85);
-    cursor: grabbing;
-  }
-
-  /* 暗色主题里 ink-3 与 panel 的明度差更小，滑轨要压得更实一点才看得见 */
-  .dark .tabs-scrollbar-thumb {
-    background: rgb(var(--c-ink-3) / 0.55);
-  }
-
-  .dark .tabs-scrollbar-thumb:hover {
-    background: rgb(var(--c-ink-3) / 0.8);
-  }
-
-  /* 细滚动条 */
-  .scroll-thin {
-    scrollbar-width: thin;
-    scrollbar-color: rgb(var(--c-edge)) transparent;
-  }
-
-  .scroll-thin::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  .scroll-thin::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .scroll-thin::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: 8px;
-    background: rgb(var(--c-edge));
-    background-clip: content-box;
-  }
-
-  .scroll-thin::-webkit-scrollbar-thumb:hover {
-    background: rgb(var(--c-ink-3));
-    background-clip: content-box;
-  }
-
-  /* ==================================================================
-   *  设计 token 行类（实验面板：硬上限 + 虚拟滚动）
-   *
-   *  row-token / file-row-token / conn-row-token 与旧的 .row 并存：
-   *  旧路径继续用 .row（改 .row 会让旧视觉一起变），新路径按实验 flag
-   *  选类名，两套独立、可单独回滚。
-   *
-   *  行高口径：字 12px + 行高 16px + 上下各 4px = 24px 内容高，
-   *  加边框/留白后约 28px 固定行 —— 虚拟化需要固定行高，这里一并定下来。
-   * ================================================================== */
-
-  .panel-shell {
-    /* bottom-[26px] top-[36px] 原散落在 8 个面板根节点：状态栏高 / 标题栏高 */
-    bottom: var(--size-statusbar);
-    top: var(--size-titlebar);
-  }
-
-  .rail-w {
-    /* 原 w-[248px] 散落在 3 个面板的左轨 */
-    width: var(--size-rail);
-  }
-
-  .row-token {
-    /* text-xs 必须显式写：不写会继承 body 的 15px/22px，实测行高 32px 而不是 24px */
-    @apply relative flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1 text-left text-xs;
-    transition:
-      background-color var(--duration-fast) var(--ease-out-expo),
-      color var(--duration-fast) var(--ease-out-expo);
-  }
-
-  .file-row-token {
-    @apply flex cursor-default items-center gap-2 rounded px-2 py-1 text-xs;
-  }
-
-  .file-row-token-inner {
-    /*
-     * 虚拟列表里的一行：外层是绝对定位的定位盒（高度由虚拟化给定），
-     * 内层负责实际排版 —— 高度已由外层写死，内层只需填满并垂直居中。
-     */
-    transition: background-color var(--duration-fast) var(--ease-out-expo);
-  }
-
-  .conn-row-token {
-    /* 连接行：与 row-token 同一行高口径（py-1 → 28px）。
-       旧版是 py-1.5（+6px），是「切面板时列表高度跳」的来源之一。 */
-    transition:
-      background-color var(--duration-fast) var(--ease-out-expo),
-      color var(--duration-fast) var(--ease-out-expo);
-  }
-}
-
-/* ================================================================== *
  *  动效
  *
  *  三条约束（踩过才知道）：
@@ -571,9 +793,6 @@
  *      那里只走颜色与透明度通道，不碰 transform / box-shadow。
  *   3. 全部走加性通道（opacity / transform / 颜色）：不改宽高与定位，
  *      不触发布局回流，也不跟虚拟滚动抢帧。
- *
- *  Tailwind 3 注记：按下缩放走的是 --tw-scale-* 合成的 transform，
- *  所以按钮的过渡列只列 transform，没有 v4 那个独立的 scale 属性。
  * ================================================================== */
 
 @keyframes wall-in {
@@ -656,10 +875,9 @@
   opacity: 1;
 }
 
-/* chevron：同一个图标旋转，替代两个图标互切 —— 互切没有中间态，看起来是跳变。
-   Tailwind 3 的 rotate-90 是 --tw-rotate 合成出来的 transform，所以过渡列写 transform。 */
+/* chevron：同一个图标旋转，替代两个图标互切 —— 互切没有中间态，看起来是跳变 */
 .chev-rot {
-  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: rotate 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* 活动栏 hover：只淡入底色（组件注释明令不改 box-shadow、不做缩放）。
@@ -710,38 +928,4 @@
 
 .xterm .xterm-viewport {
   background-color: transparent !important;
-}
-
-/*
- * 列表密度：只放大连接行与文件行。
- * compact 不写任何覆盖，保持所有既有行高；standard 才加高，避免影响单格终端。
- */
-[data-density='standard'] .conn-row-cv,
-[data-density='standard'] .conn-row-token {
-  padding-top: 0.5rem;
-  padding-bottom: 0.5rem;
-}
-
-[data-density='standard'] .file-row-cv,
-[data-density='standard'] .density-file-row {
-  height: 1.75rem;
-}
-
-/* 小配置文件轻量语法着色（仅 <2 MB，viewport 级装饰） */
-.cm-syn-comment {
-  color: rgb(var(--c-ink-3));
-  font-style: italic;
-}
-
-.cm-syn-string {
-  color: rgb(var(--c-success));
-}
-
-.cm-syn-number {
-  color: rgb(var(--c-warning));
-}
-
-.cm-syn-keyword {
-  color: rgb(var(--c-accent));
-  font-weight: 600;
 }

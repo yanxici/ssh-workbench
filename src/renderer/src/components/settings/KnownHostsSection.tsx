@@ -192,7 +192,7 @@ export function KnownHostsSection(): React.JSX.Element {
         </span>
       </div>
       {fpError && (
-        <div className="mb-2 selectable rounded border border-danger/30 bg-danger/5 px-2 py-1 text-2xs text-danger">
+        <div className="mb-2 selectable rounded-sm border border-danger/30 bg-danger/5 px-2 py-1 text-2xs text-danger">
           {fpError}
         </div>
       )}
@@ -270,7 +270,7 @@ export function KnownHostsSection(): React.JSX.Element {
               {fpUpdates.map((u) => (
                 <div
                   key={`${u.host}:${u.port}`}
-                  className="rounded border border-edge-soft bg-app/60 px-2 py-1.5"
+                  className="rounded-sm border border-edge-soft bg-app/60 px-2 py-1.5"
                 >
                   <div className="font-mono text-2xs text-ink-2">
                     {u.host}:{u.port}

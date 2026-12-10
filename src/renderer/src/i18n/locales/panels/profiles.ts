@@ -105,7 +105,7 @@ export const zhPanelsProfiles = {
   'panel.update.downloadError': '下载更新失败',
   'panel.update.installError': '启动安装失败',
   'panel.update.openReleaseError': '打开发布页失败',
-  'panel.update.openMirrorError': '打开镜像页失败',
+  'panel.update.openMirrorError': '打开国内镜像下载页失败',
   'panel.update.lessThanMin': '不到 1 分钟',
   'panel.update.approxMin': '约 {minutes} 分钟'
 } as const
@@ -216,7 +216,7 @@ export const enPanelsProfiles: Record<keyof typeof zhPanelsProfiles, string> = {
   'panel.update.downloadError': 'Failed to download update',
   'panel.update.installError': 'Failed to start installer',
   'panel.update.openReleaseError': 'Failed to open release page',
-  'panel.update.openMirrorError': 'Failed to open mirror page',
+  'panel.update.openMirrorError': 'Failed to open mirror download page',
   'panel.update.lessThanMin': 'Less than 1 min',
   'panel.update.approxMin': '~{minutes} min'
 }

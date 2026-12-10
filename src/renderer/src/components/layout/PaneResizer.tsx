@@ -126,7 +126,7 @@ export function PaneResizer({
       tabIndex={0}
       title={t('common.resizer.title', { pane: paneLabel })}
       className={cn(
-        'group/rz relative z-20 shrink-0 focus:outline-none',
+        'group/rz relative z-20 shrink-0 focus:outline-hidden',
         horizontal ? 'mx-[-3px] w-[6px] cursor-col-resize' : 'my-[-3px] h-[6px] cursor-row-resize'
       )}
       onPointerDown={beginDrag}

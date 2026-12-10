@@ -6,7 +6,7 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
     build: {
-      // 显式启用 esbuild 压缩以减小主进程产物体积与 V8 解析耗时
+      // electron-vite 5 默认 minify: false，显式启用 esbuild 压缩以减小产物体积与 V8 解析耗时
       minify: 'esbuild'
     },
     resolve: {
@@ -16,7 +16,7 @@ export default defineConfig({
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    // sandbox: true 下禁止外部 require（除 electron 外），移除 externalizeDepsPlugin 确保内联为单文件 CJS
     build: {
       minify: 'esbuild'
     },
@@ -28,9 +28,7 @@ export default defineConfig({
   },
   renderer: {
     build: {
-      minify: 'esbuild',
-      // 保留 CSS token 原始时长写法（120ms/180ms/240ms），避免 esbuild CSS 压缩改写为 .12s 触发 verify-design-tokens 字符串断言
-      cssMinify: false
+      minify: 'esbuild'
     },
     resolve: {
       alias: {

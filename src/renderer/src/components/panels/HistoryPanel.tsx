@@ -150,7 +150,7 @@ export function HistoryPanel(): React.JSX.Element {
               <span className="text-ink-3/50">·</span>
               <span className="truncate">{e.connectionName}</span>
               {e.source === 'snippet' && (
-                <span className="rounded-sm border border-accent/30 px-1 text-accent/80">
+                <span className="rounded-xs border border-accent/30 px-1 text-accent/80">
                   {t('panel.history.sourceSnippet')}
                 </span>
               )}

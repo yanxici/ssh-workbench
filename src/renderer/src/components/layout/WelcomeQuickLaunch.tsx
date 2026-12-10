@@ -160,7 +160,7 @@ export function WelcomeQuickLaunch({
           <input
             value={quickInput}
             placeholder={t('welcome.quickConnect.placeholder')}
-            className="h-7 min-w-0 flex-1 bg-transparent px-1 text-xs text-ink outline-none placeholder:text-ink-3"
+            className="h-7 min-w-0 flex-1 bg-transparent px-1 text-xs text-ink outline-hidden placeholder:text-ink-3"
             onChange={(e) => setQuickInput(e.target.value)}
             onKeyDown={(e) => {
               if (isImeComposing(e)) return
@@ -193,7 +193,7 @@ export function WelcomeQuickLaunch({
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-on-accent">
                 <Plus size={14} />
               </span>
-              <kbd className="rounded border border-accent/25 bg-app/80 px-1 py-px font-mono text-3xs text-accent">
+              <kbd className="rounded-sm border border-accent/25 bg-app/80 px-1 py-px font-mono text-3xs text-accent">
                 Ctrl+N
               </kbd>
             </div>
@@ -241,7 +241,7 @@ export function WelcomeQuickLaunch({
               <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
                 <Command size={14} />
               </span>
-              <kbd className="rounded border border-edge bg-app px-1 py-px font-mono text-3xs text-ink-3">
+              <kbd className="rounded-sm border border-edge bg-app px-1 py-px font-mono text-3xs text-ink-3">
                 Ctrl+K
               </kbd>
             </div>
@@ -334,19 +334,19 @@ export function WelcomeQuickLaunch({
         {/* Keyboard shortcut footer */}
         <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-edge-soft pt-3.5 text-2xs text-ink-3">
           <span className="flex items-center gap-1.5">
-            <kbd className="rounded border border-edge bg-panel px-1.5 py-px font-mono text-3xs text-ink-2">
+            <kbd className="rounded-sm border border-edge bg-panel px-1.5 py-px font-mono text-3xs text-ink-2">
               Ctrl+K
             </kbd>
             {t('welcome.shortcut.commandCenter')}
           </span>
           <span className="flex items-center gap-1.5">
-            <kbd className="rounded border border-edge bg-panel px-1.5 py-px font-mono text-3xs text-ink-2">
+            <kbd className="rounded-sm border border-edge bg-panel px-1.5 py-px font-mono text-3xs text-ink-2">
               Ctrl+Shift+Z
             </kbd>
             {t('welcome.shortcut.zen')}
           </span>
           <span className="flex items-center gap-1.5">
-            <kbd className="rounded border border-edge bg-panel px-1.5 py-px font-mono text-3xs text-ink-2">
+            <kbd className="rounded-sm border border-edge bg-panel px-1.5 py-px font-mono text-3xs text-ink-2">
               Ctrl+Alt+B
             </kbd>
             {t('welcome.shortcut.commandRail')}

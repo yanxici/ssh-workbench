@@ -111,7 +111,7 @@ export function SessionTab({
             if (e.key === 'Enter') rename.commitRename()
             if (e.key === 'Escape') rename.cancelRename()
           }}
-          className="h-5 min-w-0 flex-1 rounded border border-accent/60 bg-app px-1 text-xs text-ink outline-none"
+          className="h-5 min-w-0 flex-1 rounded-sm border border-accent/60 bg-app px-1 text-xs text-ink outline-hidden"
         />
       ) : (
         <span className="min-w-0 flex-1 truncate">{s.title}</span>
@@ -147,7 +147,7 @@ export function SessionTab({
         (s.status === 'disconnected' || s.status === 'error') && (
           <button
             className={cn(
-              'flex h-4 w-4 shrink-0 items-center justify-center rounded transition-colors duration-150',
+              'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-colors duration-150',
               isActive ? 'text-warning hover:bg-hover' : 'text-ink-3 hover:bg-hover hover:text-ink'
             )}
             title={t('common.tab.reconnect')}
@@ -164,7 +164,7 @@ export function SessionTab({
 
       <button
         className={cn(
-          'flex h-4 w-4 shrink-0 items-center justify-center rounded transition-[color,background-color,opacity] duration-150',
+          'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-150',
           isActive
             ? 'text-ink-3 hover:bg-hover hover:text-ink'
             : /*

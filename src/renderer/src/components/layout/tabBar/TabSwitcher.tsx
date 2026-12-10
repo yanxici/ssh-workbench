@@ -172,7 +172,7 @@ export function TabSwitcher({
         createPortal(
           <div
             ref={switchPanelRef}
-            className="fixed z-[70] w-72 rounded-md border border-edge bg-panel p-1.5 shadow-pop"
+            className="fixed z-70 w-72 rounded-md border border-edge bg-panel p-1.5 shadow-pop"
             style={{ top: switchPos.top, right: switchPos.right }}
           >
             <div className="flex h-7 items-center gap-1.5 rounded-sm border border-edge bg-app px-2">
@@ -181,7 +181,7 @@ export function TabSwitcher({
                 autoFocus
                 value={switchQuery}
                 placeholder={t('common.tab.filterPlaceholder')}
-                className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-3"
+                className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-hidden placeholder:text-ink-3"
                 onChange={(e) => setSwitchQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (isImeComposing(e)) return

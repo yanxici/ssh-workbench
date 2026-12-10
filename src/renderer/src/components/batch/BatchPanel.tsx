@@ -262,10 +262,10 @@ function CommandAndResults(): React.JSX.Element {
         <div className="flex shrink-0 items-center gap-2 border-b border-edge-soft px-3 py-1">
           <span className="text-2xs text-ink-3">{t('panel.batch.results')}</span>
           <span className="flex-1" />
-          <div className="flex items-center gap-0.5 rounded border border-edge bg-app p-0.5">
+          <div className="flex items-center gap-0.5 rounded-sm border border-edge bg-app p-0.5">
             <button
               className={cn(
-                'flex items-center gap-1 rounded px-2 py-0.5 text-2xs transition-colors',
+                'flex items-center gap-1 rounded-sm px-2 py-0.5 text-2xs transition-colors',
                 view === 'cards' ? 'bg-accent/15 text-accent' : 'text-ink-3 hover:text-ink-2'
               )}
               onClick={() => useBatchStore.getState().setView('cards')}
@@ -275,7 +275,7 @@ function CommandAndResults(): React.JSX.Element {
             </button>
             <button
               className={cn(
-                'flex items-center gap-1 rounded px-2 py-0.5 text-2xs transition-colors',
+                'flex items-center gap-1 rounded-sm px-2 py-0.5 text-2xs transition-colors',
                 view === 'columns' ? 'bg-accent/15 text-accent' : 'text-ink-3 hover:text-ink-2'
               )}
               onClick={() => useBatchStore.getState().setView('columns')}
@@ -410,7 +410,7 @@ function BatchResultCard({ sessionId }: { sessionId: string }): React.JSX.Elemen
       </div>
       {expanded && (
         <div className="border-t border-edge-soft">
-          <pre className="scroll-thin max-h-[320px] overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-2xs leading-relaxed text-ink-2">
+          <pre className="scroll-thin max-h-[320px] overflow-auto whitespace-pre-wrap wrap-break-word px-3 py-2 font-mono text-2xs leading-relaxed text-ink-2">
             {result
               ? result.stdout.trim() === ''
                 ? result.stderr.trim() === ''
@@ -420,7 +420,7 @@ function BatchResultCard({ sessionId }: { sessionId: string }): React.JSX.Elemen
               : ''}
           </pre>
           {result && result.stderr.trim() !== '' && (
-            <pre className="scroll-thin max-h-[140px] overflow-auto whitespace-pre-wrap break-words border-t border-danger/20 bg-danger/5 px-3 py-1.5 font-mono text-3xs leading-relaxed text-danger/90">
+            <pre className="scroll-thin max-h-[140px] overflow-auto whitespace-pre-wrap wrap-break-word border-t border-danger/20 bg-danger/5 px-3 py-1.5 font-mono text-3xs leading-relaxed text-danger/90">
               {result.stderr}
             </pre>
           )}
@@ -451,7 +451,7 @@ function BatchColumn({ sessionId }: { sessionId: string }): React.JSX.Element {
           {result ? `exit ${result.exitCode ?? '-'}` : t(statusKey(status))}
         </span>
       </div>
-      <pre className="scroll-thin max-h-[420px] min-h-[120px] flex-1 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-3xs leading-relaxed text-ink-2">
+      <pre className="scroll-thin max-h-[420px] min-h-[120px] flex-1 overflow-auto whitespace-pre-wrap wrap-break-word px-2.5 py-2 font-mono text-3xs leading-relaxed text-ink-2">
         {result
           ? result.stdout.trim() === ''
             ? result.stderr.trim() || t('panel.batch.noOutput')

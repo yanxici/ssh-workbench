@@ -175,7 +175,7 @@ export function TreeRow({
         data-row-index={index}
         data-path={file.path}
         className={cn(
-          'density-file-row flex cursor-default items-center gap-1.5 rounded-sm py-[2px] pr-1.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-accent/50',
+          'density-file-row flex cursor-default items-center gap-1.5 rounded-xs py-[2px] pr-1.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-accent/50',
           selected ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-hover/60',
           rowLocked && 'opacity-60'
         )}

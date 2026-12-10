@@ -337,7 +337,7 @@ export function StatusBar(): React.JSX.Element {
         <SerialSegment session={session} connected={connected} menu={baudMenu} />
       ) : session ? (
         <>
-          <span className="rounded bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">
+          <span className="rounded-sm bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">
             SSH
           </span>
           <Sep />

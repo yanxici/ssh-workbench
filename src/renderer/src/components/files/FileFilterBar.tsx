@@ -65,7 +65,7 @@ export function FileFilterBar({
         ref={inputRef}
         value={value}
         placeholder={t('files.ui.filterPlaceholder')}
-        className="h-6 min-w-0 flex-1 bg-transparent text-2xs text-ink outline-none placeholder:text-ink-3"
+        className="h-6 min-w-0 flex-1 bg-transparent text-2xs text-ink outline-hidden placeholder:text-ink-3"
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {

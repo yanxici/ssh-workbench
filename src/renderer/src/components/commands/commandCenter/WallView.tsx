@@ -118,7 +118,7 @@ export function WallView({
                     <span className="pointer-events-none absolute right-0 top-0 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
                       <button
                         className={cn(
-                          'flex h-5 w-5 items-center justify-center rounded text-ink-3 hover:text-warning',
+                          'flex h-5 w-5 items-center justify-center rounded-sm text-ink-3 hover:text-warning',
                           pinned && 'text-warning'
                         )}
                         title={pinned ? t('cmd.card.unpin') : t('cmd.card.pin')}

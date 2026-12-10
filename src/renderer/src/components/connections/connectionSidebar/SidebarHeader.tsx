@@ -92,7 +92,7 @@ export function SidebarHeader({ s }: { s: SidebarState }): React.JSX.Element {
             </span>
             <button
               type="button"
-              className="shrink-0 rounded border border-accent/35 bg-app/80 px-1.5 py-0.5 text-3xs font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent"
+              className="shrink-0 rounded-sm border border-accent/35 bg-app/80 px-1.5 py-0.5 text-3xs font-medium text-accent transition-colors hover:bg-accent hover:text-on-accent"
               onClick={() => s.setOnlyGroup(null)}
             >
               {t('conn.onlyGroup.showAll')}

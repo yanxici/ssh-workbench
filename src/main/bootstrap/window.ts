@@ -46,11 +46,13 @@ export function createWindow(startupPrefs: StartupPrefs): BrowserWindow {
      * （contextIsolation:false）—— 那时页面里的任意脚本都能直接调 window.api 背后的
      * 一切，而不只是走 preload 暴露的那几个方法。写死在这里，改它就必须改这行 diff。
      *
-     * sandbox:false 是既定决策（preload 需要 Node API），保持不变。
+     * 已启用 sandbox:true：preload 仅依赖 electron 的 contextBridge / ipcRenderer / webUtils，
+     * 产物由 electron.vite.config.ts 内联为单文件 CJS，满足 Electron 45 沙箱要求，
+     * 并由 scripts/verify-sandbox.cjs 守卫，防止误回退或引入非 electron 依赖。
      */
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }

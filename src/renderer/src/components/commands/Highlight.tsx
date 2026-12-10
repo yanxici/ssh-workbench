@@ -19,7 +19,7 @@ export function Highlight({
     if (!buf) return
     out.push(
       bufHit ? (
-        <mark key={out.length} className="rounded-sm bg-accent/25 text-ink">
+        <mark key={out.length} className="rounded-xs bg-accent/25 text-ink">
           {buf}
         </mark>
       ) : (

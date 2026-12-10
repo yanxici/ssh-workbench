@@ -82,7 +82,7 @@ export function GroupSection({
              * 吸顶条压到 20px：展开态原来占 26px，10 个分组就是 60px，
              * 等于白扔掉一行半卡片。名称和数量留在外面，其余 hover 才出。
              */
-            'sticky top-0 z-10 -mx-0.5 rounded bg-panel px-0.5 pb-px pt-px'
+            'sticky top-0 z-10 -mx-0.5 rounded-sm bg-panel px-0.5 pb-px pt-px'
         )}
         draggable={!searching}
         onDragStart={(e) => onGroupDragStart(e, group)}
@@ -97,7 +97,7 @@ export function GroupSection({
           />
         )}
         <button
-          className="flex min-w-0 flex-1 cursor-default items-center gap-1 rounded px-1 py-0 text-3xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          className="flex min-w-0 flex-1 cursor-default items-center gap-1 rounded-sm px-1 py-0 text-3xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
           onClick={() => onToggle(group)}
         >
           <ChevronRight

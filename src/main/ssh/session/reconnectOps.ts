@@ -53,6 +53,7 @@ export async function resumeSerialSessionsLocked(ctx: ReconnectContext): Promise
     if (!st) continue
     if (ctx.cancelled.delete(sessionId)) {
       ctx.serialWaiting.delete(sessionId)
+      ctx.pendingSizes.delete(sessionId)
       continue
     }
     ctx.getOnReconnect()?.({
@@ -65,6 +66,7 @@ export async function resumeSerialSessionsLocked(ctx: ReconnectContext): Promise
       await ctx.open(sessionId, st.connectionId, st.cols, st.rows, st.serialConfig)
       if (ctx.sessions.get(sessionId)?.status !== 'connected') continue
       ctx.serialWaiting.delete(sessionId)
+      ctx.pendingSizes.delete(sessionId)
       ctx.getOnReconnect()?.({
         sessionId,
         phase: 'restored',

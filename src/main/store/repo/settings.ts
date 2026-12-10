@@ -125,6 +125,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
    * 缺省值写在这里而不是渲染层 FALLBACK：主进程是 settings.json 的唯一写入方，
    * 两边各写一份必然漂移（阶段 0 审计里就有 FALLBACK 与 DEFAULT_SETTINGS 不一致的先例）。
    */
+  /*
+   * motion 是唯一的例外：动效不是「新视觉」，而是手感补齐 ——
+   * 关着的时候按钮按下去毫无反馈，用户会怀疑没点中。所以默认开，
+   * 想回到静止界面必须显式关掉（或系统开了「减少动态效果」）。
+   */
   experimental: { tokens: {}, terminalRenderer: 'dom', motion: true },
   commandPanelPosition: 'right',
   latencyProbe: true,
@@ -132,6 +137,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // 纯文本日志 + 时间戳默认都开：现场排查要的是能 grep、能与设备日志对表的那一份
   logPlainText: true,
   logTimestamp: true,
+  // 界面语言缺省中文：这个工具的主要使用场景是国内现场，默认英文是意外行为
+  language: 'zh-CN',
   // 默认保持既有紧凑行高，切到 standard 只影响连接行与文件行
   uiDensity: 'compact',
   dangerPatterns: [
@@ -165,7 +172,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoCheck: true,
     autoDownload: false,
     proxyUrl: '',
-    // 留空 = 自动通道（国内直连优先 Gitee 同源镜像，不通自动回退 GitHub / 公共加速站）
+    // 留空 = 官方 GitHub。国内用户可以在设置里填 ghfast.top 一类镜像前缀，
+    // 默认不预置：镜像域名会失效/换址，写死一个等于把默认更新链路绑在第三方身上。
     mirror: ''
   },
   /*

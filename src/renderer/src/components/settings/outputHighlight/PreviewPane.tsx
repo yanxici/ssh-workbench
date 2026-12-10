@@ -71,7 +71,7 @@ export function PreviewPane({ compiled }: { compiled: CompiledRule[] }): React.J
           {compiled.map((rule) => (
             <span
               key={rule.id}
-              className="rounded px-1.5 py-0.5 text-2xs"
+              className="rounded-sm px-1.5 py-0.5 text-2xs"
               style={{
                 backgroundColor: rule.background ?? 'transparent',
                 color: rule.foreground ?? undefined,

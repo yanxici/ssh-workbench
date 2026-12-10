@@ -19,7 +19,7 @@ export function SortChip({
   return (
     <button
       className={cn(
-        'flex h-5 items-center gap-1 whitespace-nowrap rounded px-1.5 text-2xs transition-colors',
+        'flex h-5 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-2xs transition-colors',
         active ? 'bg-accent/15 text-accent' : 'text-ink-3 hover:bg-hover hover:text-ink-2'
       )}
       onClick={onClick}

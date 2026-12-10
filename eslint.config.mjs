@@ -238,5 +238,28 @@ export default tseslint.config(
   {
     files: ['*.config.js', '*.config.mjs', 'eslint.config.mjs', 'postcss.config.js', 'tailwind.config.js'],
     languageOptions: { globals: { ...globals.node } }
+  },
+
+  /* ---------------- Vitest 单元测试与测试配置 ---------------- */
+  {
+    files: ['tests/**/*.test.ts', 'vitest.config.ts'],
+    extends: [
+      js.configs.recommended,
+      ...tseslint.configs.recommended
+    ],
+    languageOptions: {
+      globals: { ...globals.node }
+    },
+    rules: {
+      eqeqeq: ['error', 'always', { null: 'ignore' }],
+      'no-var': 'error',
+      'prefer-const': ['error', { destructuring: 'all' }],
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'no-irregular-whitespace': ['error', { skipComments: true, skipStrings: true }],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' }
+      ]
+    }
   }
 )

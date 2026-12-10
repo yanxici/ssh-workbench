@@ -59,7 +59,7 @@ function PlaceholderCard({
     <div className="flex items-center gap-2 rounded-lg border border-edge-soft bg-panel/60 px-3 py-2">
       <StatusIcon status={status} />
       <span className="text-xs text-ink-2">{name}</span>
-      <span className="rounded bg-raised px-1 py-px text-3xs text-ink-3">{group}</span>
+      <span className="rounded-sm bg-raised px-1 py-px text-3xs text-ink-3">{group}</span>
       <span className="flex-1" />
       <span className="text-2xs text-ink-3">
         {status === 'running' ? t('panel.diag.running') : t('panel.diag.pending')}
@@ -113,7 +113,7 @@ export function ResultCard({ result, defaultOpen = false }: { result: DiagSectio
       >
         <StatusIcon status={result.status} />
         <span className="text-xs font-medium text-ink">{result.name}</span>
-        <span className="rounded bg-raised px-1 py-px text-3xs text-ink-3">{result.group}</span>
+        <span className="rounded-sm bg-raised px-1 py-px text-3xs text-ink-3">{result.group}</span>
         <span className="flex-1" />
         <span className="font-mono text-3xs text-ink-3">
           {result.durationMs}ms · exit {result.exitCode ?? '-'}
@@ -135,11 +135,11 @@ export function ResultCard({ result, defaultOpen = false }: { result: DiagSectio
           <div className="border-b border-edge-soft bg-app px-3 py-1.5 font-mono text-3xs leading-relaxed text-accent/90">
             $ {result.command}
           </div>
-          <pre className="scroll-thin max-h-[380px] overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-2xs leading-relaxed text-ink-2">
+          <pre className="scroll-thin max-h-[380px] overflow-auto whitespace-pre-wrap wrap-break-word px-3 py-2 font-mono text-2xs leading-relaxed text-ink-2">
             {result.output.trim() === '' ? t('panel.diag.noOutput') : result.output}
           </pre>
           {result.error && result.error.trim() !== '' && (
-            <pre className="scroll-thin max-h-[160px] overflow-auto whitespace-pre-wrap break-words border-t border-danger/20 bg-danger/5 px-3 py-1.5 font-mono text-3xs leading-relaxed text-danger/90">
+            <pre className="scroll-thin max-h-[160px] overflow-auto whitespace-pre-wrap wrap-break-word border-t border-danger/20 bg-danger/5 px-3 py-1.5 font-mono text-3xs leading-relaxed text-danger/90">
               {result.error}
             </pre>
           )}

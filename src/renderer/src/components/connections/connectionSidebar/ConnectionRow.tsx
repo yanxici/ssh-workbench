@@ -45,7 +45,7 @@ export function ConnectionRow({
          * conn-hint：hover 时左侧淡入 2px 品牌条（样式见 index.css）。
          * 用伪元素绝对定位，不占布局 —— 列表是虚拟行，多 1px 就会溢出。
          */
-        'conn-hint focus-visible:bg-hover focus-visible:outline-none',
+        'conn-hint focus-visible:bg-hover focus-visible:outline-hidden',
         /*
          * 选中态刻意做得很轻：只留一层浅描边 + 左侧细色条。
          * 整块 bg-select 太抢眼，扫视列表时会被一块亮色一直牵着走，
@@ -144,7 +144,7 @@ export function ConnectionRow({
           <div className="flex items-center gap-1.5">
             <span className="truncate text-xs font-medium text-ink">{c.name}</span>
             {c.kind === 'serial' && (
-              <span className="shrink-0 rounded bg-chrome px-1 font-mono text-3xs leading-4 text-ink-3">
+              <span className="shrink-0 rounded-sm bg-chrome px-1 font-mono text-3xs leading-4 text-ink-3">
                 COM
               </span>
             )}
@@ -182,7 +182,7 @@ export function ConnectionRow({
               {c.tags.slice(0, 2).map((t) => (
                 <span
                   key={t}
-                  className="max-w-[76px] truncate rounded border border-edge-soft px-1 text-3xs leading-4 text-ink-3"
+                  className="max-w-[76px] truncate rounded-sm border border-edge-soft px-1 text-3xs leading-4 text-ink-3"
                 >
                   {t}
                 </span>

@@ -17,7 +17,7 @@ export function TreeLoadingRow({ depth }: { depth: number }): React.JSX.Element 
     <div style={{ paddingLeft: 10 + depth * 12 }}>
       {[0, 1, 2].map((i) => (
         <div key={i} className="flex items-center gap-1.5 py-0.5 pr-2">
-          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-sm bg-edge-soft" />
+          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-xs bg-edge-soft" />
           <span
             className="h-2 animate-pulse rounded-sm bg-edge-soft"
             style={{ width: 60 + i * 22, animationDelay: `${i * 120}ms` }}

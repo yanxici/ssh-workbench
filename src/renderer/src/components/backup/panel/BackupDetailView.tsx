@@ -95,7 +95,7 @@ export function BackupDetailView(): React.JSX.Element {
 
         <div className="mt-1.5 flex flex-wrap gap-1">
           {detail.paths.map((p) => (
-            <span key={p} className="rounded bg-raised px-1.5 py-px font-mono text-3xs text-ink-3">
+            <span key={p} className="rounded-sm bg-raised px-1.5 py-px font-mono text-3xs text-ink-3">
               {p}
             </span>
           ))}

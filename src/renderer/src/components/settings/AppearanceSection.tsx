@@ -58,11 +58,11 @@ export function ColorThemeGallery({
               style={{ background: `rgb(${variant.vars.app})` }}
             >
               <span
-                className="h-4 w-4 rounded-sm border border-edge-soft"
+                className="h-4 w-4 rounded-xs border border-edge-soft"
                 style={{ background: `rgb(${variant.vars.panel})` }}
               />
               <span
-                className="h-4 w-4 rounded-sm"
+                className="h-4 w-4 rounded-xs"
                 style={{ background: `rgb(${variant.vars.select})` }}
               />
               <span
@@ -70,7 +70,7 @@ export function ColorThemeGallery({
                 style={{ background: `rgb(${variant.vars.accent})` }}
               />
               <span
-                className="ml-auto h-3 w-6 rounded-sm"
+                className="ml-auto h-3 w-6 rounded-xs"
                 style={{ background: `rgb(${variant.vars.brand})` }}
               />
             </div>

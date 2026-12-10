@@ -114,7 +114,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }): React.JSX.El
             {groups.map((g) => (
               <label
                 key={g.group}
-                className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-ink-2 hover:bg-hover/60"
+                className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-xs text-ink-2 hover:bg-hover/60"
               >
                 <input
                   type="checkbox"

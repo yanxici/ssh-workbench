@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import type { DomRef } from '@/lib/domRef'
 import { call } from '@/lib/ipc'
 import { resolveDark, useSettingsStore } from '@/stores/settingsStore'
 import { getXtermTheme } from '@/theme/colorThemes'
@@ -9,7 +8,7 @@ import { PREFETCH_AHEAD, createCursor, totalEvents, type PlayerCursor } from './
 import { startLogLoad } from './indexedLoader'
 
 export interface LogPlayerState {
-  containerRef: DomRef<HTMLDivElement>
+  containerRef: RefObject<HTMLDivElement | null>
   ready: boolean
   error: string | null
   playing: boolean

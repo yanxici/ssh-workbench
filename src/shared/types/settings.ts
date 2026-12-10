@@ -69,24 +69,24 @@ export interface OutputHighlightPrefs {
   rules: HighlightRule[]
 }
 
-/**
- * 界面语言。新增语言时同步 src/renderer/src/i18n/index.ts 的 DICTS。
- *
- * 只覆盖**外壳文案**（设置面板、标题栏、对话框标题）；终端里的内容永远是
- * 远端程序的输出，与这里无关。缺省中文 —— 这个工具的主要使用场景是
- * 国内现场，默认英文才是意外行为。
- */
+/** 界面语言。新增语言时同步 src/renderer/src/i18n/index.ts 的 DICTS。 */
 export type UiLanguage = 'zh-CN' | 'en'
 
 /** 列表密度。compact 保持现有行高，standard 只放大侧栏连接行与文件行。 */
 export type UiDensity = 'compact' | 'standard'
 
 export interface AppSettings {
-  /** 界面语言，缺省 zh-CN */
-  language?: UiLanguage
   theme: ThemeMode
   /** 配色主题（缺省为 vscode，即浅色 VS Code 规范配色） */
   colorTheme?: ColorThemeId
+  /**
+   * 界面语言。
+   *
+   * 只覆盖**外壳文案**（设置面板、标题栏、对话框标题）。终端里的内容永远
+   * 是远端程序的输出，与这里无关。缺省中文 —— 这个工具的主要使用场景是
+   * 国内现场，默认英文才是意外行为。
+   */
+  language?: UiLanguage
   /** 界面列表密度（缺省 compact，保持现有口径） */
   uiDensity?: UiDensity
   terminal: TerminalPrefs
@@ -212,10 +212,11 @@ export interface ExperimentalFlags {
   /**
    * 界面动效总开关（缺省视为开）。
    *
-   * 为什么是一个总开关、而不是按面板拆：动效只有一套 CSS（index.css 的
-   * .motion-lift / .motion-in / .chev-rot），拆成面板级会变成「某几处还在动、
-   * 某几处不动」的拼贴感；而用户关它的动机通常是「机器卡」或「看着晃眼」，
-   * 那是全局判断，不是逐面板判断。系统级 prefers-reduced-motion 折算到同一个类上。
+   * 为什么是一个总开关而不是按面板拆：
+   *   拆细了没人会去逐个调，而每条 flag 都是长期维护成本（要覆盖、要写测试、要解释）。
+   *   真正需要「完全不动」的场景只有两类 —— 老机器/远程桌面（帧率）和晕动症（生理），
+   *   两者都是一刀切，不存在「卡片动、按钮不动」这种需求。
+   *   系统级 prefers-reduced-motion 由渲染层折算成同一个开关，不另设 flag。
    */
   motion?: boolean
   /**

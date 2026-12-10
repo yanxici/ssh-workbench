@@ -23,7 +23,7 @@ export function TerminalSearchBar({ search }: { search: TerminalSearch }): React
           if (e.key === 'Escape') search.close()
         }}
         placeholder={t('term.view.searchPlaceholder')}
-        className="h-6 w-44 selectable border-none bg-transparent text-xs text-ink outline-none placeholder:text-ink-3"
+        className="h-6 w-44 selectable border-none bg-transparent text-xs text-ink outline-hidden placeholder:text-ink-3"
       />
       <span className="min-w-[52px] text-center font-mono text-2xs text-ink-3">
         {search.count.count > 0

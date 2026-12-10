@@ -97,7 +97,7 @@ export function RecentConnections(): React.JSX.Element {
               <span className="min-w-0 flex-1 truncate font-mono text-2xs tabular-nums text-ink-3">
                 {connectionAddress(c)}
               </span>
-              <span className="shrink-0 rounded border border-edge-soft bg-app px-1.5 text-3xs leading-4 text-ink-3">
+              <span className="shrink-0 rounded-sm border border-edge-soft bg-app px-1.5 text-3xs leading-4 text-ink-3">
                 {c.kind === 'serial' ? t('welcome.typeSerial') : 'SSH'}
               </span>
               <span className="hidden w-12 shrink-0 text-right text-3xs tabular-nums text-ink-3/70 sm:inline">

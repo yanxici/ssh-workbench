@@ -158,11 +158,11 @@ export function CommandCenter({
     <>
       <div
         /*
-         * z-[35]：必须低于自家菜单(z-50)、确认框(z-[55])、输入弹窗(z-[57]) 和
+         * z-35：必须低于自家菜单(z-50)、确认框(z-55)、输入弹窗(z-57) 和
          * 命令编辑 Modal(z-40)，否则遮罩会把它们全压在底下 —— 右键菜单弹得出来
          * 却看不见，删除确认点不到。同时仍高于右侧面板层(z-30)。
          */
-        className="fixed inset-0 z-[35] flex animate-fade-in items-start justify-center bg-ink/45 p-4 pt-[9vh]"
+        className="fixed inset-0 z-35 flex animate-fade-in items-start justify-center bg-ink/45 p-4 pt-[9vh]"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) close()
         }}
@@ -175,7 +175,7 @@ export function CommandCenter({
             <Search size={14} className="shrink-0 text-ink-3" />
             <input
               ref={inputRef}
-              className="h-7 min-w-0 flex-1 selectable bg-transparent text-sm text-ink outline-none placeholder:text-ink-3"
+              className="h-7 min-w-0 flex-1 selectable bg-transparent text-sm text-ink outline-hidden placeholder:text-ink-3"
               placeholder={t('cmd.center.searchPlaceholder')}
               value={query}
               onChange={(e) => {

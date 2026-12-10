@@ -94,10 +94,4 @@ export const api = {
 
 export type WorkbenchApi = typeof api
 
-declare global {
-  interface Window {
-    api: WorkbenchApi
-  }
-}
-
 contextBridge.exposeInMainWorld('api', api)

@@ -137,7 +137,7 @@ export function GroupSection({
         <span className="font-mono font-normal text-ink-3/60">{items.length}</span>
         <span className="flex-1" />
         {onlyGroup === group ? (
-          <span className="shrink-0 rounded bg-accent/15 px-1 py-px text-3xs font-medium text-accent">
+          <span className="shrink-0 rounded-sm bg-accent/15 px-1 py-px text-3xs font-medium text-accent">
             {t('conn.onlyGroup.badge')}
           </span>
         ) : (

@@ -23,7 +23,7 @@ export function ExplorerBreadcrumbs({
           {i > 0 && <ChevronRight size={10} className="text-ink-3/50" />}
           <button
             className={cn(
-              'rounded px-1 py-0.5 font-mono text-2xs transition-colors duration-150 hover:bg-hover',
+              'rounded-sm px-1 py-0.5 font-mono text-2xs transition-colors duration-150 hover:bg-hover',
               i === crumbs.length - 1 ? 'text-ink' : 'text-ink-3'
             )}
             onClick={() => onGoto(c.path)}
@@ -59,7 +59,7 @@ export function ExplorerSpots({
           <button
             key={spot.labelKey}
             className={cn(
-              'flex w-full cursor-default items-center gap-2 rounded px-1.5 py-1 text-left text-xs transition-colors duration-150',
+              'flex w-full cursor-default items-center gap-2 rounded-sm px-1.5 py-1 text-left text-xs transition-colors duration-150',
               active ? 'bg-select text-ink' : 'text-ink-2 hover:bg-hover'
             )}
             onClick={() => onGoto(path)}
@@ -99,7 +99,7 @@ export function ExplorerFooter({
       </span>
       {currentDir && currentDir !== '/' && (
         <button
-          className="rounded px-1 py-0.5 transition-colors duration-150 hover:bg-hover hover:text-ink-2"
+          className="rounded-sm px-1 py-0.5 transition-colors duration-150 hover:bg-hover hover:text-ink-2"
           onClick={() => onGoto(remoteDirname(currentDir) || '/')}
         >
           {t('files.ui.parentShort')}

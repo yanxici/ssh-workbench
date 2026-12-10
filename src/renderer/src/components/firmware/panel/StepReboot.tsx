@@ -93,7 +93,7 @@ export function StepReboot(): React.JSX.Element {
       )}
 
       {bootLog && (
-        <pre className="scroll-thin mt-2 max-h-[300px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-edge bg-app px-2.5 py-2 font-mono text-3xs leading-relaxed text-ink-2">
+        <pre className="scroll-thin mt-2 max-h-[300px] overflow-auto whitespace-pre-wrap wrap-break-word rounded-md border border-edge bg-app px-2.5 py-2 font-mono text-3xs leading-relaxed text-ink-2">
           {bootLog}
         </pre>
       )}

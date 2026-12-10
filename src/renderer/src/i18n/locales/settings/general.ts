@@ -37,7 +37,7 @@ export const zhSettingsGeneral = {
   'section.privacy': '隐私与诊断',
   'section.privacy.hint': '零遥测 / 零崩溃上报 / 出站域名可查',
   'privacy.noTelemetry': '不含任何遥测与崩溃上报：没有统计 SDK，崩溃日志只写本地文件，不会上传。',
-  'privacy.egress': '应用只主动连接两类地址：更新源（Gitee 国内源 / GitHub 官方，或你在上面填的镜像）和你自己的 SSH 主机。',
+  'privacy.egress': '应用只主动连接两类地址：更新源（GitHub 或你在上面填的镜像）和你自己的 SSH 主机。',
   'privacy.verify': '可自查：scripts/verify-privacy.cjs 会静态扫描依赖与源码里的所有出站域名。',
   'terminal.copyOnSelect': '选中即复制',
   'terminal.copyOnSelect.hint': '鼠标拖选终端文字后自动写入剪贴板',
@@ -113,7 +113,7 @@ export const enSettingsGeneral: Record<keyof typeof zhSettingsGeneral, string> =
   'privacy.noTelemetry':
     'No telemetry and no crash upload. There is no analytics SDK; crash logs stay on disk.',
   'privacy.egress':
-    'The app only ever contacts the update feed (Gitee mirror / GitHub, or the mirror you set above) and your own SSH hosts.',
+    'The app only ever contacts the update feed (GitHub or the mirror you set above) and your own SSH hosts.',
   'privacy.verify':
     'Verify it yourself: scripts/verify-privacy.cjs statically scans dependencies and every URL in the source.',
   'terminal.copyOnSelect': 'Copy on select',

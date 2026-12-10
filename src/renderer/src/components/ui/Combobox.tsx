@@ -156,7 +156,7 @@ export function Combobox({
       {open && rect && (
         <div
           ref={listRef}
-          className="scroll-thin fixed z-[60] max-h-44 overflow-y-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
+          className="scroll-thin fixed z-60 max-h-44 overflow-y-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
           style={{ left: rect.left, top: rect.top, width: rect.width }}
         >
           {shown.length === 0 ? (
@@ -171,7 +171,7 @@ export function Combobox({
                 key={o}
                 type="button"
                 className={cn(
-                  'flex w-full cursor-default items-center gap-1.5 rounded px-2 py-1 text-left text-xs transition-colors',
+                  'flex w-full cursor-default items-center gap-1.5 rounded-sm px-2 py-1 text-left text-xs transition-colors',
                   i === active ? 'bg-hover text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink'
                 )}
                 onMouseEnter={() => setActive(i)}

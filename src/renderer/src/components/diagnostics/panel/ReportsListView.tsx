@@ -72,7 +72,7 @@ export function ReportsListView({ onBundle }: { onBundle: (id: string) => void }
                   <span className="font-mono">{formatBytes(r.size)}</span>
                   <span
                     className={cn(
-                      'rounded px-1 py-px',
+                      'rounded-sm px-1 py-px',
                       r.problemCount > 0 ? 'bg-danger/10 text-danger' : 'bg-success/10 text-success'
                     )}
                   >

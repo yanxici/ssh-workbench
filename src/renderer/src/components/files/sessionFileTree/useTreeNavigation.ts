@@ -1,12 +1,12 @@
+import type * as React from 'react'
 import { useCallback, useMemo, useRef } from 'react'
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
 import type { RemoteFile } from '@shared/types'
-import type { DomRef } from '@/lib/domRef'
 import { remoteDirname } from '@/lib/utils'
 import { keepFocused, LIST_PAD, ROW_EST, rowKey, type FlatRow } from './treeHelpers'
 
 export interface TreeNavigationState {
-  scrollRef: DomRef<HTMLDivElement>
+  scrollRef: React.RefObject<HTMLDivElement | null>
   virtualizer: Virtualizer<HTMLDivElement, Element>
   navigate: (idx: number, key: string) => void
   onFocusRow: (f: RemoteFile) => void

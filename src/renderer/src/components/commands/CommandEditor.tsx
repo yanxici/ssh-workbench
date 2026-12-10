@@ -221,7 +221,7 @@ export function CommandEditor({
                 title={ic}
                 onClick={() => setIcon(ic)}
                 className={cn(
-                  'flex h-6 w-6 items-center justify-center rounded border transition-colors',
+                  'flex h-6 w-6 items-center justify-center rounded-sm border transition-colors',
                   icon === ic
                     ? 'border-accent bg-accent/15 text-accent'
                     : 'border-edge-soft text-ink-3 hover:border-edge hover:text-ink'

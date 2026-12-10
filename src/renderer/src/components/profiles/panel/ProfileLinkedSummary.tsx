@@ -54,7 +54,7 @@ export function ProfileLinkedSummary({
                   </span>
                   <span
                     className={cn(
-                      'shrink-0 rounded px-1 py-px text-3xs',
+                      'shrink-0 rounded-sm px-1 py-px text-3xs',
                       r.problemCount > 0
                         ? 'bg-danger/10 text-danger'
                         : 'bg-success/10 text-success'

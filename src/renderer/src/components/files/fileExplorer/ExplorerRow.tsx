@@ -177,7 +177,7 @@ export function ExplorerRow({
       tabIndex={0}
       className={cn(
         'file-row-cv group flex h-6 cursor-default items-center gap-1 pr-2 text-xs transition-colors duration-150',
-        'focus-visible:bg-hover focus-visible:outline-none',
+        'focus-visible:bg-hover focus-visible:outline-hidden',
         isSel ? 'bg-select text-ink' : 'text-ink-2 hover:bg-hover',
         rowLocked && 'opacity-60'
       )}
@@ -215,7 +215,7 @@ export function ExplorerRow({
         </span>
       ) : isDir ? (
         <button
-          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-3 hover:text-ink"
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:text-ink"
           disabled={rowLocked}
           onClick={(e) => {
             e.stopPropagation()

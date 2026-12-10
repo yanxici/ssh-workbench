@@ -30,7 +30,7 @@ export function PanelSkeleton({ title }: { title?: string }): React.JSX.Element 
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div
               key={i}
-              className="h-6 shrink-0 rounded bg-raised"
+              className="h-6 shrink-0 rounded-sm bg-raised"
               style={{ opacity: 1 - i * 0.12 }}
             />
           ))}
