@@ -51,6 +51,8 @@ export interface SessionRecord {
   serialConfig?: SerialConfig
   /** 本地终端 Shell 快照，仅 kind='local' 时有值 */
   shell?: LocalShellInfo
+  /** 本地终端工作目录，仅 kind='local' 时有值 */
+  cwd?: string
   /** 输出合帧缓冲（已解码文本，原始字节单独暂存给 ZMODEM） */
   pendingText: string[]
   pendingRaw: Buffer[]
@@ -257,6 +259,7 @@ export function toSessionInfo(s: SessionRecord): SessionInfo {
     cols: s.cols,
     rows: s.rows,
     shell: s['shell'],
+    cwd: s['cwd'],
     baudRate: s.serialConfig?.baudRate
   }
 }

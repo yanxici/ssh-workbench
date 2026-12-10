@@ -115,7 +115,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     dropUploadMode: 'sftp',
     // 多行粘贴默认拦一下：终端里粘一段文本会逐行执行，误粘的代价很实在。
     // 单行内容从不弹（渲染层 pasteGuard 判定），所以常态使用无感。
-    confirmMultilinePaste: true
+    confirmMultilinePaste: true,
+    defaultShell: 'auto',
+    defaultCwd: ''
   },
   uiShellVersion: UI_SHELL_VERSION,
   /*

@@ -58,6 +58,11 @@ export interface SessionInfo {
   /** 本地终端 Shell 信息（仅 kind = 'local' 时有值） */
   shell?: LocalShellInfo
   /**
+   * 本地终端当前工作目录（仅 kind = 'local' 时有值）。
+   * 记录最终生效的 cwd，方便前端分屏沿用和右键打开目录。
+   */
+  cwd?: string
+  /**
    * 串口会话当前生效的波特率（SSH 会话无此字段）。
    *
    * 单独给一个字段而不是让渲染层从 target 里抠数字：target 是给人看的一整串

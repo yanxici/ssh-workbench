@@ -30,6 +30,17 @@ export interface TerminalPrefs {
   dropUploadMode?: 'sftp' | 'trzsz'
   /** 粘贴多行内容前弹确认框（单行从不弹）；undefined 视为开 */
   confirmMultilinePaste?: boolean
+  /**
+   * 本地终端默认 Shell。
+   * 'auto' 或已探测到的 Shell ID；'auto' 表示使用系统探测的第一个 Shell。
+   * 缺省视为 'auto'。
+   */
+  defaultShell?: string
+  /**
+   * 本地终端默认起始目录（绝对路径）。
+   * 留空则走系统家目录（os.homedir()）。
+   */
+  defaultCwd?: string
 }
 
 /**
