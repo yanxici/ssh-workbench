@@ -12,7 +12,7 @@ regex = "1"
 flate2 = "1"
 crc32fast = "1"
 walkdir = "2"
-similar = "2"
+# similar = "2"  # 已删除：仅被 diff.rs 使用，diff 已旁路
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 serialport = "4"

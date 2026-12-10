@@ -5,22 +5,6 @@
  * 所有调用点都走 native/index.ts 的纯 JS 回退。
  */
 
-export interface NativeDetectResult {
-  content: string
-  encoding: string
-}
-
-export interface NativeStreamEncoding {
-  encoding: string
-  /** 需要跳过的 BOM 字节数 */
-  bomLen: number
-}
-
-export interface NativeTextDecoderHandle {
-  write: (buf: Buffer) => string
-  end: () => string
-}
-
 export interface NativeGzipDecoderHandle {
   /** 返回本批新解出的明文；压缩流错误 / 超过上限时 reject */
   write: (buf: Buffer) => Promise<Buffer>
@@ -49,11 +33,6 @@ export interface NativeLogIndex {
   searchRegex: (pattern: string, caseSensitive: boolean, limit: number) => NativeSearchHits
   /** 立即释放 Rust 堆上的索引数据 */
   close: () => void
-}
-
-export interface NativeDiffLine {
-  type: string
-  text: string
 }
 
 export interface NativeZipEntry {
@@ -233,13 +212,7 @@ export interface NativeZmodemSessionHandle {
 }
 
 export interface NativeModule {
-  encodingDetect: (buf: Buffer) => NativeDetectResult
-  encodingEncode: (content: string, encoding: string) => Buffer
-  encodingStreamEncoding: (first: Buffer) => NativeStreamEncoding
-  TextDecoderHandle: new (encoding: string) => NativeTextDecoderHandle
   GzipDecoderHandle: new (maxOutputBytes: number) => NativeGzipDecoderHandle
-  lineDiff: (oldText: string, newText: string) => NativeDiffLine[]
-  lineDiffJson: (oldText: string, newText: string) => string
   LogIndex: new (data: Buffer) => NativeLogIndex
   searchLiteral: (
     text: string,

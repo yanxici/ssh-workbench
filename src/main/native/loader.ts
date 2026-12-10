@@ -61,16 +61,6 @@ export function nativeEnabled(): boolean {
   return process.env.PORTIX_NATIVE !== '0'
 }
 
-/**
- * 仅用于等价性验证的强制原生开关。
- *
- * 编码与行级 Diff 在同机 A/B 中慢于 V8，默认不再无条件走 Rust；
- * 保留 Rust 实现并用这个开关跑完整对拍，未来零拷贝流式架构可复用。
- */
-export function nativeForceAll(): boolean {
-  return process.env.PORTIX_NATIVE_FORCE_ALL === '1'
-}
-
 export function getNative(): NativeModule | null {
   if (!nativeEnabled() || failed) return null
   if (cached) return cached

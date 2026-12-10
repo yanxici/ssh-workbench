@@ -8,7 +8,7 @@ import {
   type StreamTextDecoder
 } from '../ssh/textEncoding'
 import { getNative } from './loader'
-import { experimentalNative, withExperimentalNative, withNative } from './bridge'
+import { withNative } from './bridge'
 import type { NativeGbPendingResult } from './types'
 
 export function gbPendingBytesNative(bytes: Buffer, begin: number): NativeGbPendingResult | null {
@@ -27,84 +27,47 @@ export function gbPendingBlockNative(states: Buffer, block: Buffer): NativeGbPen
   )
 }
 
-function normalizeEncoding(value: string): TextEncoding {
-  return value === 'gb18030' || value === 'utf-16le' || value === 'utf-16be'
-    ? value
-    : 'utf-8'
-}
-
 /* ------------------------------ encoding ------------------------------ */
 
+/**
+ * 编码检测（纯 JS）：Rust 实现已实测慢于 V8 且已完全旁路。
+ */
 export function detectTextEncoding(buf: Buffer): { content: string; encoding: TextEncoding } {
-  return withExperimentalNative(
-    (native) => {
-      const result = native.encodingDetect(buf)
-      return { content: result.content, encoding: normalizeEncoding(result.encoding) }
-    },
-    () => jsDetectTextEncoding(buf)
-  )
+  return jsDetectTextEncoding(buf)
 }
 
+/**
+ * 文本编码（纯 JS）：Rust 实现已实测慢于 V8 且已完全旁路。
+ */
 export function encodeText(content: string, encoding: TextEncoding): Buffer {
-  return withExperimentalNative(
-    (native) => native.encodingEncode(content, encoding),
-    () => jsEncodeText(content, encoding)
-  )
+  return jsEncodeText(content, encoding)
 }
 
+/**
+ * 创建流式解码器（纯 JS）：Rust 实现已实测慢于 V8 且已完全旁路。
+ */
 export function createStreamDecoder(encoding: TextEncoding): StreamTextDecoder {
-  const native = experimentalNative()
-  if (native) {
-    try {
-      const handle = new native.TextDecoderHandle(encoding)
-      return {
-        write: (buf) => handle.write(buf),
-        end: () => handle.end()
-      }
-    } catch {
-      /* 回退 */
-    }
-  }
   return jsCreateStreamDecoder(encoding)
 }
 
+/**
+ * 检测编码并创建流式解码器（纯 JS）：Rust 实现已实测慢于 V8 且已完全旁路。
+ */
 export function decodeStreamStart(first: Buffer): {
   encoding: TextEncoding
   decoder: StreamTextDecoder
   content: string
 } {
-  const native = experimentalNative()
-  if (native) {
-    try {
-      const meta = native.encodingStreamEncoding(first)
-      const encoding = normalizeEncoding(meta.encoding)
-      const handle = new native.TextDecoderHandle(encoding)
-      const decoder: StreamTextDecoder = {
-        write: (buf) => handle.write(buf),
-        end: () => handle.end()
-      }
-      return { encoding, decoder, content: decoder.write(first.subarray(meta.bomLen)) }
-    } catch (err) {
-      // 二进制文件的报错必须原样透出；编码/解码类异常才回退
-      if (err instanceof Error && err.message.includes('二进制')) throw err
-    }
-  }
   return jsDecodeStreamStart(first)
 }
 
 /* -------------------------------- diff -------------------------------- */
 
+/**
+ * 行级 Diff（纯 JS）：Rust 实现已实测慢于 V8 且已完全旁路。
+ */
 export function lineDiff(oldText: string, newText: string): DiffLine[] {
-  return withExperimentalNative(
-    (native) => {
-      /*
-       * 5 万行的逐个对象回传会让 napi 边界成为瓶颈；原生一次给 JSON，
-       * V8 的 JSON.parse 在这种形状上比 10 万次字符串编组更快。
-       */
-      return JSON.parse(native.lineDiffJson(oldText, newText)) as DiffLine[]
-    },
-    () => jsLineDiff(oldText, newText)
-  )
+  return jsLineDiff(oldText, newText)
 }
 
 /* ------------------------------ text search --------------------------- */
@@ -222,3 +185,4 @@ function jsMatchRules(
   }
   return Uint32Array.from(dedup.flat())
 }
+

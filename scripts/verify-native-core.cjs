@@ -1,14 +1,13 @@
 /**
  * Rust 核心与纯 JS 的等价性 + 同机 A/B 压测。
  *
- * 覆盖 Tier 1 / Tier 2 已接入的模块：编码探测与流式解码、行级 Diff、
+ * 覆盖 Tier 1 / Tier 2 已接入的模块：
  * 日志索引/搜索、ZIP、本地目录遍历、会话日志格式化、并发网段扫描，
  * 以及编辑器 LogIndex 缓存与异步搜索。
  *
  * 两个模式必须逐字段一致：
  *   PORTIX_NATIVE=1  .node 可加载（.node 缺失时自动回落）
  *   PORTIX_NATIVE=0  强制纯 JS
- *   PORTIX_NATIVE_FORCE_ALL=1  编码/Diff 也强制走 Rust（默认这些走 JS）
  *
  * 用法：
  *   npx tsc -p tsconfig.verify.json
@@ -63,10 +62,8 @@ function check(name, ok, detail = '') {
   }
 }
 
-function useNative(on, forceAll = false) {
+function useNative(on) {
   process.env.PORTIX_NATIVE = on ? '1' : '0'
-  if (forceAll) process.env.PORTIX_NATIVE_FORCE_ALL = '1'
-  else delete process.env.PORTIX_NATIVE_FORCE_ALL
   delete process.env.PORTIX_NATIVE_BIN
   N.resetNativeForTests()
 }
@@ -76,8 +73,9 @@ function eq(a, b) {
 }
 
 async function both(name, fn) {
-  // 编码 / Diff 默认路由已改为 JS，对拍时必须显式 FORCE_ALL 才覆盖 Rust。
-  useNative(true, true)
+  // 编码 / Diff 已改为纯 JS，不再需要 both() 对拍。
+  // 保留函数签名用于 gzip / 日志索引等仍需对拍的用例。
+  useNative(true)
   let native
   let js
   try {
@@ -93,73 +91,6 @@ async function both(name, fn) {
   }
   check(`${name}：Rust 与 JS 逐字段一致`, eq(native, js), JSON.stringify({ native, js }).slice(0, 600))
   return { native, js }
-}
-
-/* ------------------------------ encoding ------------------------------ */
-
-function gb18030(text) {
-  const iconv = require('iconv-lite')
-  return iconv.encode(text, 'gb18030')
-}
-
-async function encodingSuite() {
-  console.log('\n== 编码探测 / 编解码 ==')
-  const samples = [
-    ['空', Buffer.alloc(0)],
-    ['ASCII', Buffer.from('hello\n', 'utf8')],
-    ['中文 UTF-8', Buffer.from('中文日志\n', 'utf8')],
-    ['4KB+ 纯中文 GB18030', gb18030('中文日志'.repeat(1500))],
-    ['UTF-8 BOM', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('中文', 'utf8')])],
-    ['GB18030', gb18030('中文日志内容')],
-    ['UTF-16LE BOM', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('中文', 'utf16le')])],
-    ['UTF-16BE BOM', Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('中文', 'utf16le').swap16()])],
-    ['UTF-16BE 奇数尾巴', Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('ab', 'utf16le').swap16(), Buffer.from([0x41])])],
-    ['非法字节兜底', Buffer.from([0xff, 0xfe, 0x00, 0x41, 0x80])]
-  ]
-  for (const [name, buf] of samples) {
-    await both(`探测 ${name}`, () => N.detectTextEncoding(buf))
-  }
-
-  for (const encoding of ['utf-8', 'gb18030', 'utf-16le', 'utf-16be']) {
-    await both(`编码 ${encoding}`, () => N.encodeText('中文 line\n', encoding).toString('hex'))
-  }
-
-  const text = '中文GB18030日志，包含三个字节的汉字。'
-  const bytes = gb18030(text)
-  const split = Math.floor(bytes.length / 2)
-  await both('GB18030 流式解码（多字节字符切半）', () => {
-    const start = N.decodeStreamStart(bytes.subarray(0, split))
-    let out = start.content
-    for (let i = split; i < bytes.length; i += 1) out += start.decoder.write(bytes.subarray(i, i + 1))
-    out += start.decoder.end()
-    return { encoding: start.encoding, out }
-  })
-  // 1 字节首包对任何流式探测器都是「合法但仍不完整」的歧义输入，
-  // 只断言原生侧不会乱码；JS 回退在真实 256KB 首包下不会遇到这个切点。
-  useNative(true, true)
-  {
-    const start = N.decodeStreamStart(bytes.subarray(0, 1))
-    let out = start.content
-    for (let i = 1; i < bytes.length; i += 1) out += start.decoder.write(bytes.subarray(i, i + 1))
-    out += start.decoder.end()
-    check('Rust 1 字节首包仍能完整还原 GB18030', out === text, out.slice(0, 80))
-  }
-  await both('UTF-16LE 流式解码（奇偶切分）', () => {
-    const buf = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')])
-    const start = N.decodeStreamStart(buf.subarray(0, 3))
-    let out = start.content
-    for (let i = 3; i < buf.length; i += 2) out += start.decoder.write(buf.subarray(i, i + 2))
-    out += start.decoder.end()
-    return { encoding: start.encoding, out }
-  })
-  await both('二进制 NUL 明确报错', () => {
-  try {
-      N.decodeStreamStart(Buffer.from([1, 2, 0, 3]))
-      return 'no-error'
-    } catch (err) {
-      return err.message
-    }
-  })
 }
 
 /* ------------------------------ gzip stream --------------------------- */
@@ -216,8 +147,9 @@ async function gzipSuite() {
     handle.close()
   }
 
+  const iconv = require('iconv-lite')
   const utf8 = Buffer.from('2026-12-02 ERROR 中文日志，设备启动完成。\n'.repeat(20_000))
-  const gb = gb18030('中文日志，设备启动完成。\n'.repeat(20_000))
+  const gb = iconv.encode('中文日志，设备启动完成。\n'.repeat(20_000), 'gb18030')
   const cases = [
     ['UTF-8 / 1 字节分片', utf8, () => () => 1],
     ['UTF-8 / 7 字节分片', utf8, () => () => 7],
@@ -379,28 +311,6 @@ async function gzipSuite() {
     )
   }
   useNative(true)
-}
-
-/* -------------------------------- diff -------------------------------- */
-
-async function diffSuite() {
-  console.log('\n== 行级 Diff ==')
-  const cases = [
-    ['空', '', ''],
-    ['插入', 'a\nc', 'a\nb\nc'],
-    ['删除', 'a\nb\nc', 'a\nc'],
-    ['首尾修改', 'x\na\nb\ny', 'z\na\nb\nw'],
-    ['真实配置', "config interface lan\n\toption ipaddr '192.168.1.10'\n", "config interface lan\n\toption ipaddr '192.168.1.20'\n\toption gateway '192.168.1.1'\n"],
-    ['3000 行全不同', Array.from({ length: 3000 }, (_, i) => `old-${i}`).join('\n'), Array.from({ length: 3000 }, (_, i) => `new-${i}`).join('\n')]
-  ]
-  for (const [name, a, b] of cases) {
-    await both(`Diff ${name}`, () => N.lineDiff(a, b))
-  }
-  useNative(true, false)
-  check('默认编码路由走 JS（避免 32MB 场景倒退）', N.nativeRoute() === 'js', N.nativeRoute())
-  useNative(true, true)
-  check('FORCE_ALL 编码路由走 Rust', N.nativeRoute() === 'native', N.nativeRoute())
-  useNative(true, false)
 }
 
 /* ------------------------------ log index ----------------------------- */
@@ -1894,17 +1804,18 @@ function corruptFallbackSuite() {
   const script = `
     process.env.PORTIX_NATIVE_BIN = ${JSON.stringify(path.join(os.tmpdir(), 'portix-missing.node'))}
     const m = require(${JSON.stringify(INDEX)})
-    const detected = m.detectTextEncoding(Buffer.from('fallback-ok'))
-    process.stdout.write(JSON.stringify({ content: detected.content, status: m.nativeStatus() }))
+    const index = m.createLogIndex(Buffer.from('fallback-ok'))
+    const hits = index.searchLiteral('ok', true, 10)
+    process.stdout.write(JSON.stringify({ found: hits.positions.length > 0, status: m.nativeStatus() }))
   `
   const out = execFileSync(process.execPath, ['-e', script], {
     cwd: ROOT,
-    env: { ...process.env, PORTIX_NATIVE: '1', PORTIX_NATIVE_FORCE_ALL: '1' },
+    env: { ...process.env, PORTIX_NATIVE: '1' },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe']
   })
   const parsed = JSON.parse(out)
-  check('损坏 .node 时仍返回正确内容', parsed.content === 'fallback-ok', out)
+  check('损坏 .node 时仍返回正确内容', parsed.found === true, out)
   check('状态明确标记 loaded=false', parsed.status.loaded === false, out)
 }
 
@@ -1930,11 +1841,11 @@ async function benchSuite() {
   console.log('\n== A/B 压测 ==')
   const rows = []
   const runOne = (label, fn) => {
-    useNative(false, false)
+    useNative(false)
     const beforeJs = mem()
     const js = time(fn)
     const afterJs = mem()
-    useNative(true, true)
+    useNative(true)
     const beforeRust = mem()
     const rust = time(fn)
     const afterRust = mem()
@@ -1946,30 +1857,6 @@ async function benchSuite() {
       rustMem: Math.max(0, afterRust.rss - beforeRust.rss)
     })
   }
-
-  // 32MB GB18030 流式解码
-  const chunkText = '中文日志，设备启动完成。'
-  const chunk = gb18030(chunkText)
-  const target = 32 * 1024 * 1024
-  const bigGb = Buffer.alloc(target)
-  for (let offset = 0; offset < target; offset += chunk.length) {
-    chunk.copy(bigGb, offset, 0, Math.min(chunk.length, target - offset))
-  }
-  runOne('32MB GB18030 流式解码', () => {
-    const start = N.decodeStreamStart(bigGb.subarray(0, 64 * 1024))
-    let out = start.content
-    for (let offset = 64 * 1024; offset < bigGb.length; offset += 64 * 1024) {
-      out += start.decoder.write(bigGb.subarray(offset, Math.min(offset + 64 * 1024, bigGb.length)))
-    }
-    out += start.decoder.end()
-    return out.length
-  })
-
-  // 5 万行 Diff
-  const base = Array.from({ length: 50_000 }, (_, i) => `option line ${i} = value-${i}`)
-  const changed = [...base]
-  for (const i of [10, 500, 5000, 49999]) changed[i] = `option line ${i} = changed-${i}`
-  runOne('5 万行配置 Diff', () => N.lineDiff(base.join('\n'), changed.join('\n')).length)
 
   // 64MB 日志索引 + 三种搜索
   const logText = makeLog(64 * 1024 * 1024)
@@ -1983,7 +1870,7 @@ async function benchSuite() {
   })
 
   // 编辑器缓存：索引在计时外建好，只比较二次搜索（Rust 异步 / JS 同步）
-  useNative(false, false)
+  useNative(false)
   {
     const jsIndex = N.createLogIndex(logBuf)
     const beforeJs = mem()
@@ -1993,7 +1880,7 @@ async function benchSuite() {
       return a.positions.length + b.positions.length
     })
     const afterJs = mem()
-    useNative(true, false)
+    useNative(true)
     const native = require(NATIVE_BIN)
     const cache = new EditorSearchCache(native, 1)
     cache.remember('bench', logText)
@@ -2031,7 +1918,7 @@ async function benchSuite() {
     }
     useNative(false)
     const jsWalk = await timedAsync(() => N.walkSummary(tree, 0))
-    useNative(true, false)
+    useNative(true)
     const rustWalk = await timedAsync(() => N.walkSummary(tree, 0))
     const walkGap = await measureLoopGap(() => N.walkSummary(tree, 0))
     check('异步 walkSummary 不阻塞事件循环', walkGap < 200, `${walkGap.toFixed(1)} ms`)
@@ -2451,7 +2338,7 @@ async function main() {
   }
   const benchOnly = process.argv.includes('--bench-only')
   const skipPureBench = !benchOnly && process.env.PORTIX_VERIFY_NO_BENCH === '1'
-  useNative(true, false)
+  useNative(true)
   // nativeStatus() 只读缓存，不会主动加载；先用一次真实调用把 .node 拉起来
   N.searchLiteral('native-probe', 'native', true, 1)
   const status = N.nativeStatus()
@@ -2462,9 +2349,7 @@ async function main() {
     process.exit(2)
   }
   if (!benchOnly) {
-    await encodingSuite()
     await gzipSuite()
-    await diffSuite()
     await logIndexSuite()
     await editorCacheSuite()
     await zipSuite()
@@ -2488,7 +2373,7 @@ async function main() {
         fs.mkdirSync(dir)
         for (let i = 0; i < 20; i += 1) fs.writeFileSync(path.join(dir, `f${i}.bin`), Buffer.alloc(8))
       }
-      useNative(true, false)
+      useNative(true)
       const walkGap = await measureLoopGap(() => N.walkSummary(tree, 0))
       check('异步 walkSummary 不阻塞事件循环', walkGap < 200, `${walkGap.toFixed(1)} ms`)
     } finally {
