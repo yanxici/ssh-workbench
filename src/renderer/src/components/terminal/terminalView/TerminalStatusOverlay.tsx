@@ -47,7 +47,9 @@ function LocalExitedCard({ session }: { session: SessionUi }): React.JSX.Element
       )}
       <button
         className="btn btn-primary mt-1 h-7 px-3 text-xs"
-        onClick={() => void useSessionStore.getState().openLocal(session.shell?.id)}
+        onClick={() =>
+          void useSessionStore.getState().openLocal(session.shell?.id, session.cwd)
+        }
       >
         <RefreshCw size={12} />
         {t('term.local.reopen')}

@@ -88,7 +88,9 @@ function startLocal(
               connectionName: info.connectionName,
               target: info.target,
               title: info.title || info.connectionName,
-              shell: info.shell
+              shell: info.shell,
+              // 以主进程回报为准：传入的 cwd 可能无效被回退到默认目录 / 家目录
+              cwd: info.cwd
             }
           : x
       )
@@ -208,12 +210,14 @@ export const createSessionOpenSlice: StateCreator<SessionState, [], [], SessionO
     const host = sessions[hostIdx]
     if (!host) return null
     /*
-     * 本地会话「再开一个终端」= 用同一个 Shell 再起一个 PTY，与原标签是否还活着无关，
-     * 所以放在 connected 判断之前。id 同步返回，分屏能直接用。
+     * 本地会话「再开一个终端」= 用同一个 Shell、同一个起始目录再起一个 PTY，与原标签
+     * 是否还活着无关，所以放在 connected 判断之前。id 同步返回，分屏能直接用。
+     * 原标签还没等到主进程回报时 shell / cwd 为空，交给主进程按设置默认值兜底。
      */
     if (host.kind === 'local') {
       return startLocal(set, get, {
         shellId: host.shell?.id,
+        cwd: host.cwd,
         cols: host.cols,
         rows: host.rows,
         afterIdx: hostIdx

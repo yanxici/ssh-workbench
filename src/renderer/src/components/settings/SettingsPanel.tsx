@@ -22,6 +22,7 @@ import { ErrorLogSection } from './ErrorLogSection'
 import { ExperimentalSection } from './ExperimentalSection'
 import { KnownHostsSection } from './KnownHostsSection'
 import { LayoutSection } from './LayoutSection'
+import { LocalTerminalPrefsSection } from './LocalTerminalPrefsSection'
 import { NotifySection } from './NotifySection'
 import { OutputHighlightSection } from './OutputHighlightSection'
 import { Row, Segmented, SettingsCard } from './sectionUi'
@@ -205,6 +206,14 @@ export function SettingsPanel({
             <>
               <SettingsCard id="terminal" title={t('section.terminal')}>
                 <TerminalSection />
+              </SettingsCard>
+
+              <SettingsCard
+                id="local-terminal"
+                title={t('term.local.prefs.title')}
+                hint={t('term.local.prefs.hint')}
+              >
+                <LocalTerminalPrefsSection />
               </SettingsCard>
 
               <SettingsCard

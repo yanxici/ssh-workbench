@@ -462,7 +462,7 @@ for (const it of rows) {
 
 console.log('\n=== 断言 ===')
 check(
-  '需要守卫的 handler 数 === 21（少一处就是漏修）',
+  '需要守卫的 handler 数 === 22（少一处就是漏修）',
   /* 这是一个棘轮：新增 handler 必须同步抬刻度，删 handler 必须同步降。
      抬刻度不是「让测试变绿」的手段 —— 同一轮的兄弟断言
      「每一处需要守卫的 handler 都有 isImeComposing(e)」必须同时是绿的，
@@ -478,8 +478,10 @@ check(
      2026-12-04 Batch C：欢迎页工作区快照命名输入框新增 Enter 保存（host=input，
      guarded=true）。刻度 19 -> 20。
      2026-12-04 Review 修复：标签切换器快照保存框新增 Enter handler（host=input，
-     guarded=true）；欢迎页移除无效保存框后，仅保留快照重命名框。刻度 20 -> 21。 */
-  needGuard.length === 21,
+     guarded=true）；欢迎页移除无效保存框后，仅保留快照重命名框。刻度 20 -> 21。
+     2026-12-11 本地终端设置：LocalTerminalPrefsSection.tsx 默认起始目录输入框新增
+     Enter 提交（host=input，guarded=true）。刻度 21 -> 22。 */
+  needGuard.length === 22,
   `实际 ${needGuard.length}`
 )
 check(

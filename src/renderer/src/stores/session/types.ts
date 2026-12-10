@@ -44,6 +44,12 @@ export interface SessionUi {
   serialConfig?: Connection['serial']
   /** 本地终端所用 Shell（仅 kind === 'local'），「重新打开 / 新终端」靠它选回同一个 Shell */
   shell?: LocalShellInfo
+  /**
+   * 本地终端打开时主进程最终生效的绝对目录（仅 kind === 'local'）。
+   * 分屏 / 新终端沿用它，右键「在资源管理器中打开目录」也靠它。
+   * 只记打开时刻的值：本地 Shell 里 cd 之后不会回传，这里不假装跟随。
+   */
+  cwd?: string
 }
 
 /**

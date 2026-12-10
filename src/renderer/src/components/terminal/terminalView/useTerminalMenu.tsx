@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { Columns2, Download, FileText, FolderTree, Rows2, XCircle } from 'lucide-react'
+import { Columns2, Download, FileText, FolderOpen, FolderTree, Rows2, XCircle } from 'lucide-react'
 import type { SessionUi } from '@/stores/sessionStore'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -15,7 +15,7 @@ import { useTrzszOf } from '@/stores/trzszStore'
 import { useI18n } from '@/i18n'
 import { selectionAsRemotePath } from '@shared/remotePathSelection'
 import { startTrzszUpload } from './useTerminalDrop'
-import { canMultiShell, hasRemoteShell, isSshSession } from '@/stores/session/selectors'
+import { canMultiShell, hasRemoteShell, isLocalSession, isSshSession } from '@/stores/session/selectors'
 
 interface TerminalMenuOptions {
   session: SessionUi
@@ -75,6 +75,11 @@ export function useTerminalMenu({ session, requestPaste, openSearch }: TerminalM
    * trzsz：只对 SSH 有意义，串口和本地都没有远端接收方
    */
   const canTrzsz = isSshSession(session) && session.status === 'connected'
+  /*
+   * 本地终端的起始目录：主进程回报的绝对路径。Shell 退出后目录依然有意义，不卡 status。
+   * 主进程会再校验目录是否还在，失败原因经 call() 统一 toast。
+   */
+  const localCwd = isLocalSession(session) ? session.cwd : undefined
   const menuItems: MenuEntry[] = [
     {
       label: t('term.view.menu.copy'),
@@ -120,6 +125,20 @@ export function useTerminalMenu({ session, requestPaste, openSearch }: TerminalM
       label: t('term.view.menu.selectAll'),
       onClick: () => terminalRegistry.get(sessionId)?.term.selectAll()
     },
+    ...(localCwd
+      ? [
+          {
+            label: t('term.local.openCwd'),
+            icon: <FolderOpen size={12} />,
+            separatorBefore: true,
+            onClick: () => {
+              void call(window.api.transfer.openDir(localCwd), {
+                errorTitle: t('term.local.openCwdFailed')
+              })
+            }
+          } as MenuEntry
+        ]
+      : []),
     /*
      * 发送文件：trzsz 的本地发起方向。
      *

@@ -11,7 +11,23 @@ export const zhTerminalLocal = {
   'term.local.selectShell': '选择 Shell',
   'term.local.listFailed': '获取本地 Shell 列表失败',
   'term.local.loading': '正在探测 Shell...',
-  'term.local.noShells': '未检测到可用 Shell'
+  'term.local.noShells': '未检测到可用 Shell',
+  'term.local.auto': '自动检测',
+  'term.local.isDefault': '默认',
+  'term.local.setDefault': '设为默认',
+  'term.local.setDefaultFailed': '保存默认 Shell 失败',
+  'term.local.openCwd': '在资源管理器中打开目录',
+  'term.local.openCwdFailed': '无法打开目录',
+  'term.local.prefs.title': '本地终端',
+  'term.local.prefs.hint': '新建本地终端时使用的 Shell 与起始目录；分屏和复制标签会沿用当前终端的设置',
+  'term.local.prefs.shell': '默认本地 Shell',
+  'term.local.prefs.shellHint': '自动检测会使用探测到的第一个 Shell',
+  'term.local.prefs.shellMissing': '{id}（未检测到）',
+  'term.local.prefs.cwd': '默认起始目录',
+  'term.local.prefs.cwdHint': '需填写已存在目录的绝对路径，无效时回退到家目录',
+  'term.local.prefs.cwdPlaceholder': '留空则使用系统默认家目录',
+  'term.local.prefs.cwdOpen': '在资源管理器中打开',
+  'term.local.prefs.cwdClear': '清除'
 } as const
 
 export const enTerminalLocal: Record<keyof typeof zhTerminalLocal, string> = {
@@ -24,5 +40,22 @@ export const enTerminalLocal: Record<keyof typeof zhTerminalLocal, string> = {
   'term.local.selectShell': 'Select shell',
   'term.local.listFailed': 'Failed to list local shells',
   'term.local.loading': 'Detecting shells...',
-  'term.local.noShells': 'No shells available'
+  'term.local.noShells': 'No shells available',
+  'term.local.auto': 'Auto detect',
+  'term.local.isDefault': 'Default',
+  'term.local.setDefault': 'Set as default',
+  'term.local.setDefaultFailed': 'Failed to save default shell',
+  'term.local.openCwd': 'Open folder in file explorer',
+  'term.local.openCwdFailed': 'Unable to open folder',
+  'term.local.prefs.title': 'Local terminal',
+  'term.local.prefs.hint':
+    'Shell and starting folder for new local terminals; splits and duplicated tabs inherit the current terminal',
+  'term.local.prefs.shell': 'Default local shell',
+  'term.local.prefs.shellHint': 'Auto detect uses the first shell found',
+  'term.local.prefs.shellMissing': '{id} (not detected)',
+  'term.local.prefs.cwd': 'Default starting folder',
+  'term.local.prefs.cwdHint': 'Absolute path of an existing folder; falls back to home if invalid',
+  'term.local.prefs.cwdPlaceholder': 'Leave empty to use the system home folder',
+  'term.local.prefs.cwdOpen': 'Open in file explorer',
+  'term.local.prefs.cwdClear': 'Clear'
 }
