@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **electron-builder 26 schema 适配**：移除根级 `zip:` 字段（26 的 schema 不再接受，会导致校验失败打不出包），zip 产物名继续由 `win.artifactName` 的 `${name}-${version}-win.${ext}` 提供；`copyright`、`publish.repo: ssh-workbench`、`directories.output: dist-release` 均保留。
 - **文档与门禁对齐统一主线**：`AGENTS.md` 与 `docs/agents/*` 去掉双仓对照口径，改为 v2.8.0 单一主线；`scripts/verify-docs-sync.cjs` 改判 `AGENTS.md` 的当前版本行（不再要求已删除的 `docs/agents/repo-lines-and-pitfalls.md`），继续校验两份 README 的版本行、正文与下载区版本引用，以及 CHANGELOG `[2.8.0]` 条目与正文长度；新增「文档技术栈主版本必须等于 `package.json`」判据，升级时不会留下 `Electron 45` 与依赖 47 各说各话。
 - **文档同步判据补两处漏检**：`README.md` / `README.en.md` 的「最近更新」首条必须是新版本（追加到末尾不算数），`AGENTS.md` 的 `当前版本 **vX.Y.Z**` 与 `package.json` 同源核对。变异测试确认把版本行改回 v2.7.9、把 `React` 改成 18 都会点名行号变红。
-- **主线守卫与 Vitest 单测体系收口**：`scripts/verify-repo-line.cjs` 已收敛为统一发布主线 Electron 45 守卫（校验 `yanxici/ssh-workbench`、`dist-release` 与无 `tailwind.config.js`）；`scripts/verify-privacy.cjs` 保留 `gitee.com` 白名单；接入 `Vitest`（20 个测试文件 / 368 条用例），退役 13 个依赖 `.tsc-verify` 的冗余脚本并将 `NEEDS_TSC` 收缩至仅 1 项。
+- **主线守卫与 Vitest 单测体系收口**：`scripts/verify-repo-line.cjs` 已收敛为统一发布主线 Electron 45 守卫（校验 `yanxici/ssh-workbench`、`dist-release` 与无 `tailwind.config.js`）；`scripts/verify-privacy.cjs` 保留 `gitee.com` 白名单；完成 Vitest Phase 1–3 收编（58 个测试文件 / 1,107 条用例），累计退役 51 个旧 `verify-*.cjs` 脚本并将 `NEEDS_TSC` 收缩至仅 1 项。
 
 ## [2.7.7] - 2026-12-09
 

@@ -86,10 +86,10 @@ function gateTamper() {
 function nativeFallback() {
   const result = spawnSync(
     process.execPath,
-    [path.join(ROOT, 'scripts', 'verify-log-replay.cjs'), '--expect-native'],
+    [path.join(ROOT, 'scripts', 'run-vitest.cjs'), 'run', 'tests/unit/logReplay.test.ts'],
     {
       cwd: ROOT,
-      env: { ...process.env, PORTIX_NATIVE: '0' },
+      env: { ...process.env, PORTIX_NATIVE: '0', PORTIX_EXPECT_NATIVE: '1' },
       encoding: 'utf8',
       timeout: 120000
     }

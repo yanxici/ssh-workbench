@@ -96,14 +96,10 @@ const SHARED_STUB_SERIAL = new Set([
 /** 纯 Node 池内按典型耗时降序排在最前的重型脚本（LPT 调度，避免长尾拖慢整体） */
 const NODE_HEAVY_ORDER = [
   'verify-native-core.cjs',
-  'verify-cdsync.cjs',
   'verify-conn-transfer.cjs',
   'verify-local-fs-guard.cjs',
-  'verify-p2-theme-zen.cjs',
   'verify-no-cycles.cjs',
-  'verify-adaptive-flush.cjs',
-  'verify-conn-tags-batch.cjs',
-  'verify-jsonstore-race.cjs'
+  'verify-conn-tags-batch.cjs'
 ]
 
 /**
@@ -125,7 +121,7 @@ const SHARED_UI_SET = new Set(SHARED_UI_ELECTRON)
  * 会 rmSync('.tsc-verify') 或重建 out/ 的脚本：独占阶段里必须排在最后，
  * 否则排它后面的 verify-native-core 会找不到 .tsc-verify 编译产物。
  */
-const TSC_DESTROYING = new Set(['verify-synonyms.cjs', 'verify-transfer-progress.cjs'])
+const TSC_DESTROYING = new Set(['verify-transfer-progress.cjs'])
 
 /**
  * 必须放在最后独占串行的脚本：
@@ -137,7 +133,6 @@ const TSC_DESTROYING = new Set(['verify-synonyms.cjs', 'verify-transfer-progress
  */
 const EXCLUSIVE_SERIAL = new Set([
   'verify-native-core.cjs',
-  'verify-synonyms.cjs',
   'verify-transfer-progress.cjs',
   'verify-icon-bundle.cjs',
   'verify-clipboard.cjs',
@@ -185,11 +180,9 @@ const NEEDS_TSC = new Set([
 const CORE_FAST_GUARDS = [
   'verify-repo-line.cjs',
   'verify-file-size.cjs',
-  'verify-diff-budget-tool.cjs',
   'verify-batch-a-ui.cjs',
   'verify-batch-b-ui.cjs',
   'verify-batch-c-ui.cjs',
-  'verify-batch-runtime.cjs',
   'verify-cross-stack-compat.cjs',
   'verify-i18n.cjs',
   'verify-privacy.cjs',
