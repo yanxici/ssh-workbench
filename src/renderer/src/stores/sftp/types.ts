@@ -9,6 +9,30 @@ import type {
 } from '@shared/types'
 import type { EditorConflict, EditorTabMeta, UploadResult } from './constants'
 
+/**
+ * 单个远程编辑器文档。
+ *
+ * 大文件只有首个 256KB 存在 `content`，后续块由编辑器直接追加进 CodeMirror；
+ * 切走标签时编辑器卸载前才把全文序列化回 content，不在每次按键时 toString。
+ */
+export interface RemoteEditing {
+  sessionId: string
+  path: string
+  content: string
+  encoding: TextEncoding
+  size: number
+  mtime?: number
+  received: number
+  loading: boolean
+  streamId: string | null
+  readMode?: RemoteTextReadMode
+  fallbackReason?: string
+  /** 每次重新读取递增，供编辑器 key 强制重建文档 */
+  rev: number
+  /** 未保存修改标记（切标签后保留） */
+  dirty?: boolean
+}
+
 export interface SftpState {
   open: boolean
   sessionId: string | null
@@ -38,45 +62,15 @@ export interface SftpState {
   dismissTask: (id: string) => void
 
   /** 远程编辑器 */
-  /**
-   * 单个编辑器状态（新增 dirty 字段，从全局 editorDirty 下放）。
-   *
-   * 大文件只有首个 256KB 存在 `content`，后续块由编辑器直接追加进 CodeMirror；
-   * store 不持有完整文本，避免 20MB 字符串在 React 和编辑器里各留一份。
-   */
-  editing: {
-    sessionId: string
-    path: string
-    content: string
-    encoding: TextEncoding
-    size: number
-    mtime?: number
-    received: number
-    loading: boolean
-    streamId: string | null
-    readMode?: RemoteTextReadMode
-    fallbackReason?: string
-    /** 每次重新读取递增，供编辑器 key 强制重建文档 */
-    rev: number
-    /** 未保存修改标记（切标签后保留） */
-    dirty?: boolean
-  } | null
   /** 多编辑器标签：key = fileTabKey(sessionId, path)，value 包含草稿与 dirty */
-  editorsByKey: Record<string, {
-    sessionId: string
-    path: string
-    content: string
-    encoding: TextEncoding
-    size: number
-    mtime?: number
-    received: number
-    loading: boolean
-    streamId: string | null
-    readMode?: RemoteTextReadMode
-    fallbackReason?: string
-    rev: number
-    dirty?: boolean
-  }>
+  editorsByKey: Record<string, RemoteEditing>
+  /**
+   * 兼容镜像：恒等于 editorsByKey[activeEditorKey]（标签不在 editorTabs 里视为无）。
+   * 由 store.ts 包装的 set 统一回写，slice 里不要手工维护。
+   */
+  editing: RemoteEditing | null
+  /** 兼容镜像：当前激活编辑器的 Boolean(dirty) */
+  editorDirty: boolean
   /** 当前激活的编辑器 key（null = 没有活动编辑器，用户在终端或大日志） */
   activeEditorKey: string | null
   /** 已打开的文件标签（最多 5 个；按打开顺序排列，新标签追加到尾部） */
@@ -131,10 +125,6 @@ export interface SftpState {
     /** lastOp 为 up 时插入到原首行之前的行数 */
     added: number
   } | null
-  /** 编辑器文件标签是否在前台（向后兼容字段，同步自 activeEditorKey !== null） */
-  editorTabActive: boolean
-  /** 编辑器脏状态镜像，供标题栏文件标签显示圆点 */
-  editorDirty: boolean
   /** 保存前检测到远端变更时的三态确认 */
   editorConflict: EditorConflict | null
   /** 最近一次打开文件在渲染层看到的耗时（含主进程读取与 IPC） */
@@ -286,7 +276,7 @@ export interface SftpState {
   updateEditorDraft: (key: string, content: string, dirty: boolean) => void
   /** 新增：激活指定编辑器标签（切回文件标签页） */
   activateEditorTab: (key: string) => void
-  /** 新增：请求关闭编辑器标签（脏则先弹确认） */
+  /** 新增：请求关闭编辑器标签（脏则先弹确认）；不传 key 表示当前激活的编辑器 */
   requestCloseEditorTab: (key?: string) => void
   /** 新增：直接关闭编辑器标签（确认后调用） */
   closeEditorTab: (key: string) => void
@@ -301,18 +291,20 @@ export interface SftpState {
   closeLogTab: (key: string) => void
   /** 新增：清除当前激活的文件标签（切回终端），不关闭已打开的标签 */
   clearActiveWorkspaceFileTab: () => void
+  /** 保存当前激活的编辑器（editing）；content 由编辑器在保存时一次性序列化 */
   saveEditor: (
     content: string,
     opts?: { close?: boolean; open?: EditorTabMeta; overwrite?: EditorConflict }
   ) => Promise<boolean>
   resolveEditorConflict: (mode: 'reload' | 'cancel', expected: EditorConflict) => Promise<void>
-  setEditorTabActive: (active: boolean) => void
+  /** 兼容：同步当前激活编辑器的 dirty（editorsByKey 与 editorDirty 镜像一起更新） */
   setEditorDirty: (dirty: boolean) => void
   /** 编辑器每发生一次用户输入就 +1，用来区分「读取/保存开始后是否又改过」 */
   editorEditSeq: number
   noteEditorEdit: () => void
   /** 流式读取收尾时把 store 的 loading 归位，否则 saveEditor 一直以为还在加载 */
   finishEditorStream: (streamId: string) => void
+  /** 兼容：委托 requestCloseEditorTab() 关闭当前激活的编辑器 */
   requestCloseEditor: () => void
   confirmPendingEditorOpen: (expected: EditorTabMeta) => Promise<void>
   cancelPendingEditorOpen: () => void

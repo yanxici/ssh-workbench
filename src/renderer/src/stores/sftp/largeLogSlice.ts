@@ -70,7 +70,6 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
       activeLogKey: key,
       activeEditorKey: null,
       largeLog: newLog,
-      editorTabActive: false,
       open: false
     }))
   },
@@ -239,7 +238,7 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
       }
     }),
 
-  closeLargeLog: () => set({ largeLog: null, activeLogKey: null, editorTabActive: false }),
+  closeLargeLog: () => set({ largeLog: null, activeLogKey: null }),
 
   activateLogTab: (key) => {
     const log = get().logsByKey[key]
@@ -248,7 +247,6 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
       largeLog: log,
       activeLogKey: key,
       activeEditorKey: null,
-      editorTabActive: false,
       open: false
     })
   },
@@ -283,8 +281,7 @@ export const createSftpLargeLogSlice: StateCreator<SftpState, [], [], SftpLargeL
         logsByKey: nextByKey,
         logTabs: nextTabs,
         activeLogKey: nextActiveKey,
-        largeLog: nextLargeLog,
-        editorTabActive: nextActiveKey !== null
+        largeLog: nextLargeLog
       }
     })
   }

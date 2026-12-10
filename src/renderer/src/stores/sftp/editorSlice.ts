@@ -2,7 +2,29 @@ import type { StateCreator } from 'zustand'
 import { call } from '@/lib/ipc'
 import { tNow } from '@/i18n/core'
 import { fileTabKey, LARGE_LOG_LIMIT, OPEN_EDITOR_SLOW_MS, upsertEditorTab } from './constants'
-import type { SftpState } from './types'
+import type { RemoteEditing, SftpState } from './types'
+
+/*
+ * 编辑器实例版本号（全局单调，所有 rev 都从这里取）。
+ * 主区只挂激活的那个编辑器，切回一个已打开的标签 = 新挂载一个 CodeMirror 实例，
+ * 所以要换新 rev：旧实例在途的保存回包按 rev 认领文档，认不出新实例，
+ * 就不会清掉新实例的脏标、也不会把它关掉（同路径关闭重开同理）。
+ */
+let editorRev = 0
+function nextEditorRev(): number {
+  editorRev += 1
+  return editorRev
+}
+
+/**
+ * 把即将挂到前台的标签换成新实例。已在前台的不能换：它的卸载清理会按旧 rev
+ * 把草稿写回，rev 一变草稿就被当成过期丢弃。
+ */
+function remount(s: SftpState, key: string): Record<string, RemoteEditing> {
+  const doc = s.editorsByKey[key]
+  if (!doc || s.activeEditorKey === key) return s.editorsByKey
+  return { ...s.editorsByKey, [key]: { ...doc, rev: nextEditorRev() } }
+}
 
 /**
  * 同一时刻只可能有一个 openEditor 在等，所以用单例定时器。
@@ -44,30 +66,29 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     const key = fileTabKey(sessionId, path)
     /*
      * 同一个文件再点一次只切回标签，不重新读盘。
-     * 多标签时：已在 editorsByKey 里的文件直接激活，不覆盖未保存草稿。
+     * 多标签时：已打开的标签直接激活，不覆盖未保存草稿；
+     * 只认仍在 editorTabs 里的文档，被挤出上限的孤儿条目要重新读取。
      */
     if (!force && current && current.sessionId === sessionId && current.path === path) {
-      set({ activeEditorKey: key, activeLogKey: null, editorTabActive: true, open: false, pendingEditorOpen: null })
+      set({ activeEditorKey: key, activeLogKey: null, open: false, pendingEditorOpen: null })
       return
     }
-    if (!force && get().editorsByKey[key]) {
-      const existing = get().editorsByKey[key]
-      set({
-        editing: existing,
+    const listed = get().editorTabs.some((t) => t.sessionId === sessionId && t.path === path)
+    if (!force && listed && get().editorsByKey[key]) {
+      set((s) => ({
+        editorsByKey: remount(s, key),
         activeEditorKey: key,
         activeLogKey: null,
-        editorTabActive: true,
-        editorDirty: existing.dirty === true,
         open: false,
         pendingEditorOpen: null
-      })
+      }))
       return
     }
     const opening = get().openingEditor
     if (opening && opening.sessionId === sessionId && opening.path === path) return
     if (!force && get().editorDirty && current) {
       set({
-        editorTabActive: true,
+        activeLogKey: null,
         open: false,
         pendingEditorOpen: { sessionId, path }
       })
@@ -110,7 +131,6 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
           void call(window.api.sftp.cancelReadText(read.streamId), { silent: true })
         }
         set({
-          editorTabActive: true,
           open: false,
           pendingEditorOpen: { sessionId, path }
         })
@@ -132,17 +152,14 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
           streamId: read.streamId,
           readMode: read.mode,
           fallbackReason: read.fallbackReason,
-          rev: seq,
+          rev: nextEditorRev(),
           dirty: false
         }
         set((s) => ({
-          editing: newEditor,
           editorsByKey: { ...s.editorsByKey, [key]: newEditor },
           activeEditorKey: key,
           activeLogKey: null,
           editorTabs: upsertEditorTab(s.editorTabs, { sessionId, path }),
-          editorTabActive: true,
-          editorDirty: false,
           editorConflict: null,
           editorReadMs: Math.round(performance.now() - readStartedAt),
           open: false
@@ -167,7 +184,12 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     if (streamId) void call(window.api.sftp.cancelReadText(streamId), { silent: true })
     clearOpeningEditorTimer()
     if (!current) {
-      set({ editing: null, activeEditorKey: null, editorTabActive: false, openingEditor: null, pendingEditorOpen: null })
+      set((s) => ({
+        openEditorSeq: s.openEditorSeq + 1,
+        activeEditorKey: null,
+        openingEditor: null,
+        pendingEditorOpen: null
+      }))
       return
     }
     const key = fileTabKey(current.sessionId, current.path)
@@ -179,12 +201,9 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
       )
       return {
         openEditorSeq: s.openEditorSeq + 1,
-        editing: null,
         editorsByKey: nextByKey,
         activeEditorKey: null,
         editorTabs: nextTabs,
-        editorTabActive: false,
-        editorDirty: false,
         editorConflict: null,
         pendingEditorOpen: null,
         openingEditor: null
@@ -214,7 +233,6 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     if (!current) return
     if (get().editorDirty) {
       set({
-        editorTabActive: true,
         pendingEditorOpen: { sessionId: current.sessionId, path: current.path }
       })
       return
@@ -227,13 +245,8 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
       const editor = s.editorsByKey[key]
       if (!editor) return s
       const updated = { ...editor, content, dirty }
-      const nextByKey = { ...s.editorsByKey, [key]: updated }
-      const nextEditing = s.activeEditorKey === key ? updated : s.editing
-      const nextDirty = s.activeEditorKey === key ? dirty : s.editorDirty
       return {
-        editorsByKey: nextByKey,
-        editing: nextEditing,
-        editorDirty: nextDirty
+        editorsByKey: { ...s.editorsByKey, [key]: updated }
       }
     })
   },
@@ -241,14 +254,12 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
   activateEditorTab: (key) => {
     const editor = get().editorsByKey[key]
     if (!editor) return
-    set({
-      editing: editor,
+    set((s) => ({
+      editorsByKey: remount(s, key),
       activeEditorKey: key,
       activeLogKey: null,
-      editorTabActive: true,
-      editorDirty: editor.dirty === true,
       open: false
-    })
+    }))
   },
 
   requestCloseEditorTab: (key) => {
@@ -258,11 +269,9 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     if (!editor) return
     if (editor.dirty) {
       set((s) => ({
-        editing: editor,
+        editorsByKey: remount(s, targetKey),
         activeEditorKey: targetKey,
         activeLogKey: null,
-        editorTabActive: true,
-        editorDirty: true,
         editorCloseRequest: s.editorCloseRequest + 1
       }))
       return
@@ -284,8 +293,6 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
       )
       const wasActive = s.activeEditorKey === key
       let nextActiveKey = s.activeEditorKey
-      let nextEditing = s.editing
-      let nextDirty = s.editorDirty
       if (wasActive) {
         const idx = s.editorTabs.findIndex(
           (x) => x.sessionId === editor.sessionId && x.path === editor.path
@@ -297,26 +304,20 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
           const fallbackEditor = nextByKey[fallbackKey]
           if (fallbackEditor) {
             nextActiveKey = fallbackKey
-            nextEditing = fallbackEditor
-            nextDirty = fallbackEditor.dirty === true
           } else {
             nextActiveKey = null
-            nextEditing = null
-            nextDirty = false
           }
         } else {
           nextActiveKey = null
-          nextEditing = null
-          nextDirty = false
         }
       }
+      // 回退到的相邻标签会被新挂载，同样换新实例
+      const remounted =
+        wasActive && nextActiveKey ? remount({ ...s, editorsByKey: nextByKey }, nextActiveKey) : nextByKey
       return {
-        editorsByKey: nextByKey,
+        editorsByKey: remounted,
         editorTabs: nextTabs,
-        activeEditorKey: nextActiveKey,
-        editing: nextEditing,
-        editorDirty: nextDirty,
-        editorTabActive: nextActiveKey !== null
+        activeEditorKey: nextActiveKey
       }
     })
   }

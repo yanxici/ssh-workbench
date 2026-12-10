@@ -9,10 +9,12 @@ import type { SftpState } from './types'
 
 const pendingEditorWrites = new Map<string, Promise<unknown>>()
 
-/** 远程编辑器：保存、冲突确认、脏状态与挂起打开请求 */
+/*
+ * 远程编辑器：保存、冲突确认、脏状态与挂起打开请求。
+ * 这里一律作用于「当前激活的编辑器」（editing 镜像），多标签管理在 editorSlice。
+ */
 export type SftpEditorSaveSlice = Pick<
   SftpState,
-  | 'setEditorTabActive'
   | 'setEditorDirty'
   | 'noteEditorEdit'
   | 'finishEditorStream'
@@ -27,49 +29,36 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
   set,
   get
 ) => ({
-  setEditorTabActive: (active) => {
-    if (active && get().activeEditorKey) {
-      set({ editorTabActive: active, activeLogKey: null })
-    } else {
-      set({ editorTabActive: active })
-    }
-  },
-
   setEditorDirty: (dirty) => {
     set((s) => {
       const key = s.activeEditorKey
-      if (!key || !s.editorsByKey[key]) return { editorDirty: dirty }
-      const editor = s.editorsByKey[key]
-      const updated = { ...editor, dirty }
-      return {
-        editorDirty: dirty,
-        editorsByKey: { ...s.editorsByKey, [key]: updated },
-        editing: s.editing?.path === editor.path && s.editing.sessionId === editor.sessionId
-          ? updated
-          : s.editing
-      }
+      const editor = key ? s.editorsByKey[key] : undefined
+      if (!key || !editor || editor.dirty === dirty) return s
+      return { editorsByKey: { ...s.editorsByKey, [key]: { ...editor, dirty } } }
     })
   },
 
   noteEditorEdit: () => set((s) => ({ editorEditSeq: s.editorEditSeq + 1, editorConflict: null })),
 
+  /*
+   * 流结束可能发生在用户已切到别的标签之后，所以按 streamId 找文档，
+   * 不能只看当前激活的那一个，否则后台标签会永远卡在 loading、无法保存。
+   */
   finishEditorStream: (streamId) =>
-    set((s) =>
-      s.editing && s.editing.streamId === streamId
-        ? { editing: { ...s.editing, loading: false, streamId: null } }
-        : s
-    ),
+    set((s) => {
+      const key = Object.keys(s.editorsByKey).find((k) => s.editorsByKey[k].streamId === streamId)
+      if (!key) return s
+      const editor = s.editorsByKey[key]
+      return {
+        editorsByKey: { ...s.editorsByKey, [key]: { ...editor, loading: false, streamId: null } }
+      }
+    }),
 
   /*
-   * 关闭确认条长在编辑器内部。编辑器不在前台时（用户从文件标签的 × 关闭），
-   * 只递增计数会让确认条显示在一块被隐藏的区域里，看起来「点了没反应」。
-   * 先把标签切回前台，再发关闭请求。
+   * 关闭确认条长在编辑器内部，requestCloseEditorTab 会先把标签切回前台再发请求，
+   * 确认条不会显示在被隐藏的区域里。这里只保留旧名字做委托。
    */
-  requestCloseEditor: () =>
-    set((s) => ({
-      editorTabActive: true,
-      editorCloseRequest: s.editorCloseRequest + 1
-    })),
+  requestCloseEditor: () => get().requestCloseEditorTab(),
 
   confirmPendingEditorOpen: async (expected) => {
     const pending = get().pendingEditorOpen
@@ -96,6 +85,7 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
       })
       return false
     }
+    const editorKey = fileTabKey(sessionId, editing.path)
     const ownsDocument = (): boolean => get().editing?.rev === editing.rev
     const key = busyPathKey(sessionId, editing.path)
     const previousWrite = pendingEditorWrites.get(key)
@@ -152,13 +142,12 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
       detail: tNow('files.ui.toast.savedBackup', { path: editing.path })
     })
     if (savedStat && ownsDocument()) {
-      const editorKey = fileTabKey(sessionId, editing.path)
       set((s) => {
-        const updated = { ...editing, size: savedStat.size, mtime: savedStat.mtime }
-        return {
-          editing: updated,
-          editorsByKey: { ...s.editorsByKey, [editorKey]: updated }
-        }
+        // 以 store 里的最新文档为底，不用开头抓的快照，否则会抹掉保存期间的 dirty 变化
+        const latest = s.editorsByKey[editorKey]
+        if (!latest || latest.rev !== editing.rev) return s
+        const updated = { ...latest, size: savedStat.size, mtime: savedStat.mtime }
+        return { editorsByKey: { ...s.editorsByKey, [editorKey]: updated } }
       })
     }
     /*
