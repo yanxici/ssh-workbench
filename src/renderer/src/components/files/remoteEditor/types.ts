@@ -34,13 +34,16 @@ export interface ContextMenuPos {
   y: number
 }
 
-/** RemoteEditor 对外 props：与拆分前内联声明逐字段一致，MainWorkspace 无需改动 */
+/** RemoteEditor 对外 props（sessionId 用于切标签时把草稿写回对应的 editorsByKey 条目） */
 export interface RemoteEditorProps {
+  sessionId: string
   revision: number
   path: string
   content: string
   encoding?: TextEncoding
   active: boolean
+  /** 切回带未保存草稿的标签时为 true */
+  initialDirty?: boolean
   readMs?: number
   readMode?: RemoteTextReadMode
   fallbackReason?: string

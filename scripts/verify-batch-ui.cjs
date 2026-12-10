@@ -90,7 +90,8 @@ check('src/renderer/src/components/layout/ActivityBar.tsx', 'activeTunnelCount',
 
 group('A3 标签栏')
 check('src/renderer/src/components/layout/TabBar.tsx', 'onAuxClick', '中键关闭')
-check('src/renderer/src/components/layout/TabBar.tsx', 'requestCloseEditor()', '编辑器中键保留脏关闭保护')
+// 多标签后中键/关闭按钮走 requestCloseEditorTab(key)（脏则先弹确认），实现在 tabBar/EditorTabs.tsx
+check('src/renderer/src/components/layout/TabBar.tsx', 'requestCloseEditorTab(key)', '编辑器中键保留脏关闭保护')
 check('src/renderer/src/components/layout/TabBar.tsx', 'connectionColorById', '连接颜色联动标签指示条')
 check('src/renderer/src/components/layout/TabBar.tsx', 'filteredSwitchItems', '标签切换器过滤')
 check('src/renderer/src/components/layout/TabBar.tsx', 'common.tab.paneCount', '切换器显示分屏格数')

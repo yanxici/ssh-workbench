@@ -148,7 +148,7 @@ export function StatusBar(): React.JSX.Element {
      */
     const sftp = useSftpStore.getState()
     sftp.closeLargeLog()
-    sftp.setEditorTabActive(false)
+    sftp.clearActiveWorkspaceFileTab()
     useSessionStore.getState().setActive(tftpSessionId)
   }
 

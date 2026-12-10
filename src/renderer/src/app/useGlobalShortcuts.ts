@@ -72,15 +72,17 @@ export function useGlobalShortcuts(): void {
        * 前者退回终端，后者交给编辑器走未保存确认。否则会误关掉后台终端会话。
        */
       const sftp = useSftpStore.getState()
-      const editorVisible = sftp.editing !== null && sftp.editorTabActive
+      const editorVisible = sftp.activeEditorKey !== null
       const editorHandlers: ShortcutHandler[] = [
         {
           match: () => hit(map.closeTab),
-          run: () => sftp.requestCloseEditor()
+          run: () => {
+            if (sftp.activeEditorKey) sftp.requestCloseEditorTab(sftp.activeEditorKey)
+          }
         },
         {
           match: () => hit(map.nextTab) || Boolean(matchShortcutIgnoringShift(e, map.nextTab)),
-          run: () => sftp.setEditorTabActive(false)
+          run: () => sftp.clearActiveWorkspaceFileTab()
         }
       ]
 

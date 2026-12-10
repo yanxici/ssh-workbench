@@ -211,15 +211,18 @@ describe('remoteEditor', () => {
 
     it('sftpStore 暴露编辑器标签状态', () => {
       const src = STORE_SRC
-      expect(src).toMatch(/editorTabActive/)
-      expect(src).toMatch(/editorDirty/)
+      // 多标签模型：按 key 存文档 + 激活 key；editing/editorDirty 只作为兼容镜像保留
+      expect(src).toMatch(/editorsByKey:\s*Record<string,\s*RemoteEditing>/)
+      expect(src).toMatch(/activeEditorKey:\s*string\s*\|\s*null/)
+      expect(src).toMatch(/editorDirty:\s*Boolean\(editing\?\.dirty\)/)
     })
 
     it('打开文件后文件管理面板让位', () => {
       const src = STORE_SRC
       const from = src.indexOf('openEditor: async')
       const body = src.slice(from, src.indexOf('closeEditor:', from))
-      expect(body).toMatch(/editing:\s*\{/)
+      expect(body).toMatch(/editorsByKey:\s*\{\s*\.\.\.s\.editorsByKey,\s*\[key\]:\s*newEditor\s*\}/)
+      expect(body).toMatch(/activeEditorKey:\s*key/)
       expect(body).toMatch(/open:\s*false/)
     })
 
@@ -232,19 +235,30 @@ describe('remoteEditor', () => {
 
     it('从文件标签关闭时先激活编辑器，确认条不会显示在隐藏区域', () => {
       const src = STORE_SRC
-      expect(src).toMatch(/requestCloseEditor:\s*\(\)\s*=>[\s\S]{0,180}editorTabActive:\s*true/)
+      expect(src).toMatch(
+        /requestCloseEditorTab:\s*\(key\)\s*=>[\s\S]{0,400}?activeEditorKey:\s*targetKey[\s\S]{0,120}?editorCloseRequest:\s*s\.editorCloseRequest\s*\+\s*1/
+      )
+      // 旧入口只做委托，不能另起一套绕过脏检查的关闭逻辑
+      expect(src).toMatch(/requestCloseEditor:\s*\(\)\s*=>\s*get\(\)\.requestCloseEditorTab\(\)/)
     })
 
     it('标题栏渲染编辑器文件标签', () => {
       const src = TAB_SRC
       expect(src).toMatch(/data-tab-id="__editor__"/)
-      expect(src).toMatch(/editorDirty/)
+      // 每个标签按自己的文档显示未保存圆点，而不是共用一个全局脏标
+      expect(src).toMatch(/const editor = editorsByKey\[key\]/)
+      expect(src).toMatch(/const dirty = editor\.dirty === true/)
+      expect(src).toMatch(/files\.ui\.editor\.unsaved/)
     })
 
     it('主工作区挂载常驻编辑器并隐藏终端而不卸载', () => {
       const src = MAIN_SRC
       expect(src).toMatch(/<RemoteEditor/)
-      expect(src).toMatch(/editorVisible/)
+      // 文件标签在前台：终端容器只 hidden、TerminalView visible=false，不卸载
+      expect(src).toMatch(/showingFileTab && 'hidden'/)
+      expect(src).toMatch(/isVisibleAndActive:\s*visible && shown && !showingFileTab/)
+      // 旧的 z-10 覆盖层已移除
+      expect(src).not.toMatch(/absolute inset-0 z-10/)
     })
 
     it('打开文件的两段式反馈：0ms openingEditor + 180ms slow 阈值', () => {

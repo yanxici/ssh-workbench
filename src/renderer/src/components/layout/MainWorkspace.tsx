@@ -60,20 +60,21 @@ export function MainWorkspace({
   const trees = useSplitStore((s) => s.trees)
   const syncByTab = useSplitStore((s) => s.syncByTab)
   const zoomedPaneByTab = useSplitStore((s) => s.zoomedPaneByTab)
-  const largeLog = useSftpStore((s) => s.largeLog)
+  const editorsByKey = useSftpStore((s) => s.editorsByKey)
+  const activeEditorKey = useSftpStore((s) => s.activeEditorKey)
+  const logsByKey = useSftpStore((s) => s.logsByKey)
+  const activeLogKey = useSftpStore((s) => s.activeLogKey)
   const sftpPanelOpen = useSftpStore((s) => s.open)
-  const editing = useSftpStore((s) => s.editing)
-  const editorTabActive = useSftpStore((s) => s.editorTabActive)
-  const editorReadMs = useSftpStore((s) => s.editorReadMs)
   const editorCloseRequest = useSftpStore((s) => s.editorCloseRequest)
+  const editorReadMs = useSftpStore((s) => s.editorReadMs)
+  const setEditorDirty = useSftpStore((s) => s.setEditorDirty)
   const pendingEditorOpen = useSftpStore((s) => s.pendingEditorOpen)
   const openingEditor = useSftpStore((s) => s.openingEditor)
   const cancelOpeningEditor = useSftpStore((s) => s.cancelOpeningEditor)
-  const closeEditor = useSftpStore((s) => s.closeEditor)
+  const closeEditorTab = useSftpStore((s) => s.closeEditorTab)
   const reloadEditor = useSftpStore((s) => s.reloadEditor)
   const editorConflict = useSftpStore((s) => s.editorConflict)
   const resolveEditorConflict = useSftpStore((s) => s.resolveEditorConflict)
-  const setEditorDirty = useSftpStore((s) => s.setEditorDirty)
   const confirmPendingEditorOpen = useSftpStore((s) => s.confirmPendingEditorOpen)
   const cancelPendingEditorOpen = useSftpStore((s) => s.cancelPendingEditorOpen)
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -86,7 +87,9 @@ export function MainWorkspace({
 
   // 首个会话出现时立刻预热终端 chunk，与「打开会话」的 IPC 并行，不等渲染
   const hasTabs = tabs.length > 0
-  const editorVisible = editing !== null && editorTabActive
+  const showingFileTab = activeEditorKey !== null || activeLogKey !== null
+  const activeEditor = activeEditorKey ? editorsByKey[activeEditorKey] : null
+  const activeLog = activeLogKey ? logsByKey[activeLogKey] : null
   useEffect(() => {
     if (hasTabs) void loadTerminalChunk()
   }, [hasTabs])
@@ -147,7 +150,8 @@ export function MainWorkspace({
         focused: sessionId === activeId,
         multi,
         zoomed,
-        isVisibleAndActive: visible && shown
+        // 文件标签在前台时终端整体不可见：visible=false 让 TerminalView 释放 WebGL，切回时重挂
+        isVisibleAndActive: visible && shown && !showingFileTab
       })
     }
   }
@@ -177,64 +181,61 @@ export function MainWorkspace({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {editing && (
-        <div
-          className={cn(
-            'absolute inset-0 z-10 bg-app',
-            !editorTabActive && 'pointer-events-none invisible'
-          )}
+      {activeEditor && (
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center gap-2 bg-app text-xs text-ink-3">
+              <Loader2 size={14} className="animate-spin" />
+              {t('editor.loading')}
+            </div>
+          }
         >
-          <Suspense
-            fallback={
-              <div className="flex h-full w-full items-center justify-center gap-2 bg-app text-xs text-ink-3">
-                <Loader2 size={14} className="animate-spin" />
-                {t('editor.loading')}
-              </div>
-            }
-          >
-            <RemoteEditor
-              key={`${editing.sessionId}:${editing.path}:${editing.rev}`}
-              revision={editing.rev}
-              path={editing.path}
-              content={editing.content}
-              encoding={editing.encoding}
-              active={editorTabActive}
-              readMs={editorReadMs}
-              readMode={editing.readMode}
-              fallbackReason={editing.fallbackReason}
-              size={editing.size}
-              received={editing.received}
-              loading={editing.loading}
-              streamId={editing.streamId}
-              closeRequest={editorCloseRequest}
-              pendingOpen={pendingEditorOpen}
-              onClose={closeEditor}
-              onReload={reloadEditor}
-              conflict={editorConflict?.rev === editing.rev ? editorConflict : null}
-              onResolveConflict={resolveEditorConflict}
-              onDirtyChange={setEditorDirty}
-              onConfirmPendingOpen={confirmPendingEditorOpen}
-              onCancelPendingOpen={cancelPendingEditorOpen}
-            />
-          </Suspense>
-        </div>
+          <RemoteEditor
+            key={`${activeEditor.sessionId}:${activeEditor.path}:${activeEditor.rev}`}
+            sessionId={activeEditor.sessionId}
+            revision={activeEditor.rev}
+            path={activeEditor.path}
+            content={activeEditor.content}
+            encoding={activeEditor.encoding}
+            active={true}
+            initialDirty={activeEditor.dirty === true}
+            readMs={editorReadMs}
+            readMode={activeEditor.readMode}
+            fallbackReason={activeEditor.fallbackReason}
+            size={activeEditor.size}
+            received={activeEditor.received}
+            loading={activeEditor.loading}
+            streamId={activeEditor.streamId}
+            closeRequest={editorCloseRequest}
+            pendingOpen={pendingEditorOpen}
+            onClose={() => {
+              if (activeEditorKey) closeEditorTab(activeEditorKey)
+            }}
+            onReload={reloadEditor}
+            conflict={editorConflict?.rev === activeEditor.rev ? editorConflict : null}
+            onResolveConflict={resolveEditorConflict}
+            onDirtyChange={setEditorDirty}
+            onConfirmPendingOpen={confirmPendingEditorOpen}
+            onCancelPendingOpen={cancelPendingEditorOpen}
+          />
+        </Suspense>
       )}
 
-      {largeLog && (
-        <div className="absolute inset-0 z-10 bg-app">
-          <Suspense fallback={<div className="h-full w-full bg-app" />}>
-            <LargeLogView />
-          </Suspense>
-        </div>
+      {activeLog && (
+        <Suspense fallback={<div className="h-full w-full bg-app" />}>
+          <LargeLogView />
+        </Suspense>
       )}
 
       {tabs.length === 0 ? (
-        /*
-         * 空态不再是一句「双击左侧连接」的提示语，而是一个能直接动手的启动页：
-         * 上半部给四个动作入口，下半部给最近连接。用户盯着的是一块空白区，
-         * 他要的是「怎么让它有东西」，所以这里铺的是按钮和可点的行，不是文案。
-         */
-        !editorVisible && <WelcomeQuickLaunch onNewConnection={onNewConnection} />
+        !showingFileTab ? (
+          /*
+           * 空态不再是一句「双击左侧连接」的提示语，而是一个能直接动手的启动页：
+           * 上半部给四个动作入口，下半部给最近连接。用户盯着的是一块空白区，
+           * 他要的是「怎么让它有东西」，所以这里铺的是按钮和可点的行，不是文案。
+           */
+          <WelcomeQuickLaunch onNewConnection={onNewConnection} />
+        ) : null
       ) : (
         /*
          * 同步条走普通流式布局，不盖在格子上。
@@ -242,11 +243,14 @@ export function MainWorkspace({
          * 以及贴在顶部的 tmux/htop 标题行），看起来像终端被裁了一条。
          * 柱状布局里格子高度自动减去条高，layoutPaneTree 的百分比仍然按
          * 剩余区域算 —— 分屏比例不受影响。
+         *
+         * 切到编辑器/大日志标签时仅 hidden 隐藏容器并令 TerminalView visible=false
+         * 释放 WebGL 上下文，绝不卸载终端实例以保留完整 scrollback。
          */
         <div
           className={cn(
             'absolute inset-0 flex flex-col',
-            editorVisible && 'pointer-events-none invisible'
+            showingFileTab && 'hidden'
           )}
         >
           {activeOwnerId !== null && activeMulti ? (
@@ -355,12 +359,12 @@ export function MainWorkspace({
 
       {/*
         * ZMODEM 传输确认与进度（跟随当前活动会话；无会话时不拉取 zmodem chunk）。
-        * 编辑器在前台（z-10）时也要保持挂载，确认弹窗（z-60）与进度条（z-50）才能正常浮出；
+        * 编辑器在前台时也要保持挂载，确认弹窗（z-60）与进度条（z-50）才能正常浮出；
         * 此时传 allowEscAbort=false 避免用户在编辑器按 Esc 误中断后台传输。
         */}
       {tabs.length > 0 && (
         <Suspense fallback={null}>
-          <ZmodemOverlay allowEscAbort={!editorVisible} />
+          <ZmodemOverlay allowEscAbort={!showingFileTab} />
         </Suspense>
       )}
     </main>

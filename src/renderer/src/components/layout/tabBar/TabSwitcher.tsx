@@ -14,7 +14,7 @@ import { STATUS_DOT, baseName, paneCountOf } from './constants'
 import { SwitcherSnapshots } from './SwitcherSnapshots'
 
 interface SwitchItem {
-  kind: 'session' | 'editor'
+  kind: 'session' | 'editor' | 'log'
   id: string
   sessionId: string
   path: string | null
@@ -45,13 +45,15 @@ export function TabSwitcher({
 }): React.JSX.Element {
   const { t } = useI18n()
   const setActive = useSessionStore((s) => s.setActive)
-  const editing = useSftpStore((s) => s.editing)
+  const editorsByKey = useSftpStore((s) => s.editorsByKey)
+  const activeEditorKey = useSftpStore((s) => s.activeEditorKey)
   const editorTabs = useSftpStore((s) => s.editorTabs)
-  const openEditor = useSftpStore((s) => s.openEditor)
-  const closeLargeLog = useSftpStore((s) => s.closeLargeLog)
-  const editorTabActive = useSftpStore((s) => s.editorTabActive)
-  const setEditorTabActive = useSftpStore((s) => s.setEditorTabActive)
-  const hidePanel = useSftpStore((s) => s.hidePanel)
+  const activateEditorTab = useSftpStore((s) => s.activateEditorTab)
+  const logsByKey = useSftpStore((s) => s.logsByKey)
+  const logTabs = useSftpStore((s) => s.logTabs)
+  const activeLogKey = useSftpStore((s) => s.activeLogKey)
+  const activateLogTab = useSftpStore((s) => s.activateLogTab)
+  const clearActiveWorkspaceFileTab = useSftpStore((s) => s.clearActiveWorkspaceFileTab)
   const trees = useSplitStore((s) => s.trees)
 
   const [switchOpen, setSwitchOpen] = useState(false)
@@ -72,23 +74,39 @@ export function TabSwitcher({
       status: s.status,
       panes: paneCountOf(trees, s.id),
       color: connectionColorById.get(s.connectionId),
-      active: s.id === activeOwner && !editorTabActive
+      active: s.id === activeOwner && activeEditorKey === null && activeLogKey === null
     })),
-    ...editorTabs.map((tab) => ({
-      kind: 'editor' as const,
-      id: `__editor__:${tab.sessionId}:${tab.path}`,
-      sessionId: tab.sessionId,
-      path: tab.path,
-      title: baseName(tab.path),
-      detail: tab.path,
-      status: null,
-      panes: 1,
-      color: undefined,
-      active:
-        editorTabActive &&
-        editing?.sessionId === tab.sessionId &&
-        editing.path === tab.path
-    }))
+    ...editorTabs.map((tab) => {
+      const key = `${tab.sessionId}\0${tab.path}`
+      const editor = editorsByKey[key]
+      return {
+        kind: 'editor' as const,
+        id: `__editor__:${tab.sessionId}:${tab.path}`,
+        sessionId: tab.sessionId,
+        path: tab.path,
+        title: baseName(tab.path),
+        detail: tab.path,
+        status: null,
+        panes: 1,
+        color: undefined,
+        active: activeEditorKey === key && editor !== undefined
+      }
+    }),
+    ...logTabs.map((tab) => {
+      const log = logsByKey[tab.key]
+      return {
+        kind: 'log' as const,
+        id: `__log__:${tab.key}`,
+        sessionId: tab.sessionId,
+        path: tab.path,
+        title: tab.name,
+        detail: tab.path,
+        status: null,
+        panes: 1,
+        color: undefined,
+        active: activeLogKey === tab.key && log !== undefined
+      }
+    })
   ]
   const switchNeedle = switchQuery.trim().toLowerCase()
   const filteredSwitchItems = switchNeedle
@@ -101,15 +119,13 @@ export function TabSwitcher({
 
   const selectSwitchItem = (item: SwitchItem): void => {
     if (item.kind === 'editor') {
-      closeLargeLog()
-      hidePanel()
-      const isCurrent =
-        editing?.sessionId === item.sessionId && editing.path === item.path
-      if (isCurrent) setEditorTabActive(true)
-      else if (item.path) void openEditor(item.sessionId, item.path)
+      const key = `${item.sessionId}\0${item.path}`
+      activateEditorTab(key)
+    } else if (item.kind === 'log') {
+      const key = `${item.sessionId}\0${item.path}`
+      activateLogTab(key)
     } else {
-      closeLargeLog()
-      setEditorTabActive(false)
+      clearActiveWorkspaceFileTab()
       setActive(item.id)
     }
     setSwitchOpen(false)

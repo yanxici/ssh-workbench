@@ -12,7 +12,6 @@ describe('workspaceTabs (多编辑器与大日志标签模型)', () => {
       logTabs: [],
       activeLogKey: null,
       largeLog: null,
-      editorTabActive: false,
       editorDirty: false,
       openEditorSeq: 0
     })
@@ -53,7 +52,6 @@ describe('workspaceTabs (多编辑器与大日志标签模型)', () => {
         },
         activeEditorKey: keyA,
         editorTabs: [{ sessionId: 's1', path: '/a.txt' }],
-        editorTabActive: true,
         editorDirty: false
       }))
       // 修改 A 草稿并标脏
@@ -146,8 +144,7 @@ describe('workspaceTabs (多编辑器与大日志标签模型)', () => {
           }
         },
         activeEditorKey: keyA,
-        editorTabs: [{ sessionId: 's1', path: '/a.txt' }],
-        editorTabActive: true
+        editorTabs: [{ sessionId: 's1', path: '/a.txt' }]
       }))
       useSftpStore.getState().updateEditorDraft(keyA, 'modified', true)
       const beforeContent = useSftpStore.getState().editorsByKey[keyA].content
@@ -333,8 +330,7 @@ describe('workspaceTabs (多编辑器与大日志标签模型)', () => {
           rev: 1,
           lastOp: 'open',
           added: 0
-        },
-        editorTabActive: false
+        }
       }))
       const state = useSftpStore.getState()
       expect(state.activeLogKey).toBe(keyLog)
@@ -463,14 +459,15 @@ describe('workspaceTabs (多编辑器与大日志标签模型)', () => {
             added: 0
           }
         },
-        logTabs: [{ key: keyLog, sessionId: 's1', path: '/log.txt', name: 'log.txt' }],
-        editorTabActive: true
+        logTabs: [{ key: keyLog, sessionId: 's1', path: '/log.txt', name: 'log.txt' }]
       })
       useSftpStore.getState().clearActiveWorkspaceFileTab()
       const state = useSftpStore.getState()
       expect(state.activeEditorKey).toBeNull()
       expect(state.activeLogKey).toBeNull()
-      expect(state.editorTabActive).toBe(false)
+      // 兼容镜像随激活态一起清空
+      expect(state.editing).toBeNull()
+      expect(state.editorDirty).toBe(false)
       expect(state.editorsByKey[keyA]).toBeDefined()
       expect(state.editorTabs).toHaveLength(1)
       expect(state.logsByKey[keyLog]).toBeDefined()

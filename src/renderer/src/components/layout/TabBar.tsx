@@ -56,9 +56,9 @@ export function TabBar(): React.JSX.Element {
   const reconnect = useSessionStore((s) => s.reconnect)
   const openTerminal = useSessionStore((s) => s.openTerminal)
   const openConnEditor = useUiStore((s) => s.openConnEditor)
-  const closeLargeLog = useSftpStore((s) => s.closeLargeLog)
-  const editorTabActive = useSftpStore((s) => s.editorTabActive)
-  const setEditorTabActive = useSftpStore((s) => s.setEditorTabActive)
+  const clearActiveWorkspaceFileTab = useSftpStore((s) => s.clearActiveWorkspaceFileTab)
+  const activeEditorKey = useSftpStore((s) => s.activeEditorKey)
+  const activeLogKey = useSftpStore((s) => s.activeLogKey)
   /*
    * 标签 = 顶层的那些会话。分屏格不单独成为标签 —— 它们本来就在同一屏里，
    * 各占一个标签位会让标签条多出「同一连接开了三个」的错觉。
@@ -130,7 +130,7 @@ export function TabBar(): React.JSX.Element {
           <SessionTab
             key={s.id}
             session={s}
-            isActive={s.id === activeOwner && !editorTabActive}
+            isActive={s.id === activeOwner && activeEditorKey === null && activeLogKey === null}
             reconnecting={reconnectById[s.id]}
             color={connectionColorById.get(s.connectionId)}
             unread={unreadById[s.id] === true}
@@ -161,8 +161,7 @@ export function TabBar(): React.JSX.Element {
               setDropTarget(null)
             }}
             onActivate={() => {
-              closeLargeLog()
-              setEditorTabActive(false)
+              clearActiveWorkspaceFileTab()
               setActive(s.id)
             }}
             onContextMenu={(e) => openMenu(e, s.id)}
@@ -198,7 +197,7 @@ export function TabBar(): React.JSX.Element {
           title={t('common.tab.newTerminalHint')}
           disabled={activeSession.status !== 'connected'}
           onClick={() => {
-            setEditorTabActive(false)
+            clearActiveWorkspaceFileTab()
             openTerminal(activeSession.id)
           }}
         >

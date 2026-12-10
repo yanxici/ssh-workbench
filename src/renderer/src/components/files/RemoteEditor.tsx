@@ -5,7 +5,7 @@ import type { Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { isolateHistory } from '@codemirror/commands'
 import { useI18n } from '@/i18n'
-import { useSftpStore, type EditorTabMeta, type EditorConflict } from '@/stores/sftpStore'
+import { useSftpStore, type EditorTabMeta, type EditorConflict, fileTabKey } from '@/stores/sftpStore'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import { EDITOR_FONT_DEFAULT, type SelectionSummary } from '@/lib/editorText'
 import { useToastStore } from '@/stores/toastStore'
@@ -45,11 +45,13 @@ import type { CursorPos, RemoteEditorProps } from './remoteEditor/types'
  * 各条浮层/状态栏都在 ./remoteEditor/ 下按职责拆分；保存与脏态收尾留在这里。
  */
 export function RemoteEditor({
+  sessionId,
   revision,
   path,
   content,
   encoding = 'utf-8',
   active,
+  initialDirty = false,
   readMs = 0,
   readMode,
   fallbackReason,
@@ -83,13 +85,14 @@ export function RemoteEditor({
   )
   const requestCloseRef = useRef<() => void>(() => undefined)
   const toggleWordWrapRef = useRef<() => void>(() => undefined)
-  const dirtyRef = useRef(false)
+  // 切回带未保存草稿的标签时沿用其脏标记，否则标签圆点亮着、编辑器状态栏却显示已保存
+  const dirtyRef = useRef(initialDirty)
   const savedDocRef = useRef<Text | null>(null)
   const savingRef = useRef(false)
   const lastCloseRequestRef = useRef(closeRequest)
 
   const [ready, setReady] = useState(false)
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(initialDirty)
   const [saving, setSaving] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
@@ -107,6 +110,28 @@ export function RemoteEditor({
   onCloseRef.current = onClose
   onDirtyChangeRef.current = onDirtyChange
   tRef.current = t
+
+  /*
+   * 主区只挂激活的那个编辑器，切标签 = 卸载。草稿只在卸载这一刻序列化回 store：
+   * 每次按键（或每次脏标翻转）都 sliceDoc 会让 20MB 文件的输入延迟爆掉。
+   * 必须声明在 useEditorView 之前：卸载清理按声明顺序执行，它会先销毁 view。
+   * rev 不符说明文档已被重新载入，旧草稿不能回写覆盖新内容。
+   */
+  useEffect(() => {
+    return () => {
+      const view = viewRef.current
+      if (!view) return
+      const store = useSftpStore.getState()
+      const key = fileTabKey(sessionId, path)
+      const current = store.editorsByKey[key]
+      if (!current || current.rev !== revision) return
+      // 未改动且流式追加已落进 content（长度一致）时无需序列化
+      if (!dirtyRef.current && view.state.doc.length === current.content.length) return
+      store.updateEditorDraft(key, view.state.sliceDoc(), dirtyRef.current)
+    }
+    // 只在卸载时执行一次；sessionId/path/revision 变化都会因 key 变化而整体重建
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const isLarge = initialBytes >= LARGE_FILE_BYTES
 
