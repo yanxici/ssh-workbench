@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag (e.g., v1.6.4)'
+        description: 'Version tag (e.g., v2.8.0)'
         required: true
-        default: 'v1.6.4'
+        default: 'v2.8.0'
 
 permissions:
   contents: write
@@ -51,6 +51,18 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Electron 42 起，electron 包的 postinstall 不再下载运行时二进制，
+      # 改成「首次运行其 bin 时按需下载」，并新增 install-electron 脚本。
+      # 不补这一步，CI 上第一个跑 electron 的步骤（UI e2e）会先等 150MB 下载，
+      # 而且这段下载落在 retry 的 timeout 里，超时表现为「e2e 偶发失败」，
+      # 排查时会误以为是 CDP 或服务器的问题。
+      #
+      # --no：只下载二进制，不额外做什么（与旧 postinstall 行为一致）。
+      # 这一步命中 actions/cache 的 Electron 缓存时几乎是瞬时的。
+      - name: Install Electron runtime binary
+        shell: bash
+        run: npx install-electron --no
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -182,29 +194,19 @@ jobs:
             Write-Host "缺少发布产物，实际找到：$($assets -join ', ')" -ForegroundColor Red
             exit 1
           }
-          # Release 日志：从 CHANGELOG 现抽，抽不到直接失败。
-          # 历史问题：这里原本写的是 --notes "Release $tag"，CI 自动建 Release 时
+          # Release 正文：从 CHANGELOG.md 现抽本版条目，仓库里不再存 release-notes-<tag>.md。
+          # 历史问题一：这里原本写的是 --notes "Release $tag"，CI 自动建 Release 时
           # 正文就一行 "Release v1.8.0"，完整日志没有出口 —— 用户装到新版，
           # Release 页面只有一行标题，等于没有更新说明。
+          # 历史问题二：后来改成仓库里放 release-notes-<tag>.md，每版一个文件，
+          # 20 个版本 20 份重复正文，和 CHANGELOG 迟早分裂。现在只有一个出口。
           #
-          # 不做「找不到就拿别的版本日志顶上」的回退：v1.7 的日志挂到 v1.8 的
-          # Release 上，比空日志更误导。宁可红在这里，让人去补文件。
-          # 正文从 CHANGELOG.md 的 [<tag 去 v>] 段现抽（scripts/release-notes.cjs）。
-          # 仓库里不再有 release-notes-<tag>.md：一版一个文件堆在根目录，
-          # 内容与 CHANGELOG 重复，维护两份必然漂移。
-          $notesFile = "release-notes-$tag.generated.md"
-          node scripts/release-notes.cjs --version $($tag -replace '^v', '') --out $notesFile
-          if (-not (Test-Path $notesFile)) {
-            Write-Host "无法生成 $notesFile —— CHANGELOG 里没有这一版的条目，先写 CHANGELOG 再打 tag" -ForegroundColor Red
-            exit 1
-          }
-          $notesLen = (Get-Content $notesFile -Raw).Length
-          # 一行标题也算「有日志」就没意义了：低于 200 字符视为占位符。
-          if ($notesLen -lt 200) {
-            Write-Host "$notesFile 只有 $notesLen 字符，疑似占位符，拒绝发布" -ForegroundColor Red
-            exit 1
-          }
-          Write-Host "日志文件：$notesFile ($notesLen 字符)"
+          # 不做「找不到就拿别的版本顶上」的回退：v1.7 的日志挂到 v1.8 的
+          # Release 上，比空日志更误导。抽取器自己对「条目缺失 / 过短」exit 1。
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes-$tag.md"
+          node scripts/extract-release-notes.cjs $ver $notesFile
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Write-Host "日志来源：CHANGELOG.md [$ver] → $notesFile"
 
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {

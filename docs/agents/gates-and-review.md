@@ -11,11 +11,12 @@
 | 渲染层 UI 文案 | `npm run verify:i18n` |
 | 依赖 / 外联地址 | `npm run verify:privacy` |
 | 主题 / 间距 / 动效 | `node scripts/verify-theme.cjs`、`verify-design-tokens.cjs`、`verify-motion.cjs` |
-| 跨库同步 / 双栈兼容 | `node scripts/verify-cross-stack-compat.cjs` |
+| 主进程窗口配置 / preload 依赖 | `npm run verify:sandbox` |
+| 共享业务逻辑 / hooks / 纯函数 | `npm run test:unit` |
 | 剪贴板相关 | `node scripts/verify-clipboard.cjs` |
 | 对话框落点 | `node scripts/verify-dialog-dirs.cjs` |
 | Rust 原生核心 / `native/` | `npm run test:native` |
-| 版本号 / README / CHANGELOG | `npm run test:docs` |
+| 版本号 / README / CHANGELOG / AGENTS | `npm run test:docs` |
 | 文件传输 / hostkey / TFTP | `npm run test:features` |
 | 源码文件大小 / 变更预算 | `npm run verify:file-size`、`npm run check:diff-budget` |
 | 打包前 | `npm run verify:prepackage` |
@@ -44,5 +45,5 @@ node scripts/run-all-verify.cjs --list
 - **交互、焦点与快捷键冲突**：检查键盘（快捷键作用域、有选区 vs 无选区、中文输入法 IME 组合态、弹层打开是否漏透按键到终端、关闭后焦点是否归还）、鼠标（拖拽中途取消/右键/中键/双击/热区遮挡）、剪贴板与系统对话框落点。
 - **真实数据、规模与设备环境边界**：刻意过一遍对称与极端边界 —— 同名目录下载再回传（`tmp` → `/tmp`）、空目录/空列表、尾斜杠/空格/特殊字符路径、超长跨行提示符、数千条连接或几十 MB 大文件、高 RTT（150ms+）弱网、无 `sftp-server` 的 BusyBox/OpenWrt、非 UTF-8 串口、Windows 反斜杠与盘符根。
 - **失败反馈、数据安全与资源清理**：耗时或可能失败的操作须有即时加载态、防连点与可读报错，杜绝「点了没反应」或「静默假成功」；取消/关闭/异常退出时确认真停掉并释放句柄、连接、定时器与 `.part` 临时文件；保存局部配置时不得误清凭据或旧字段。
-- **视觉渲染与双栈兼容**：核对深浅主题、窗口缩放/极窄侧栏/长文本截断溢出、列表密度、滚动与选区层级；确认共享代码在发布库（Electron 33 / TW3 / React 18 / xterm 5）与实验库（Electron 45 / TW4 / React 19 / xterm 6）均无单栈失效。
+- **视觉渲染与一致性**：核对深浅主题、窗口缩放/极窄侧栏/长文本截断溢出、列表密度、滚动与选区层级；确认共享代码在 Electron 45 / React 19 / xterm 6 / Tailwind 4 下不出现空白变量或失效工具类（`node scripts/verify-cross-stack-compat.cjs` 只能兜住静态写法，实际渲染还得看）。
 - **防「假绿测试」**：不只在 0ms 本地快乐路径下验「没报错/能连通」；涉及时序、传输或故障恢复的改动，回归测试须注入可控延迟（如 100–150ms）、覆盖取消/失败分支并直接断言**对端真实状态**，高风险交互改动优先起隔离 `--user-data-dir` 实例实测。

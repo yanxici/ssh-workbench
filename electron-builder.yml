@@ -91,6 +91,10 @@ win:
   # 白边把绿色糊掉 —— 表现就是「图标明明是绿的，任务栏却发白」。
   icon: build/icon.ico
   # zip 产物名（不带空格，与 README 下载直链和 Gitee 发布脚本一致）；nsis / portable 各自有更具体的 artifactName 覆盖。
+  #
+  # electron-builder 26 的 schema 不再接受根级 `zip:` 段（会直接校验失败，
+  # 连安装包都打不出来），zip 的命名一并收到这里，由 win.artifactName 兜底。
+  # 别为了「显式写死 zip 名」再把根级 `zip:` 加回来。
   artifactName: ${name}-${version}-win.${ext}
   target:
     # ① 安装包（NSIS，可选安装目录、建桌面快捷方式）

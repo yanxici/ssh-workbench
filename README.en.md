@@ -2,12 +2,12 @@
   <img src="build/icon.png" width="88" height="88" alt="Portix icon">
   <h1>Portix</h1>
   <p><strong>A focused, zero-telemetry SSH and serial workbench for Windows</strong></p>
-  <p><code>Electron 33</code> · <code>React 18</code> · <code>xterm.js 5</code> · <code>Tailwind CSS 3</code> · <code>Vite 5</code></p>
+  <p><code>Electron 45</code> · <code>React 19</code> · <code>xterm.js 6</code> · <code>Tailwind CSS 4</code> · <code>Vite 7</code></p>
   <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
   <p>
     <a href="https://github.com/yanxici/ssh-workbench/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/yanxici/ssh-workbench?style=flat-square&color=34d399&label=release"></a>
     <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square">
-    <img alt="Electron 33" src="https://img.shields.io/badge/Electron-33-47848F?style=flat-square&logo=electron&logoColor=white">
+    <img alt="Electron 45" src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white">
     <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
   </p>
 </div>
@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.7.5 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.8.0 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.7.7** · [Changelog](./CHANGELOG.md)
+Current: **v2.8.0** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -75,15 +75,15 @@ Current: **v2.7.7** · [Changelog](./CHANGELOG.md)
 
 ## Download
 
-[**Download the latest v2.7.2 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**Download the latest v2.8.0 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.7.5.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.7.5-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.7.5-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.8.0.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.8.0-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.8.0-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
 
@@ -91,6 +91,13 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.8.0 · 2026-12-10
+
+- **A newer runtime and rendering engine underneath:** the app runtime, UI renderer, terminal component, and styling toolchain are upgraded together, so windows open faster, tabs and panes respond immediately, and typing echo plus large output finish sooner.
+- **Steadier with huge logs and heavy load:** opening remote logs of tens to hundreds of megabytes, or keeping many sessions running for hours, now holds memory and responsiveness far better instead of slowing down over time.
+- **Much stronger window isolation:** the interface runs in its own sandbox, so a misbehaving page cannot touch files or commands on your machine, and external web pages cannot borrow the app's capabilities to read local data or launch programs.
+- **Nothing lost when you upgrade:** saved connections, groups, commands, themes, shortcuts, and stored keys are kept as they are; the installer upgrades in place and auto-update keeps working, with no uninstall and reinstall.
 
 ### v2.7.7 · 2026-12-09
 
@@ -182,7 +189,7 @@ Every configurable action can be rebound under **Settings → Shortcuts**, with 
 
 ## Build from source
 
-Requires Node.js 18+ and npm.
+Requires Node.js 20+ and npm.
 
 ```powershell
 git clone https://github.com/yanxici/ssh-workbench.git
@@ -199,6 +206,8 @@ Common gates:
 | `npm run test:docs` | README / CHANGELOG version sync with `package.json` |
 | `npm run test:ipc` | IPC constants, registrations, and error-envelope completeness |
 | `npm run test:features` | Host-key, folder-upload, and TFTP regressions |
+| `npm run test:unit` | Vitest unit tests (`tests/**`, shared logic and pure functions) |
+| `npm run verify:sandbox` | Renderer sandbox and preload dependency boundaries |
 | `npm run verify:privacy` | Telemetry dependencies, `crashReporter`, and unlisted outbound hosts |
 | `npm run test:verify` | The full `verify-*.cjs` regression suite |
 | `npm run verify:prepackage` | Complete pre-packaging gate |
@@ -210,7 +219,7 @@ Common gates:
 | --- | --- |
 | `src/main/` | Electron main process: SSH, serial, SFTP, TFTP, updater, local storage |
 | `src/preload/` | Typed `window.api` bridge; the renderer never uses raw IPC strings |
-| `src/renderer/` | React 18 UI, xterm 5 terminal, panels, and i18n dictionaries |
+| `src/renderer/` | React 19 UI, xterm 6 terminal, panels, and i18n dictionaries |
 | `src/shared/` | IPC contract, shared types, remote-path rules |
 | `native/` | Rust native core: ZMODEM, serial hotplug, gzip, ZIP, directory walks, and log indexing over Node-API |
 | `scripts/` | Regressions, docs sync, privacy audit, theme and packaging checks |

@@ -5,6 +5,25 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-10
+
+<!-- release-notes:start -->
+- **换上了更新、更顺的底层引擎。** 这次把程序运行所依赖的底层框架和界面技术整体升级到新版本：窗口打开、标签切换、面板拖动都更跟手，输入回显和大段输出更少等待；打开几十上百 MB 的大日志、长时间高负载运行时，内存和响应也更稳，不容易越用越卡。
+- **窗口的安全隔离全面加强。** 界面的运行环境现在被放进独立的安全沙箱里，即使某个页面出现异常，也无法直接触碰你电脑上的文件和命令；外部网页同样不能借应用自身的能力读取本机数据或启动程序。
+- **升级不用重来。** 原有的连接、分组、常用命令、主题偏好、快捷键和已保存的密钥都原样保留；安装版可以直接覆盖升级，自动更新链路不变，不需要卸载重装，也不会在系统里留下两份程序。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **运行时与界面引擎整体升级到 Electron 45 主线**：Electron 33.4.11（Node 20 / Chromium 130 / ABI 130）→ 45.3.1（Node 24 / Chromium 156 / ABI 150），React 18.3.1 → 19.3.1、xterm 5.5 → 6.0、Tailwind CSS 3.4（`tailwind.config.js`）→ 4.3（CSS `@theme`，`tailwind.config.js` 已删除）、Vite 5 → 7、electron-vite 2 → 5、electron-builder 25 → 26.8.1、lucide-react 0.469 → 1.72。打包输出目录仍为 `dist-release`，`appId` / `productName` / `publish.repo` / NSIS 与 portable 的 `artifactName` 契约未变，老客户端可原地覆盖升级。
+- **`sandbox: true` 正式启用**：`src/main/bootstrap/window.ts` 的渲染进程沙箱由关闭改为开启，preload 仅依赖 `electron` 的 `contextBridge` / `ipcRenderer` / `webUtils`，由新增的 `scripts/verify-sandbox.cjs` 做静态断言与真沙箱冒烟守卫。
+- **CI 适配 Electron 42+ 的运行时下载变更**：`.github/workflows/release.yml` 与 `serial-spike.yml` 在 `npm ci` 之后补齐 `npx install-electron --no`，否则 `node_modules/electron/dist/electron.exe` 不存在，UI e2e 会先等一次 150 MB 下载并表现为「CDP 无可用页面目标」。
+- **Release 正文出口统一**：发版链路改为调用 `scripts/extract-release-notes.cjs`（旧 `scripts/release-notes.cjs` 已删除），正文取自 CHANGELOG 的 `release-notes:start/end` 短摘要块，抽取器对「条目缺失 / 过短」自身 `exit 1`。
+- **electron-builder 26 schema 适配**：移除根级 `zip:` 字段（26 的 schema 不再接受，会导致校验失败打不出包），zip 产物名继续由 `win.artifactName` 的 `${name}-${version}-win.${ext}` 提供；`copyright`、`publish.repo: ssh-workbench`、`directories.output: dist-release` 均保留。
+- **文档与门禁对齐统一主线**：`AGENTS.md` 与 `docs/agents/*` 去掉双仓对照口径，改为 v2.8.0 单一主线；`scripts/verify-docs-sync.cjs` 改判 `AGENTS.md` 的当前版本行（不再要求已删除的 `docs/agents/repo-lines-and-pitfalls.md`），继续校验两份 README 的版本行、正文与下载区版本引用，以及 CHANGELOG `[2.8.0]` 条目与正文长度；新增「文档技术栈主版本必须等于 `package.json`」判据，升级时不会留下 `Electron 45` 与依赖 47 各说各话。
+- **文档同步判据补两处漏检**：`README.md` / `README.en.md` 的「最近更新」首条必须是新版本（追加到末尾不算数），`AGENTS.md` 的 `当前版本 **vX.Y.Z**` 与 `package.json` 同源核对。变异测试确认把版本行改回 v2.7.9、把 `React` 改成 18 都会点名行号变红。
+- **主线守卫与 Vitest 单测体系收口**：`scripts/verify-repo-line.cjs` 已收敛为统一发布主线 Electron 45 守卫（校验 `yanxici/ssh-workbench`、`dist-release` 与无 `tailwind.config.js`）；`scripts/verify-privacy.cjs` 保留 `gitee.com` 白名单；接入 `Vitest`（20 个测试文件 / 368 条用例），退役 13 个依赖 `.tsc-verify` 的冗余脚本并将 `NEEDS_TSC` 收缩至仅 1 项。
+
 ## [2.7.7] - 2026-12-09
 
 <!-- release-notes:start -->

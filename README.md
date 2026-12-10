@@ -2,12 +2,12 @@
   <img src="build/icon.png" width="88" height="88" alt="Portix 图标">
   <h1>Portix</h1>
   <p><strong>现代、克制、零遥测的 SSH 与串口终端工作台</strong></p>
-  <p><code>Electron 33</code> · <code>React 18</code> · <code>xterm.js 5</code> · <code>Tailwind CSS 3</code> · <code>Vite 5</code></p>
+  <p><code>Electron 45</code> · <code>React 19</code> · <code>xterm.js 6</code> · <code>Tailwind CSS 4</code> · <code>Vite 7</code></p>
   <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
   <p>
     <a href="https://github.com/yanxici/ssh-workbench/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/yanxici/ssh-workbench?style=flat-square&color=34d399&label=release"></a>
     <img alt="平台" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square">
-    <img alt="Electron 33" src="https://img.shields.io/badge/Electron-33-47848F?style=flat-square&logo=electron&logoColor=white">
+    <img alt="Electron 45" src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white">
     <img alt="许可证" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square">
   </p>
 </div>
@@ -18,9 +18,9 @@
 
 Portix 是一个面向嵌入式研发、现场运维与 SRE 的 Windows 桌面 SSH / 串口工作台。它把交互式终端、SFTP / ShellFS 文件树、串口刷机、内置 TFTP、端口转发和一键巡检收进同一个会话里，不依赖外部工具，也不发送遥测。
 
-Portix v2.7.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
+Portix v2.8.0 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
 
-当前版本：**v2.7.7** · [更新日志](./CHANGELOG.md)
+当前版本：**v2.8.0** · [更新日志](./CHANGELOG.md)
 
 > [!NOTE]
 > **品牌与仓库命名。** 自 v2.5.1 起，产品名统一为 **Portix**（窗口标题、图标与 `Portix.exe`）。为保证自动更新链路和历史数据兼容，安装包文件名、仓库标识与本地数据目录仍沿用 `ssh-workbench`。
@@ -75,15 +75,15 @@ Portix v2.7.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 
 ## 下载
 
-[**下载最新版 v2.7.2 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**下载最新版 v2.8.0 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 正式发布只针对 Windows 10/11（x64）。三个包任选一个：
 
 | 方式 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装版（推荐） | `ssh-workbench-Setup-2.7.5.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
-| 便携版 | `ssh-workbench-2.7.5-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
-| 免安装 zip | `ssh-workbench-2.7.5-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
+| 安装版（推荐） | `ssh-workbench-Setup-2.8.0.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
+| 便携版 | `ssh-workbench-2.8.0-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
+| 免安装 zip | `ssh-workbench-2.8.0-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
 
 国内优先使用 Gitee 同源镜像；Gitee 不可达时，可改用 GitHub 官方，或给完整 GitHub 下载地址加 `https://gh-proxy.com/` 前缀（第三方透传，可用性不由本项目保证）。应用内更新默认也走多通道：未配置代理时优先 Gitee，失败后回退 GitHub 与内置加速站；配置了更新代理则优先 GitHub 差量更新。
 
@@ -91,6 +91,13 @@ Portix v2.7.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 > 发布包未做 Authenticode 签名，Windows SmartScreen 会显示“未知发布者”。首次运行请选择 **更多信息 → 仍要运行**。每个产物的 SHA-512 都记录在同版本 `latest.yml` 中；需要核对时，`Get-FileHash -Algorithm SHA512` 的输出要先从十六进制转成 Base64 再比对。
 
 ## 最近更新
+
+### v2.8.0 · 2026-12-10
+
+- **底层引擎和界面框架一起换新**：程序运行的底层框架、界面渲染、终端组件和样式工具链整体升级到新版本，窗口弹出、标签切换、面板拖动更跟手，输入回显和大段输出等待更少。
+- **大日志与高负载更稳**：打开几十上百 MB 的远程日志、连续开很多会话长时间挂着跑，内存占用和响应速度都更稳定，不容易越用越卡。
+- **窗口安全隔离全面加强**：界面运行在独立沙箱里，页面异常也碰不到本机文件和命令，外部网页更无法借应用的能力读取数据或启动程序。
+- **升级不丢东西**：已有的连接、分组、常用命令、主题、快捷键和已保存的密钥原样保留；安装版直接覆盖升级，自动更新照常工作，不用卸载重装。
 
 ### v2.7.7 · 2026-12-09
 
@@ -183,7 +190,7 @@ Portix v2.7.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 
 ## 从源码运行
 
-需要 Node.js 18+ 与 npm。
+需要 Node.js 20+ 与 npm。
 
 ```powershell
 git clone https://github.com/yanxici/ssh-workbench.git
@@ -200,6 +207,8 @@ npm run dev
 | `npm run test:docs` | README / CHANGELOG 与 `package.json` 版本同步 |
 | `npm run test:ipc` | IPC 通道常量、注册点与错误包装完整性 |
 | `npm run test:features` | 主机指纹、文件夹上传与 TFTP 回归 |
+| `npm run test:unit` | Vitest 单测（`tests/**`，共享逻辑与纯函数） |
+| `npm run verify:sandbox` | 渲染进程沙箱与 preload 依赖边界 |
 | `npm run verify:privacy` | 遥测依赖、`crashReporter` 与未登记出站主机 |
 | `npm run test:verify` | 全部 `verify-*.cjs` 回归 |
 | `npm run verify:prepackage` | 打包前的完整门禁 |
@@ -211,7 +220,7 @@ npm run dev
 | --- | --- |
 | `src/main/` | Electron 主进程：SSH、串口、SFTP、TFTP、更新器与本地存储 |
 | `src/preload/` | 类型安全的 `window.api` 桥，渲染层不直接碰 IPC 字符串 |
-| `src/renderer/` | React 18 界面、xterm 5 终端、面板与 i18n 词典 |
+| `src/renderer/` | React 19 界面、xterm 6 终端、面板与 i18n 词典 |
 | `src/shared/` | IPC 契约、共享类型与远端路径规则 |
 | `native/` | Rust 原生核心：ZMODEM、串口热插拔、gzip、ZIP、目录遍历与日志索引（Node-API） |
 | `scripts/` | 回归、文档同步、隐私审计、主题与打包检查 |

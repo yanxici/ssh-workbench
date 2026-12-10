@@ -49,6 +49,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Electron 42 起运行时二进制不在 postinstall 下载，改成首次运行 bin 时按需下载。
+      # 下面两步直接调 node_modules/electron/dist/electron.exe，不补这一步会报文件不存在。
+      - name: Install Electron runtime binary
+        shell: bash
+        run: npx install-electron --no
+
       # 第一层：裸 Node 能加载。快，失败原因最清晰（缺二进制 / 架构不对）。
       - name: Probe bindings under plain Node
         run: node scripts/verify-serial-native.cjs
