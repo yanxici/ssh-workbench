@@ -1,6 +1,7 @@
 import { safeStorage } from 'electron'
 import { join } from 'node:path'
 import { JsonStore, dataDir } from './jsonStore'
+import { recordError } from './errorLog'
 
 /**
  * 凭据保险箱：密码 / 私钥口令永远不以明文落盘。
@@ -41,6 +42,27 @@ const store = new JsonStore<Record<string, StoredSecret>>(
 /** safeStorage 不可用时的内存降级 */
 const memoryFallback = new Map<string, PlainSecret>()
 
+/** 是否已暴露过降级告警，避免重复记录同一个告警 */
+let vaultDegradedWarned = false
+
+function warnVaultDegraded(): void {
+  if (vaultDegradedWarned) return
+  vaultDegradedWarned = true
+  void recordError({
+    level: 'warn',
+    source: 'vault',
+    title: '凭据加密服务不可用，本次启动降级为内存临时态',
+    detail:
+      '系统加密服务（Windows DPAPI / macOS Keychain / Linux libsecret）不可用。' +
+      '本次运行中凭据仅保存在内存，重启后需重新输入密码。' +
+      '已输入的密码仍可正常连接，但不会持久化到磁盘。' +
+      'Linux 用户可安装 gnome-keyring 或 kwallet 以启用加密持久化。'
+  })
+  console.warn(
+    '[vault] safeStorage 不可用，降级为内存临时态。凭据不会持久化，重启后需重新输入。'
+  )
+}
+
 function encrypt(plain: string): string {
   return safeStorage.encryptString(plain).toString('base64')
 }
@@ -67,6 +89,7 @@ export async function setSecretsBulk(entries: Array<[string, PlainSecret]>): Pro
   ])
 
   if (!safeStorage.isEncryptionAvailable()) {
+    warnVaultDegraded()
     for (const [id, s] of cleaned) {
       if (s.password || s.passphrase || s.proxyPassword) memoryFallback.set(id, s)
       else memoryFallback.delete(id)
@@ -106,6 +129,7 @@ export async function replaceAllSecrets(entries: Array<[string, PlainSecret]>): 
   ])
 
   if (!safeStorage.isEncryptionAvailable()) {
+    warnVaultDegraded()
     await store.write({})
     memoryFallback.clear()
     for (const [id, s] of cleaned) {
@@ -150,6 +174,7 @@ export async function setSecret(connectionId: string, secret: PlainSecret): Prom
   }
 
   if (!safeStorage.isEncryptionAvailable()) {
+    warnVaultDegraded()
     if (clean.password || clean.passphrase || clean.proxyPassword) {
       memoryFallback.set(connectionId, clean)
       return

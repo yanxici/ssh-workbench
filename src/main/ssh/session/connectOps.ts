@@ -79,6 +79,7 @@ export function endQuietly(client: Client | null | undefined, jumps: Client[]): 
 
 /** 逐跳建立 ProxyJump 链，返回最终到目标主机的连接 */
 export async function connectThroughJumps(
+  ctx: ConnectOpsContext,
   record: SessionRecord,
   target: Connection,
   targetCfg: ConnectConfig,
@@ -118,16 +119,20 @@ export async function connectThroughJumps(
           throw new Error(hostKeyMismatchMessage(jumpConn, hint, true))
         }
       }
-      throw err
+      // 建链失败时，已建立的跳板机连接必须被清理（调用方的 openSsh 会 endQuietly）
+      throw new Error(`跳板机 ${jumpConn.host}:${jumpConn.port} 连接失败：${humanizeConnectError(raw)}`)
     }
     // 跳板机 Client 必须绑 'error'，避免网络抖动时 ssh2 抛出未捕获异常（R-C4）
     client.on('error', (err: Error) => {
+      if (record.closed || record.closedByUser) return
       void recordError({
         level: 'warn',
         source: 'session',
-        title: `跳板机 ${jumpConn.host}:${jumpConn.port} 连接异常`,
+        title: `跳板机 ${jumpConn.host}:${jumpConn.port} 运行期异常`,
         detail: err.message
       })
+      // 跳板机运行期错误会导致整条链路不可用，触发主连接清理
+      ctx.teardown(record, 'error', `跳板机 ${jumpConn.host}:${jumpConn.port} 异常：${err.message}`)
     })
     client.on('close', () => {
       // 只报意外掉线；用户主动关或会话已 teardown 属于正常收尾
@@ -137,6 +142,8 @@ export async function connectThroughJumps(
         source: 'session',
         title: `跳板机 ${jumpConn.host}:${jumpConn.port} 连接已关闭`
       })
+      // 跳板机意外断开会导致整条链路不可用，触发主连接清理
+      ctx.teardown(record, 'disconnected', `跳板机 ${jumpConn.host}:${jumpConn.port} 已断开`)
     })
     if (record.closed) {
       endQuietly(client, [])
@@ -207,7 +214,7 @@ export async function openSsh(
     const useJump = conn.proxyJump && conn.proxyJump.length > 0
     if (useJump) ctx.emitStatus(record, 'connecting', undefined, 'jump')
     const client = useJump
-      ? await connectThroughJumps(record, conn, cfg, settings, secret.proxyPassword)
+      ? await connectThroughJumps(ctx, record, conn, cfg, settings, secret.proxyPassword)
       : await connectWithOptionalProxy(cfg, {
           host: conn.host,
           port: conn.port,

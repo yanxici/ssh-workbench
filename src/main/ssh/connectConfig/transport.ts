@@ -27,7 +27,7 @@ export function connectClient(
      * 就是主进程级 uncaughtException。这里只摘掉自己那两个具名监听，再挂一个
      * 空监听兜底，把「关连接」这段时间里的一切错误吃掉。
      */
-    const swallow = (): void => {}
+    const ignoreClosingError = (): void => {}
     const releaseSock = (): void => {
       if (!sock) return
       try {
@@ -43,7 +43,7 @@ export function connectClient(
       clearTimeout(timer)
       client.removeListener('ready', onReady)
       client.removeListener('error', onError)
-      client.on('error', swallow)
+      client.on('error', ignoreClosingError)
       try {
         client.end()
       } catch {
@@ -73,8 +73,17 @@ export function connectClient(
        * 挂在这里而不是逐调用点补：所有拿到 Client 的路径都经过 onReady，
        * 一处兜住，兄弟文件不用各自记得。EventEmitter 会依次执行全部监听器，
        * 所以业务侧的 client.on('error', fn) 照常收到回调，不会被这里屏蔽。
+       *
+       * 受控兜底：当 listenerCount('error') === 1（即只有这个兜底监听）时，
+       * 说明调用方尚未绑定或已移除业务 error 监听，记录 console.warn 而非静默吞掉；
+       * 当已有业务监听时交由业务监听器处理，这里只防止 Node 抛出 uncaughtException。
        */
-      client.on('error', swallow)
+      const onUnhandledRuntimeError = (err: Error): void => {
+        if (client.listenerCount('error') === 1) {
+          console.warn('[ssh] unhandled client runtime error:', err.message)
+        }
+      }
+      client.on('error', onUnhandledRuntimeError)
       resolve(client)
     }
     function onError(err: Error): void {
