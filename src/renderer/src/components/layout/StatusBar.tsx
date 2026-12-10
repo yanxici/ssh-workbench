@@ -37,6 +37,7 @@ import {
   type TransferSummary
 } from './statusBar/statusMeta'
 import { SerialSegment, useBaudMenu } from './statusBar/SerialSegment'
+import { hasRemoteShell, isLocalSession } from '@/stores/session/selectors'
 
 /**
  * 底部状态栏（28px，面板底 + 极细上边框，与 --size-statusbar 同口径）。
@@ -99,8 +100,8 @@ export function StatusBar(): React.JSX.Element {
 
   /* ---------- Git 分支：活动会话变更或有连接时查一次 ---------- */
   useEffect(() => {
-    // 串口设备没有 shell，拿它跑 git 每切一次标签就刷一条错误日志
-    if (!sessionId || !connected || session?.kind === 'serial') {
+    // 只对 SSH 有意义：串口没有 shell，本地终端也没有远端 git 仓库
+    if (!sessionId || !connected || !hasRemoteShell(session)) {
       setBranch(null)
       return
     }
@@ -118,7 +119,7 @@ export function StatusBar(): React.JSX.Element {
       cancelled = true
     }
     // session?.kind 也要进依赖：串口/SSH 之间切换时不能复用上一份分支名
-  }, [sessionId, connected, session?.kind])
+  }, [sessionId, connected, session])
 
   useEffect(() => {
     return () => {
@@ -335,6 +336,18 @@ export function StatusBar(): React.JSX.Element {
 
       {session?.kind === 'serial' ? (
         <SerialSegment session={session} connected={connected} menu={baudMenu} />
+      ) : session && isLocalSession(session) ? (
+        <>
+          <span className="rounded-sm bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">
+            {session.shell?.label ?? 'Local'}
+          </span>
+          <Sep />
+          <span>UTF-8</span>
+          <Sep />
+          <span className="font-mono tabular-nums">
+            {session.cols}×{session.rows}
+          </span>
+        </>
       ) : session ? (
         <>
           <span className="rounded-sm bg-chrome px-1.5 py-px font-mono text-3xs font-medium text-ink-2">

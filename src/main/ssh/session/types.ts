@@ -3,6 +3,7 @@ import type {
   ConnKind,
   ConnPhase,
   ConnStatus,
+  LocalShellInfo,
   ReconnectEvent,
   SerialConfig,
   SerialPortInfo,
@@ -48,6 +49,8 @@ export interface SessionRecord {
   jumpClients: Client[]
   /** 串口参数快照，仅 kind='serial' 时有值 */
   serialConfig?: SerialConfig
+  /** 本地终端 Shell 快照，仅 kind='local' 时有值 */
+  shell?: LocalShellInfo
   /** 输出合帧缓冲（已解码文本，原始字节单独暂存给 ZMODEM） */
   pendingText: string[]
   pendingRaw: Buffer[]
@@ -165,6 +168,21 @@ export interface ProbeTickerContext {
   getHandlers: () => SessionEvents | null
 }
 
+export interface LocalOpsContext {
+  sessions: Map<string, SessionRecord>
+  pendingSizes: Map<string, { cols: number; rows: number }>
+  newRecord: (init: SessionRecordInit) => SessionRecord
+  listShells: () => LocalShellInfo[]
+  makeLocalTransport: (
+    shell: LocalShellInfo,
+    cwd: string | undefined,
+    events: TransportEvents
+  ) => Transport
+  transportEvents: (record: SessionRecord) => TransportEvents
+  emitStatus: (record: SessionRecord, status: ConnStatus, error?: string, phase?: ConnPhase) => void
+  failRecord: (record: SessionRecord, message: string) => void
+}
+
 export interface ConnectOpsContext {
   sessions: Map<string, SessionRecord>
   reconnectState: Map<string, ReconnectEntry>
@@ -189,6 +207,7 @@ export interface SessionRecordInit {
   rows: number
   latencyMs?: number
   serialConfig?: SerialConfig
+  shell?: LocalShellInfo
 }
 
 /** 造一条会话记录（两种 kind 共用的字段初始化） */
@@ -208,6 +227,7 @@ export function createSessionRecord(init: SessionRecordInit): SessionRecord {
     latencyMs: init.latencyMs,
     jumpClients: [],
     serialConfig: init.serialConfig,
+    shell: init['shell'],
     pendingText: [],
     pendingRaw: [],
     flushState: createAdaptiveFlushState(),
@@ -236,6 +256,7 @@ export function toSessionInfo(s: SessionRecord): SessionInfo {
     latencyMs: s.latencyMs,
     cols: s.cols,
     rows: s.rows,
+    shell: s['shell'],
     baudRate: s.serialConfig?.baudRate
   }
 }

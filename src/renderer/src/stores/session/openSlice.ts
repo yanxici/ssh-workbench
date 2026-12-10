@@ -1,4 +1,5 @@
-import type { StateCreator } from 'zustand'
+import type { StateCreator, StoreApi } from 'zustand'
+import type { SessionInfo } from '@shared/types'
 import { connectionTarget } from '@shared/serialDisplay'
 import { uid } from '@/lib/utils'
 import { tNow } from '@/i18n/core'
@@ -7,13 +8,107 @@ import { resetSessionCwd } from '../cwdStore'
 import { terminalRegistry } from './terminalRegistry'
 import type { SessionState, SessionUi } from './types'
 
-/** 建连类动作：新开会话 / 原地重连 / 复用连接开新终端 */
-export type SessionOpenSlice = Pick<SessionState, 'open' | 'reconnect' | 'openTerminal'>
+/** 建连类动作：新开会话 / 原地重连 / 复用连接开新终端 / 本地终端 */
+export type SessionOpenSlice = Pick<
+  SessionState,
+  'open' | 'reconnect' | 'openTerminal' | 'openLocal'
+>
+
+type SetFn = StoreApi<SessionState>['setState']
+type GetFn = () => SessionState
+
+interface LocalStartOpts {
+  shellId?: string
+  cwd?: string
+  cols?: number
+  rows?: number
+  /** 新标签插到这个下标之后；缺省追加到末尾 */
+  afterIdx?: number
+}
+
+/**
+ * 起一个本地终端：先同步插入占位标签，再异步让主进程拉起 PTY。
+ *
+ * 为什么 id 要同步给出：splitStore 通过 openTerminal 拿新 id 立刻放进分屏格，
+ * 等 Promise 回来再给 id 的话，本地会话就没法「向右分屏」。
+ * sessionId 由渲染层生成并传给主进程：主进程在 resolve 之前就会广播 connecting /
+ * connected，占位标签已在 store 里，这两次状态事件才有地方落。
+ */
+function startLocal(
+  set: SetFn,
+  get: GetFn,
+  opts: LocalStartOpts
+): { id: string; done: Promise<string | null> } {
+  const id = uid()
+  const cols = opts.cols ?? 80
+  const rows = opts.rows ?? 24
+  const label = tNow('term.local.title')
+  const session: SessionUi = {
+    id,
+    connectionId: opts.shellId ? `local:${opts.shellId}` : 'local',
+    connectionName: label,
+    host: '',
+    username: '',
+    kind: 'local',
+    target: label,
+    title: label,
+    status: 'connecting',
+    cols,
+    rows,
+    createdAt: Date.now()
+  }
+  set((s) => {
+    const next = [...s.sessions]
+    const at = opts.afterIdx === undefined ? next.length : opts.afterIdx + 1
+    next.splice(at, 0, session)
+    return { sessions: next, activeId: id }
+  })
+
+  const fail = (reason: string): null => {
+    // 用户在打开途中已经关了这个标签：主进程报的「会话已关闭」不必再弹
+    if (!get().sessions.some((x) => x.id === id)) return null
+    // 打开失败的本地标签没有可「重连」的东西，留着只是一块死屏，直接收掉
+    get().close(id)
+    useToastStore.getState().push({
+      kind: 'error',
+      title: tNow('term.local.openFailed'),
+      detail: reason
+    })
+    return null
+  }
+
+  const apply = (info: SessionInfo): string | null => {
+    if (!get().sessions.some((x) => x.id === id)) return null
+    set((s) => ({
+      sessions: s.sessions.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              connectionId: info.connectionId,
+              connectionName: info.connectionName,
+              target: info.target,
+              title: info.title || info.connectionName,
+              shell: info.shell
+            }
+          : x
+      )
+    }))
+    return id
+  }
+
+  // 同 open()：preload 是裸 invoke，必须 catch，否则 rejected promise 漏成 unhandledrejection
+  const done = window.api.session
+    .openLocal({ sessionId: id, shellId: opts.shellId, cwd: opts.cwd, cols, rows })
+    .then((res) => (res.ok ? apply(res.data) : fail(res.error)))
+    .catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)))
+  return { id, done }
+}
 
 export const createSessionOpenSlice: StateCreator<SessionState, [], [], SessionOpenSlice> = (
   set,
   get
 ) => ({
+  openLocal: (shellId, cwd) => startLocal(set, get, { shellId, cwd }).done,
   open: (conn) => {
     const id = uid()
     const session: SessionUi = {
@@ -72,6 +167,12 @@ export const createSessionOpenSlice: StateCreator<SessionState, [], [], SessionO
   reconnect: (id) => {
     const s = get().sessions.find((x) => x.id === id)
     if (!s || s.status === 'connecting' || s.status === 'connected') return
+    /*
+     * 本地 Shell 退出后没有「原地重连」：PTY 进程已经没了，同 id 再开主进程会直接
+     * 返回旧记录。走 SSH 的 session.open 更糟 —— connectionId 是 local:xxx，必报错。
+     * 断开遮罩里的「重新打开」按钮会新开一个本地标签；这里（含断开后按回车）一律不动。
+     */
+    if (s.kind === 'local') return
     resetSessionCwd(id)
     get().updateStatus(id, 'connecting')
     terminalRegistry
@@ -106,6 +207,18 @@ export const createSessionOpenSlice: StateCreator<SessionState, [], [], SessionO
     const hostIdx = sessions.findIndex((x) => x.id === hostId)
     const host = sessions[hostIdx]
     if (!host) return null
+    /*
+     * 本地会话「再开一个终端」= 用同一个 Shell 再起一个 PTY，与原标签是否还活着无关，
+     * 所以放在 connected 判断之前。id 同步返回，分屏能直接用。
+     */
+    if (host.kind === 'local') {
+      return startLocal(set, get, {
+        shellId: host.shell?.id,
+        cols: host.cols,
+        rows: host.rows,
+        afterIdx: hostIdx
+      }).id
+    }
     if (host.status !== 'connected') {
       useToastStore.getState().push({
         kind: 'warning',

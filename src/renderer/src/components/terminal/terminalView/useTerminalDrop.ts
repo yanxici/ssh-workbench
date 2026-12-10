@@ -1,11 +1,17 @@
 import type * as React from 'react'
 import { useState } from 'react'
 import type { SessionUi } from '@/stores/sessionStore'
+import { terminalRegistry } from '@/stores/sessionStore'
 import { useCwdStore } from '@/stores/cwdStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { call } from '@/lib/ipc'
-import { countDraggedFiles, decideDropAction, type DropAction } from '@/lib/terminalDrop'
+import {
+  countDraggedFiles,
+  decideDropAction,
+  formatLocalDropPaths,
+  type DropAction
+} from '@/lib/terminalDrop'
 import { resolveUploadDir } from '@/lib/uploadDir'
 import { invalidateDir } from '@/lib/dirCache'
 import { useI18n } from '@/i18n'
@@ -115,6 +121,19 @@ export function useTerminalDrop(session: SessionUi): TerminalDrop {
   const runDropAction = (action: DropAction, paths: string[]): void => {
     if (action === 'trzsz') startTrzszUpload(sessionId, t('term.view.trzszUploadFailed'), paths)
     else if (action === 'sftp') void uploadViaSftp(paths)
+    else if (action === 'paste') pasteLocalPaths(paths)
+  }
+
+  /*
+   * 本地终端：走 term.paste 而不是直接 session.write —— 这样和手动粘贴同一条链路，
+   * 开了 bracketed paste 的 shell 不会把路径里的特殊字符当按键执行，同步输入也照常生效。
+   */
+  const pasteLocalPaths = (paths: string[]): void => {
+    const text = formatLocalDropPaths(paths)
+    if (!text) return
+    const entry = terminalRegistry.get(sessionId)
+    entry?.term.paste(text)
+    entry?.term.focus()
   }
 
   const onDragOver = (e: DivDragEvent): void => {
@@ -128,6 +147,11 @@ export function useTerminalDrop(session: SessionUi): TerminalDrop {
     e.preventDefault()
     e.stopPropagation()
     e.dataTransfer.dropEffect = 'copy'
+    /* 粘路径不需要「松开即上传到 xx」的遮罩：那句文案对本地终端是错的 */
+    if (action === 'paste') {
+      if (dropHint) setDropHint(null)
+      return
+    }
     setDropHint((prev) =>
       prev && prev.action === action && prev.files === fileCount && prev.dir === dropCwd
         ? prev

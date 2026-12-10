@@ -19,6 +19,7 @@ import { isMuted, normalizeNotifyPrefs } from '@/lib/notifyPlan'
 import { MAX_PANES } from '@/lib/paneTree'
 import { useI18n } from '@/i18n'
 import { ownerOfPane, paneCountOf } from './constants'
+import { canMultiShell, hasRemoteShell } from '@/stores/session/selectors'
 
 /**
  * 标签右键菜单的条目构造器。
@@ -60,11 +61,15 @@ export function useTabMenu({
     const canReconnect = s && (s.status === 'disconnected' || s.status === 'error')
     const connId = s?.connectionId
     /*
-     * 串口会话不能分屏、也不能「新建终端」：
-     * 两者都走 session.open(复用连接)，而串口是独占的一个文件句柄，
-     * 复用会开出第二个抢同一个 COM 口的会话，两个都是死的。
+     * 新建终端与分屏：SSH 复用连接，本地再起 PTY；串口独占不行。
      */
-    const serial = s?.kind === 'serial'
+    const canOpen = s && s.status === 'connected' && canMultiShell(s)
+    const canSplit = s && s.status === 'connected' && canMultiShell(s) && paneCount(ownerOf(id)) < MAX_PANES
+    /*
+     * 静音只对远程会话（SSH）有意义，本地终端不涉及通知
+     */
+    const showMute = s && hasRemoteShell(s)
+
     return [
       ...(canReconnect
         ? [
@@ -78,7 +83,7 @@ export function useTabMenu({
       {
         label: t('common.tab.openTerminal'),
         icon: <SquarePlus size={12} />,
-        disabled: s?.status !== 'connected' || serial,
+        disabled: !canOpen,
         onClick: () => openTerminal(id)
       },
       {
@@ -93,15 +98,19 @@ export function useTabMenu({
        * 「本连接不弹通知」/「恢复本连接通知」两句本身就说明了当前状态，
        * 比一个需要眼睛去对齐的小方框更快读懂。
        */
-      {
-        label: muted(connId) ? t('common.tab.unmuteConn') : t('common.tab.muteConn'),
-        icon: muted(connId) ? <BellRing size={12} /> : <BellOff size={12} />,
-        disabled: !connId || !notifyPrefs.enabled,
-        onClick: () => {
-          if (!connId) return
-          toggleMuteConnection(connId, !muted(connId))
-        }
-      },
+      ...(showMute
+        ? [
+            {
+              label: muted(connId) ? t('common.tab.unmuteConn') : t('common.tab.muteConn'),
+              icon: muted(connId) ? <BellRing size={12} /> : <BellOff size={12} />,
+              disabled: !connId || !notifyPrefs.enabled,
+              onClick: () => {
+                if (!connId) return
+                toggleMuteConnection(connId, !muted(connId))
+              }
+            }
+          ]
+        : []),
       /*
        * 分屏入口放在标签右键里，不做「把标签拖到边缘」。
        * 拖拽已经有「调整标签顺序」这一层含义，再加落点分屏要在
@@ -111,13 +120,13 @@ export function useTabMenu({
       {
         label: t('common.tab.splitRight'),
         icon: <Columns2 size={12} />,
-        disabled: s?.status !== 'connected' || serial || paneCount(ownerOf(id)) >= MAX_PANES,
+        disabled: !canSplit,
         onClick: () => splitPane(id, 'row')
       },
       {
         label: t('common.tab.splitDown'),
         icon: <Rows2 size={12} />,
-        disabled: s?.status !== 'connected' || serial || paneCount(ownerOf(id)) >= MAX_PANES,
+        disabled: !canSplit,
         onClick: () => splitPane(id, 'col')
       },
       /*

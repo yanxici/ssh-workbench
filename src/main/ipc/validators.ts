@@ -89,6 +89,7 @@ function fromRules(rules: Rule[]): Guard {
 /** 只列高危/易错通道；其余通道保持原样（由 handler 自己兜底）。 */
 const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
   'session:open': ['object'],
+  'session:openLocal': ['object'],
   'session:openShell': ['object'],
   'session:write': ['nonEmptyString', 'string'],
   'session:resize': ['nonEmptyString', 'number', 'number'],
@@ -272,6 +273,26 @@ const STRUCTURAL: Partial<Record<IpcInvokeChannel, Guard>> = {
     if (!isNonEmptyString(input.connectionId)) return 'connectionId 必须是非空字符串'
     if (!isFiniteNumber(input.cols) || input.cols <= 0) return 'cols 必须是正数'
     if (!isFiniteNumber(input.rows) || input.rows <= 0) return 'rows 必须是正数'
+    return null
+  },
+  'session:openLocal': (args) => {
+    const input = args[0]
+    if (!isPlainObject(input)) return '参数 1 必须是对象'
+    if (input.sessionId !== undefined && !isNonEmptyString(input.sessionId)) {
+      return 'sessionId 必须是非空字符串或省略'
+    }
+    if (input.shellId !== undefined && !isNonEmptyString(input.shellId)) {
+      return 'shellId 必须是非空字符串或省略'
+    }
+    if (input.cwd !== undefined && !isNonEmptyString(input.cwd)) {
+      return 'cwd 必须是非空字符串或省略'
+    }
+    if (input.cols !== undefined && (!isFiniteNumber(input.cols) || input.cols <= 0)) {
+      return 'cols 必须是正数或省略'
+    }
+    if (input.rows !== undefined && (!isFiniteNumber(input.rows) || input.rows <= 0)) {
+      return 'rows 必须是正数或省略'
+    }
     return null
   },
   'session:openShell': (args) => {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { LayoutGrid, Loader2 } from 'lucide-react'
 import type { RemoteFile } from '@shared/types'
 import type { SessionUi } from '@/stores/sessionStore'
+import { isLocalSession } from '@/stores/sessionStore'
 import { busyPathKey, useSftpStore } from '@/stores/sftpStore'
 import { cn } from '@/lib/utils'
 import { UploadTargetDialog } from './UploadTargetDialog'
@@ -67,7 +68,14 @@ export function FileExplorer({
     closeMenu()
   }, [resetDirs, closeMenu])
 
-  const nav = useExplorerNav(session, onSessionReset)
+  /*
+   * 本地终端没有 SFTP：把它当成「无会话」喂给导航与加载 hook，
+   * 否则 connected 的本地会话会触发 sftp.bootstrap / home，主进程只会回一串报错。
+   */
+  const localOnly = session ? isLocalSession(session) : false
+  const remote = localOnly ? null : session
+
+  const nav = useExplorerNav(remote, onSessionReset)
   const { tab, setTab, home, currentDir, openDirs, selected, setSelected, filter, setFilter } = nav
   const { follow, toggleFollow, toggleDir, goto, revealPath } = nav
 
@@ -79,8 +87,8 @@ export function FileExplorer({
   const revealRequest = useSftpStore((s) => s.revealRequest)
   const clearRevealRequest = useSftpStore((s) => s.clearRevealRequest)
 
-  const sessionId = session?.id ?? null
-  const connected = session?.status === 'connected'
+  const sessionId = remote?.id ?? null
+  const connected = remote?.status === 'connected'
   /** 行级忙碌判定用 Set：busyPaths 通常只有 0-2 项，Set 化后每行 O(1) */
   const busySet = useMemo(() => new Set(busyPaths), [busyPaths])
 
@@ -99,10 +107,10 @@ export function FileExplorer({
   const { scrollRef, listRows, vrow } = virt
 
   useEffect(() => {
-    if (!revealRequest || revealRequest.sessionId !== session?.id) return
+    if (!revealRequest || revealRequest.sessionId !== remote?.id) return
     revealPath(revealRequest.path)
     clearRevealRequest()
-  }, [revealRequest, session?.id, clearRevealRequest, revealPath])
+  }, [revealRequest, remote?.id, clearRevealRequest, revealPath])
 
   const actions = useExplorerActions({
     sessionId,
@@ -113,10 +121,11 @@ export function FileExplorer({
     onDelete: (target) => setPendingDelete(target)
   })
 
-  if (!session || !connected) {
+  if (!remote || !connected) {
     return (
       <ExplorerDisconnected
         serialOnly={session?.kind === 'serial'}
+        localOnly={localOnly}
         tab={tab}
         onTabChange={setTab}
         onBrowseSessions={onBrowseSessions}
@@ -150,7 +159,7 @@ export function FileExplorer({
     <div className="flex h-full min-h-0 flex-col">
       <ExplorerHeader
         sessionId={sessionId}
-        sessionTitle={session.title}
+        sessionTitle={remote.title}
         showActions={tab !== 'transfer'}
         follow={follow}
         loading={loading}

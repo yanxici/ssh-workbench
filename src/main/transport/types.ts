@@ -45,7 +45,7 @@ export interface TransportOpenOptions {
  */
 export interface Transport {
   /** 人类可读的通道类型，仅用于日志与错误信息 */
-  readonly kind: 'ssh' | 'serial'
+  readonly kind: 'ssh' | 'serial' | 'local'
 
   /** 建立通道并开始投递事件。必须在 open 返回后才能 write */
   open(opts: TransportOpenOptions): Promise<void>

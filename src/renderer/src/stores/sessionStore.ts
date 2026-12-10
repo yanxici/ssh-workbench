@@ -8,7 +8,10 @@ export type { SessionUi, SidebarView } from './session/types'
 export { useSessionStore } from './session/store'
 export {
   activeSession,
+  canMultiShell,
   getSessionById,
+  hasRemoteShell,
+  isLocalSession,
   isSshSession,
   pickSshSession,
   useActiveEnv,

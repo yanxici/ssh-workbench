@@ -11,7 +11,7 @@
 import type { Transport, TransportEvents, TransportOpenOptions } from './types'
 
 export interface MemoryTransportOptions {
-  kind?: 'ssh' | 'serial'
+  kind?: 'ssh' | 'serial' | 'local'
   /** open() 是否失败，用于测连接失败路径 */
   failOpen?: string | null
   /** 每次 open() 的耗时，用于测并发关闭 */
@@ -19,7 +19,7 @@ export interface MemoryTransportOptions {
 }
 
 export class MemoryTransport implements Transport {
-  readonly kind: 'ssh' | 'serial'
+  readonly kind: 'ssh' | 'serial' | 'local'
 
   private readonly events: TransportEvents
   private readonly options: MemoryTransportOptions

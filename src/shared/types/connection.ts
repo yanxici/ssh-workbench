@@ -14,7 +14,7 @@ export type AuthType = 'password' | 'privateKey' | 'agent'
  * 缺省（undefined）一律按 'ssh' 处理 —— V1.x 存下来的连接没有这个字段，
  * 不做数据迁移，读取时就地兜底。
  */
-export type ConnKind = 'ssh' | 'serial'
+export type ConnKind = 'ssh' | 'serial' | 'local'
 
 export type SerialDataBits = 5 | 6 | 7 | 8
 export type SerialStopBits = 1 | 1.5 | 2

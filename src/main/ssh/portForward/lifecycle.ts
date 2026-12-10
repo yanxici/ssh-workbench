@@ -228,6 +228,7 @@ export async function onSessionConnected(
     kind = undefined
   }
   if (kind === 'serial') return
+  if (kind === 'local') return
 
   for (const runtime of [...ctx.runtimes.values()]) {
     if (runtime.sessionId !== sessionId) continue

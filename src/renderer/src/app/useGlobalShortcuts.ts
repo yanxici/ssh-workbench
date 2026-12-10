@@ -118,11 +118,16 @@ export function useGlobalShortcuts(): void {
           match: () => Boolean(matchShortcutIgnoringShift(e, map.nextTab)),
           run: () => useSessionStore.getState().cycle(-1)
         },
+        /*
+         * Ctrl+Shift+T：有活跃会话就按它的类型开同类终端（SSH 复用连接、本地再起 PTY），
+         * 一个标签都没有时直接开本地终端 —— 以前这时按键什么也不发生。
+         */
         {
           match: () => hit(map.newTerminal),
           run: () => {
-            const { activeId: current, openTerminal } = useSessionStore.getState()
+            const { activeId: current, openTerminal, openLocal } = useSessionStore.getState()
             if (current) openTerminal(current)
+            else void openLocal()
           }
         },
         /*

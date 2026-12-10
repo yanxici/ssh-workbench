@@ -5,6 +5,7 @@ pub mod files;
 pub mod gzip;
 pub mod log_index;
 pub mod net;
+pub mod pty;
 pub mod serial;
 pub mod text;
 pub mod tftp;

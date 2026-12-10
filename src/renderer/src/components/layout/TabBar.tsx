@@ -17,6 +17,8 @@ import { useTabMenu } from './tabBar/useTabMenu'
 import { SessionTab } from './tabBar/SessionTab'
 import { EditorTabs } from './tabBar/EditorTabs'
 import { TabSwitcher } from './tabBar/TabSwitcher'
+import { LocalShellButton } from './tabBar/LocalShellButton'
+import { canMultiShell } from '@/stores/session/selectors'
 
 /**
  * 顶部标签栏（位于 TitleBar 里，同时是窗口拖拽区）。
@@ -183,17 +185,18 @@ export function TabBar(): React.JSX.Element {
       </div>
 
       {/*
-        * 在当前会话上新建终端（复用 SSH 连接，免重新登录）
+        * 本地终端启动器：与 SSH/串口会话并列
         */}
-      {activeSession && (
+      <LocalShellButton />
+
+      {/*
+        * 在当前会话上新建终端（SSH 复用连接，本地再起 PTY；串口不支持）
+        */}
+      {activeSession && canMultiShell(activeSession) && (
         <button
           className="no-drag titlebar-btn ml-0.5 h-6 w-6 shrink-0 self-center"
-          title={
-            activeSession.kind === 'serial'
-              ? t('common.tab.serialNoMulti')
-              : t('common.tab.newTerminalHint')
-          }
-          disabled={activeSession.status !== 'connected' || activeSession.kind === 'serial'}
+          title={t('common.tab.newTerminalHint')}
+          disabled={activeSession.status !== 'connected'}
           onClick={() => {
             setEditorTabActive(false)
             openTerminal(activeSession.id)

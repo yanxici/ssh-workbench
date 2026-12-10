@@ -34,6 +34,8 @@ const CHANNEL_TITLES: Record<IpcInvokeChannel, string> = {
   'conn:update-tags': '批量修改标签失败',
 
   'session:open': '打开会话失败',
+  'session:openLocal': '打开本地终端失败',
+  'local:listShells': '枚举本地终端失败',
   'session:openShell': '新建终端失败',
   'session:close': '关闭会话失败',
   'session:write': '终端写入失败',

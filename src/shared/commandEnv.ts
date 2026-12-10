@@ -10,11 +10,12 @@ import type { Command, ConnKind } from './types'
  */
 
 /** 全部环境，顺序即 UI 上的展示顺序 */
-export const ALL_ENVS: ConnKind[] = ['ssh', 'serial']
+export const ALL_ENVS: ConnKind[] = ['ssh', 'serial', 'local']
 
 const ENV_LABEL: Record<ConnKind, string> = {
   ssh: 'SSH',
-  serial: '串口'
+  serial: '串口',
+  local: '本地'
 }
 
 /**

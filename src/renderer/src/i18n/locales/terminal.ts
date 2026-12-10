@@ -1,4 +1,7 @@
+import { enTerminalLocal, zhTerminalLocal } from './terminal/local'
+
 export const zhTerminal = {
+  ...zhTerminalLocal,
   /* sessionStore */
   'term.session.connectFailed': '连接失败：{name}',
   'term.session.reconnectingBanner': '—— 正在重新连接 ——',
@@ -169,6 +172,7 @@ export const zhTerminal = {
 } as const
 
 export const enTerminal: Record<keyof typeof zhTerminal, string> = {
+  ...enTerminalLocal,
   /* sessionStore */
   'term.session.connectFailed': 'Connection failed: {name}',
   'term.session.reconnectingBanner': '—— Reconnecting ——',

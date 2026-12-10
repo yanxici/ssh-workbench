@@ -8,6 +8,7 @@ import { ExplorerTabs } from './ExplorerTabs'
 /* ---------- 未连接：引导去连接 ---------- */
 export function ExplorerDisconnected({
   serialOnly,
+  localOnly = false,
   tab,
   onTabChange,
   onBrowseSessions
@@ -17,11 +18,25 @@ export function ExplorerDisconnected({
    * 单独给一句说明，否则用户会以为「连上了但文件面板坏了」。
    */
   serialOnly: boolean
+  /** 本地终端同样没有 SFTP，给一句「去用终端/拖文件」的说明，而不是「去连接设备」 */
+  localOnly?: boolean
   tab: ExplorerTabKey
   onTabChange: (t: ExplorerTabKey) => void
   onBrowseSessions: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
+  const title = localOnly
+    ? t('files.ui.explorer.localTitle')
+    : serialOnly
+      ? t('files.ui.explorer.serialTitle')
+      : t('files.ui.explorer.noSessionTitle')
+  const desc = localOnly
+    ? t('files.ui.explorer.localDesc')
+    : serialOnly
+      ? t('files.ui.explorer.serialDesc')
+      : t('files.ui.explorer.noSessionDesc')
+  const action =
+    localOnly || serialOnly ? t('files.ui.explorer.switchSsh') : t('files.ui.explorer.connectDevice')
   return (
     <div className="flex h-full flex-col">
       <div className="panel-head">
@@ -37,15 +52,11 @@ export function ExplorerDisconnected({
       {tab !== 'transfer' && (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-5 text-center">
           <FolderOpen size={26} className="text-ink-3/60" />
-          <div className="text-xs font-medium text-ink-2">
-            {serialOnly ? t('files.ui.explorer.serialTitle') : t('files.ui.explorer.noSessionTitle')}
-          </div>
-          <div className="text-2xs leading-relaxed text-ink-3">
-            {serialOnly ? t('files.ui.explorer.serialDesc') : t('files.ui.explorer.noSessionDesc')}
-          </div>
+          <div className="text-xs font-medium text-ink-2">{title}</div>
+          <div className="text-2xs leading-relaxed text-ink-3">{desc}</div>
           <button className="btn btn-primary mt-1 h-7 px-3 text-2xs" onClick={onBrowseSessions}>
             <Terminal size={12} />
-            {serialOnly ? t('files.ui.explorer.switchSsh') : t('files.ui.explorer.connectDevice')}
+            {action}
           </button>
         </div>
       )}

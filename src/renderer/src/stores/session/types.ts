@@ -1,4 +1,11 @@
-import type { ConnKind, ConnPhase, ConnStatus, Connection, ReconnectEvent } from '@shared/types'
+import type {
+  ConnKind,
+  ConnPhase,
+  ConnStatus,
+  Connection,
+  LocalShellInfo,
+  ReconnectEvent
+} from '@shared/types'
 
 export interface SessionUi {
   id: string
@@ -35,6 +42,8 @@ export interface SessionUi {
    * 不存配置就只能拿字符串硬替换，迟早换成 `COM3120000` 这种鬼东西。
    */
   serialConfig?: Connection['serial']
+  /** 本地终端所用 Shell（仅 kind === 'local'），「重新打开 / 新终端」靠它选回同一个 Shell */
+  shell?: LocalShellInfo
 }
 
 /**
@@ -90,6 +99,11 @@ export interface SessionState {
   reconnect: (id: string) => void
   /** 在指定会话的 SSH 连接上新建一个终端标签（免重新登录），返回新会话 id */
   openTerminal: (hostId: string) => string | null
+  /**
+   * 打开一个本地终端标签并切为活跃；shellId 缺省由主进程选默认 Shell。
+   * 返回新会话 id，打开失败返回 null（错误已 toast）。
+   */
+  openLocal: (shellId?: string, cwd?: string) => Promise<string | null>
   close: (id: string) => void
   closeOthers: (id: string) => void
   setActive: (id: string) => void

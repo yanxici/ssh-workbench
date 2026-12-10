@@ -1,53 +1,22 @@
+import { randomUUID } from 'node:crypto'
 import type { Client } from 'ssh2'
-import type {
-  AppSettings,
-  ConnKind,
-  ConnPhase,
-  ConnStatus,
-  Connection,
-  ReconnectEvent,
-  SerialConfig,
-  SerialPortInfo,
-  SessionInfo
-} from '@shared/types'
+import type { AppSettings, ConnKind, ConnPhase, ConnStatus, Connection, LocalShellInfo, OpenLocalSessionInput, ReconnectEvent, SerialConfig, SerialPortInfo, SessionInfo } from '@shared/types'
 import { beginConnect, beginReconnect, cancelSession, createSessionLifecycleState, markClosed, markReady, normalizeTerminalSize, requestResize, type SessionLifecycleState } from '@shared/stateMachines/sessionLifecycleMachine'
 import type { Transport, TransportEvents } from '../transport/types'
 import { SerialTransport } from '../transport/serialTransport'
+import { LocalPtyTransport } from '../transport/localPtyTransport'
 import { listSerialPorts } from '../transport/serialPorts'
+import { listLocalShells } from '../native'
 import { getConnection, getSettings } from '../store/repository'
 import { recorder } from './recorder'
 import { trzszManager, type TrzszSession } from './trzszBridge'
 import { zmodemManager } from './zmodemBridge'
 import { getSecret } from '../store/vault'
-import {
-  READY_TIMEOUT_MS,
-  createSessionRecord,
-  toSessionInfo,
-  type ConnectOpsContext,
-  type OutputStreamContext,
-  type ProbeTickerContext,
-  type ReadyWaiter,
-  type ReconnectContext,
-  type ReconnectEntry,
-  type SerialOpsContext,
-  type SerialWaitingEntry,
-  type SessionEvents,
-  type SessionRecord
-} from './session/types'
-import {
-  cleanupRecord,
-  openShell,
-  openSsh,
-  settleReadyWaiters,
-  waitUntilReady
-} from './session/connectOps'
+import { READY_TIMEOUT_MS, createSessionRecord, toSessionInfo, type ConnectOpsContext, type LocalOpsContext, type OutputStreamContext, type ProbeTickerContext, type ReadyWaiter, type ReconnectContext, type ReconnectEntry, type SerialOpsContext, type SerialWaitingEntry, type SessionEvents, type SessionRecord } from './session/types'
+import { openLocalSession } from './session/localOps'
+import { cleanupRecord, openShell, openSsh, settleReadyWaiters, waitUntilReady } from './session/connectOps'
 import { ensureTrzsz, feed, flush } from './session/outputStream'
-import {
-  cancelReconnect,
-  resumeSerialSessions,
-  scheduleReconnect,
-  waitForDevice
-} from './session/reconnectOps'
+import { cancelReconnect, resumeSerialSessions, scheduleReconnect, waitForDevice } from './session/reconnectOps'
 import { openSerial, sendSerialBreak, setSerialBaudRate } from './session/serialOps'
 import { ensureProbeTicker, probeTick, stopProbeTicker } from './session/probeTicker'
 
@@ -68,12 +37,8 @@ class SessionManager {
   private pendingReconnect = new Set<string>()
   private serialWaiting = new Map<string, SerialWaitingEntry>()
   private handlers: SessionEvents | null = null
-  private onClosed:
-    | ((sessionId: string, reason: { byUser: boolean; willReconnect: boolean }) => void)
-    | null = null
-  private onConnected:
-    | ((sessionId: string, connectionId: string, isReconnect: boolean) => void)
-    | null = null
+  private onClosed: ((sessionId: string, reason: { byUser: boolean; willReconnect: boolean }) => void) | null = null
+  private onConnected: ((sessionId: string, connectionId: string, isReconnect: boolean) => void) | null = null
   private onReconnectGaveUp: ((sessionId: string) => void) | null = null
   private autoReconnectEnabled = true
   private readyWaiters = new Map<string, Set<ReadyWaiter>>()
@@ -81,10 +46,10 @@ class SessionManager {
   private cancelled = new Set<string>()
   private pendingSizes = new Map<string, { cols: number; rows: number }>()
   private lifecycles = new Map<string, SessionLifecycleState>()
-  private serialTransportFactory:
-    | ((cfg: SerialConfig, events: TransportEvents) => Transport)
-    | null = null
+  private serialTransportFactory: ((cfg: SerialConfig, events: TransportEvents) => Transport) | null = null
   private serialPortLister: (() => Promise<SerialPortInfo[]>) | null = null
+  private localTransportFactory: ((shell: LocalShellInfo, cwd: string | undefined, events: TransportEvents) => Transport) | null = null
+  private localShellLister: (() => LocalShellInfo[]) | null = null
   private probeBusyChecker: ((sessionId: string) => boolean) | null = null
 
   private readonly outputCtx: OutputStreamContext = {
@@ -122,6 +87,20 @@ class SessionManager {
     failRecord: (record, message) => this.failRecord(record, message)
   }
 
+  private readonly localCtx: LocalOpsContext = {
+    sessions: this.sessions,
+    pendingSizes: this.pendingSizes,
+    newRecord: (init) => createSessionRecord(init),
+    listShells: () => (this.localShellLister ? this.localShellLister() : listLocalShells()),
+    makeLocalTransport: (shell, cwd, events) =>
+      this.localTransportFactory
+        ? this.localTransportFactory(shell, cwd, events)
+        : new LocalPtyTransport({ program: shell.path, args: shell.args, cwd }, events),
+    transportEvents: (record) => this.transportEvents(record),
+    emitStatus: (record, status, error, phase) => this.emitStatus(record, status, error, phase),
+    failRecord: (record, message) => this.failRecord(record, message)
+  }
+
   private readonly connectCtx: ConnectOpsContext = {
     sessions: this.sessions,
     reconnectState: this.reconnectState,
@@ -142,33 +121,18 @@ class SessionManager {
     getHandlers: () => this.handlers
   }
 
-  setReconnectHandler(fn: (e: ReconnectEvent) => void): void {
-    this.onReconnect = fn
-  }
-
-  setSerialTransportFactory(
-    factory: ((cfg: SerialConfig, events: TransportEvents) => Transport) | null
-  ): void {
-    this.serialTransportFactory = factory
-  }
-
+  setReconnectHandler(fn: (e: ReconnectEvent) => void): void { this.onReconnect = fn }
+  setSerialTransportFactory(factory: typeof this.serialTransportFactory): void { this.serialTransportFactory = factory }
   private makeSerialTransport(cfg: SerialConfig, events: TransportEvents): Transport {
     return this.serialTransportFactory
       ? this.serialTransportFactory(cfg, events)
       : new SerialTransport({ config: cfg }, events)
   }
-
-  setSerialPortLister(lister: (() => Promise<SerialPortInfo[]>) | null): void {
-    this.serialPortLister = lister
-  }
-
-  private listPorts(): Promise<SerialPortInfo[]> {
-    return this.serialPortLister ? this.serialPortLister() : listSerialPorts()
-  }
-
-  setHandlers(handlers: SessionEvents): void {
-    this.handlers = handlers
-  }
+  setSerialPortLister(lister: (() => Promise<SerialPortInfo[]>) | null): void { this.serialPortLister = lister }
+  private listPorts(): Promise<SerialPortInfo[]> { return this.serialPortLister ? this.serialPortLister() : listSerialPorts() }
+  setLocalTransportFactory(factory: typeof this.localTransportFactory): void { this.localTransportFactory = factory }
+  setLocalShellLister(lister: (() => LocalShellInfo[]) | null): void { this.localShellLister = lister }
+  setHandlers(handlers: SessionEvents): void { this.handlers = handlers }
   setOnClosed(cb: (sessionId: string, reason: { byUser: boolean; willReconnect: boolean }) => void): void { this.onClosed = cb }
   setOnConnected(cb: (sessionId: string, connectionId: string, isReconnect: boolean) => void): void { this.onConnected = cb }
   setOnReconnectGaveUp(cb: (sessionId: string) => void): void { this.onReconnectGaveUp = cb }
@@ -192,7 +156,7 @@ class SessionManager {
   requireSshClient(sessionId: string): Client {
     const record = this.sessions.get(sessionId)
     if (!record) throw new Error('会话不存在或已断开，请先打开连接')
-    if (record.kind !== 'ssh') throw new Error('该功能仅支持 SSH 会话，串口会话不提供')
+    if (record.kind !== 'ssh') throw new Error('该功能仅支持 SSH 会话，当前会话类型不提供')
     if (!record.client) throw new Error('SSH 连接尚未就绪，请稍后重试')
     return record.client
   }
@@ -267,6 +231,22 @@ class SessionManager {
     rows: number
   ): Promise<void> {
     return openShell(this.connectCtx, sessionId, connectionId, hostSessionId, cols, rows)
+  }
+
+  async openLocal(input: OpenLocalSessionInput = {}): Promise<SessionInfo> {
+    const sessionId = input.sessionId?.trim() || randomUUID()
+    const existing = this.sessions.get(sessionId)
+    if (existing) return toSessionInfo(existing)
+    if (this.opening.has(sessionId)) throw new Error('会话正在打开中，请勿重复打开')
+    this.opening.add(sessionId)
+    this.lifecycles.set(sessionId, beginConnect(createSessionLifecycleState()).state)
+    try {
+      if (this.cancelled.delete(sessionId)) throw new Error('会话已关闭')
+      return await openLocalSession(this.localCtx, sessionId, input)
+    } finally {
+      this.opening.delete(sessionId)
+      this.pendingSizes.delete(sessionId)
+    }
   }
 
   private failRecord(record: SessionRecord, message: string): void {
@@ -385,7 +365,7 @@ class SessionManager {
     settleReadyWaiters(this.readyWaiters, record.id, status, error)
     const willReconnect =
       !record.closedByUser &&
-      record.kind !== 'serial' &&
+      record.kind === 'ssh' &&
       (status === 'disconnected' || status === 'error') &&
       this.autoReconnectEnabled
     if (willReconnect) this.pendingReconnect.add(record.id)
@@ -397,7 +377,7 @@ class SessionManager {
     if (!record.closedByUser && (status === 'disconnected' || status === 'error')) {
       if (record.kind === 'serial') {
         waitForDevice(this.reconnectCtx, record)
-      } else {
+      } else if (record.kind === 'ssh') {
         void scheduleReconnect(this.reconnectCtx, record)
       }
     }

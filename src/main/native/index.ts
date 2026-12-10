@@ -49,3 +49,4 @@ export {
   tftpOackPacketNative,
   tftpParseRrqNative
 } from './netAndSerial'
+export { listLocalShells, openNativePty } from './pty'

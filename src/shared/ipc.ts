@@ -38,6 +38,10 @@ export const IPC = {
 
   /* ---------------- 会话 / 终端 ---------------- */
   SESSION_OPEN: 'session:open',
+  /** 打开本地终端会话 */
+  SESSION_OPEN_LOCAL: 'session:openLocal',
+  /** 枚举本机可用的本地终端 Shell */
+  LOCAL_LIST_SHELLS: 'local:listShells',
   /** 在已有会话的 SSH 连接上新开 shell（会话内新建终端） */
   SESSION_OPEN_SHELL: 'session:openShell',
   SESSION_CLOSE: 'session:close',

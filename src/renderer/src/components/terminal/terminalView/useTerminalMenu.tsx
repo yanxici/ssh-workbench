@@ -15,6 +15,7 @@ import { useTrzszOf } from '@/stores/trzszStore'
 import { useI18n } from '@/i18n'
 import { selectionAsRemotePath } from '@shared/remotePathSelection'
 import { startTrzszUpload } from './useTerminalDrop'
+import { canMultiShell, hasRemoteShell, isSshSession } from '@/stores/session/selectors'
 
 interface TerminalMenuOptions {
   session: SessionUi
@@ -36,7 +37,6 @@ export function useTerminalMenu({ session, requestPaste, openSearch }: TerminalM
   const { t } = useI18n()
   const { menu, openMenu, closeMenu } = useContextMenu<'context'>()
   const trzsz = useTrzszOf(sessionId)
-  const canTrzsz = session.kind !== 'serial' && session.status === 'connected'
 
   /* ---------- 分屏：终端右键入口 ---------- */
   /*
@@ -45,9 +45,8 @@ export function useTerminalMenu({ session, requestPaste, openSearch }: TerminalM
    * 其实都在终端里。这里再挂一份，两个入口共用同一条 splitStore 链路，
    * 不新增任何状态。
    *
-   * 判据刻意与 TabBar 保持一致（已连接 + 未超 MAX_PANES），而且是从
-   * paneTree 里 import 同一个常量算的 —— 不是各写一个 4。以后上限改动
-   * 只改一处，两个入口不会分叉。
+   * 判据与 TabBar 保持一致：已连接 + 能多 Shell + 未超 MAX_PANES。
+   * 串口独占，本地可以多开，SSH 也可以。
    */
   const splitTrees = useSplitStore((s) => s.trees)
   const splitPane = useSplitStore((s) => s.splitPane)
@@ -60,15 +59,22 @@ export function useTerminalMenu({ session, requestPaste, openSearch }: TerminalM
     return sessionId
   })()
   const paneTotal = splitTrees[paneOwner] ? countLeaves(splitTrees[paneOwner]) : 1
-  // 串口是独占的 COM 句柄，分屏会开第二个抢同一口的会话，两个都读不到数据
   const canSplit =
-    session.status === 'connected' && session.kind !== 'serial' && paneTotal < MAX_PANES
+    session.status === 'connected' && canMultiShell(session) && paneTotal < MAX_PANES
 
   /* ---------- 右键菜单 ---------- */
+  /*
+   * 路径动作（打开编辑器/定位文件树/下载）只对 SSH 有意义：
+   * 本地终端没有远端 shell、串口也不支持文件操作。
+   */
   const selectionPath =
-    session.kind !== 'serial' && session.status === 'connected'
+    hasRemoteShell(session) && session.status === 'connected'
       ? selectionAsRemotePath(terminalRegistry.get(sessionId)?.term.getSelection() ?? '')
       : null
+  /*
+   * trzsz：只对 SSH 有意义，串口和本地都没有远端接收方
+   */
+  const canTrzsz = isSshSession(session) && session.status === 'connected'
   const menuItems: MenuEntry[] = [
     {
       label: t('term.view.menu.copy'),
@@ -119,7 +125,7 @@ export function useTerminalMenu({ session, requestPaste, openSearch }: TerminalM
      *
      * 与 ZMODEM 相反 —— zmodem 永远由远端 sz/rz 发起，这边被动响应；
      * trzsz 支持本地主动推（先给远端发 Ctrl-C 再发 trz 把它拉进接收态），
-     * 所以需要这个入口。串口会话上没有意义，直接不显示。
+     * 所以需要这个入口。串口和本地会话都不支持。
      */
     ...(canTrzsz
       ? [

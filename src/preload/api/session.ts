@@ -7,12 +7,17 @@ import type {
   HistoryFilter,
   ImportCommandsResult,
   IpcResult,
+  LocalShellInfo,
+  OpenLocalSessionInput,
   SessionInfo,
   TftpServerState
 } from '@shared/types'
 import { invoke } from './ipc'
 
 export const sessionApi = {
+  listLocalShells: (): Promise<IpcResult<LocalShellInfo[]>> => invoke(IPC.LOCAL_LIST_SHELLS),
+  openLocal: (input: OpenLocalSessionInput): Promise<IpcResult<SessionInfo>> =>
+    invoke(IPC.SESSION_OPEN_LOCAL, input),
   open: (input: {
     sessionId: string
     connectionId: string

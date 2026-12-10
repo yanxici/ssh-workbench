@@ -10,6 +10,7 @@ pub mod local_walk;
 pub mod log_index;
 pub mod cast_index;
 pub mod net_scan;
+pub mod pty;
 pub mod recorder;
 pub mod serial;
 pub mod tftp;

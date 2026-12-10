@@ -22,6 +22,8 @@ import type {
   ImportHighlightRulesResult,
   KnownHostInfo,
   KnownHostProbe,
+  LocalShellInfo,
+  OpenLocalSessionInput,
   ParsedSshCommand,
   SerialPortInfo,
   SessionInfo,
@@ -76,6 +78,8 @@ export interface IpcInvokeCoreContract {
 
   /* 会话 / 终端 */
   'session:open': { args: [SessionOpenInput]; result: void }
+  'session:openLocal': { args: [OpenLocalSessionInput]; result: SessionInfo }
+  'local:listShells': { args: []; result: LocalShellInfo[] }
   'session:openShell': { args: [SessionOpenShellInput]; result: void }
   'session:close': { args: [string]; result: void }
   'session:write': { args: [string, string]; result: void }

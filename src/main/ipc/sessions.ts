@@ -1,12 +1,18 @@
 import { promises as fs } from 'node:fs'
 import { IPC } from '@shared/ipc'
+import type { OpenLocalSessionInput } from '@shared/types'
 import { showSaveDialog } from '../windowRef'
 import { dialogDefaultPath, rememberDialogPick } from '../util/dialogDirs'
 import { handle } from './handle'
+import { listLocalShells } from '../native'
 import { sessionManager } from '../ssh/sessionManager'
 
 /** 会话 / 终端：开连接、开会话内新终端、输入、尺寸、广播、列表 */
 export function registerSessionIpc(): void {
+  handle(IPC.LOCAL_LIST_SHELLS, () => listLocalShells())
+  handle(IPC.SESSION_OPEN_LOCAL, (input: OpenLocalSessionInput) =>
+    sessionManager.openLocal(input)
+  )
   handle(
     IPC.SESSION_OPEN,
     (input: { sessionId: string; connectionId: string; cols: number; rows: number }) =>

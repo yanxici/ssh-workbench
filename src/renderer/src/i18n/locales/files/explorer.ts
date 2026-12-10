@@ -26,6 +26,9 @@ export const zhFilesExplorer = {
   'files.ui.explorer.noSessionDesc':
     '文件浏览器需要先建立 SSH 连接；连上之后这里会自动显示远端目录。',
   'files.ui.explorer.switchSsh': '切换到 SSH 会话',
+  'files.ui.explorer.localTitle': '本地终端不提供远程文件浏览',
+  'files.ui.explorer.localDesc':
+    '远程文件树依赖 SSH 连接里的 SFTP。本地终端直接操作本机文件，可以把文件拖进终端粘贴路径。',
   'files.ui.explorer.connectDevice': '去连接设备',
   'files.ui.explorer.followOn': '已跟随终端：在终端里 cd 会自动跳到此目录（点击关闭跟随）',
   'files.ui.explorer.followOff': '跟随终端已关闭：点击后在终端里 cd 会自动跳到该目录',
@@ -131,6 +134,9 @@ export const enFilesExplorer: Record<keyof typeof zhFilesExplorer, string> = {
   'files.ui.explorer.noSessionDesc':
     'Connect via SSH first; remote files will appear here automatically.',
   'files.ui.explorer.switchSsh': 'Switch to SSH session',
+  'files.ui.explorer.localTitle': 'Remote file browser unavailable for local terminals',
+  'files.ui.explorer.localDesc':
+    'The remote file tree uses SFTP over SSH. A local terminal works on this machine directly — drop files into it to paste their paths.',
   'files.ui.explorer.connectDevice': 'Connect a device',
   'files.ui.explorer.followOn': 'Following terminal cwd: cd in terminal jumps here (click to disable)',
   'files.ui.explorer.followOff': 'Follow terminal cwd is off (click to enable)',

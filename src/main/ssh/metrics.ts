@@ -40,6 +40,8 @@ class MetricsSampler {
 
   async start(sessionId: string, intervalMs = DEFAULT_INTERVAL_MS): Promise<void> {
     if (this.monitors.has(sessionId)) return
+    const kind = sessionManager.kindOf(sessionId)
+    if (kind && kind !== 'ssh') throw new Error('只有 SSH 会话支持资源监控')
     const interval = Math.min(Math.max(intervalMs || DEFAULT_INTERVAL_MS, 1000), 60000)
 
     const timer = setInterval(() => void this.tick(sessionId), interval)

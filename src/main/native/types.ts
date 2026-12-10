@@ -175,6 +175,36 @@ export interface NativeTftpOption {
   value: string
 }
 
+export interface NativeLocalShell {
+  id: string
+  kind: string
+  label: string
+  path: string
+  args: string[]
+}
+
+export interface NativePtyOptions {
+  program: string
+  args?: string[]
+  cwd?: string
+  cols?: number
+  rows?: number
+}
+
+export interface NativePtyHandle {
+  write: (bytes: Buffer) => void
+  resize: (cols: number, rows: number) => void
+  close: () => void
+}
+
+export interface NativePtyConstructor {
+  open: (
+    options: NativePtyOptions,
+    onData: (chunk: Buffer) => void,
+    onExit?: (exitCode: number | null) => void
+  ) => NativePtyHandle
+}
+
 export interface NativeTftpRrq {
   filename: string
   mode: string
@@ -255,5 +285,7 @@ export interface NativeModule {
   tftpErrorPacket?: (code: number, message: string) => Buffer
   tftpDataPacket?: (block: number, payload: Buffer) => Buffer
   tftpOackPacket?: (options: NativeTftpOption[]) => Buffer
+  listLocalShells?: () => NativeLocalShell[]
+  NativePty?: NativePtyConstructor
 }
 

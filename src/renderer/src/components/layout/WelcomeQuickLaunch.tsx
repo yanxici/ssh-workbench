@@ -8,6 +8,7 @@ import {
   Plus,
   Radar,
   RotateCcw,
+  SquareTerminal,
   Terminal,
   Trash2,
   Usb
@@ -199,6 +200,20 @@ export function WelcomeQuickLaunch({
             <div className="mt-2.5 text-xs font-semibold text-ink">{t('welcome.newSsh')}</div>
             <div className="mt-0.5 line-clamp-1 text-2xs text-ink-3">
               {t('welcome.newSsh.desc')}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => useSessionStore.getState().openLocal()}
+            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-150 hover:border-accent/40 hover:bg-raised"
+          >
+            <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
+              <SquareTerminal size={14} />
+            </span>
+            <div className="mt-2.5 text-xs font-semibold text-ink">{t('welcome.localTerminal')}</div>
+            <div className="mt-0.5 line-clamp-1 text-2xs text-ink-3">
+              {t('welcome.localTerminal.desc')}
             </div>
           </button>
 

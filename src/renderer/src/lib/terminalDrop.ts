@@ -13,7 +13,8 @@ import type { ConnKind, ConnStatus } from '@shared/types'
  */
 
 export type DropUploadMode = 'sftp' | 'trzsz'
-export type DropAction = 'ignore' | 'sftp' | 'trzsz'
+/** paste = 本地终端：不上传，直接把本机路径粘进命令行 */
+export type DropAction = 'ignore' | 'sftp' | 'trzsz' | 'paste'
 
 export interface DropActionInput {
   /** 会话类型；缺省按 'ssh' 处理（V1.x 会话没有这个字段） */
@@ -34,15 +35,32 @@ export interface DropActionInput {
  * - 串口没有 SFTP，也没有 trzsz 通道；
  * - 没连上就没有远端 cwd 可传；
  * - fileCount 为 0 说明拖的是命令卡片（另一条链路），绝不能当成文件上传。
+ *
+ * 本地终端的文件本来就在本机，上传无从谈起：直接粘路径，Alt / 偏好都不参与。
  */
 export function decideDropAction(input: DropActionInput): DropAction {
   if (input.kind === 'serial') return 'ignore'
   if (input.status !== 'connected') return 'ignore'
   if (!(input.fileCount > 0)) return 'ignore'
+  if (input.kind === 'local') return 'paste'
 
   // 异或而不是「Alt 就是 trzsz」：偏好本身就是 trzsz 时，Alt 要能翻回 sftp。
   const base: DropUploadMode = input.prefMode === 'trzsz' ? 'trzsz' : 'sftp'
   return (base === 'trzsz') !== input.altKey ? 'trzsz' : 'sftp'
+}
+
+/**
+ * 把拖进本地终端的若干路径拼成一段可直接粘进命令行的文本。
+ *
+ * 含空白的路径用双引号包起来：`C:\Program Files\x` 不加引号会被 shell 拆成两个参数。
+ * 只加双引号不做转义 —— cmd / PowerShell / bash 都认双引号包路径，而 Windows
+ * 文件名本身不允许出现双引号。多个路径用单个空格分隔，空串直接丢弃。
+ */
+export function formatLocalDropPaths(paths: readonly string[]): string {
+  return paths
+    .filter((p) => p.length > 0)
+    .map((p) => (/\s/.test(p) ? `"${p}"` : p))
+    .join(' ')
 }
 
 /**

@@ -28,11 +28,12 @@ export function useSessionById(id: string | null): SessionUi | null {
  * 为 SSH 专属面板（诊断/监控/备份/固件/隧道）挑选在线会话。
  *
  * 串口会话也是 connected，但上面没有 shell：面板拿它去跑 ps/git/rsync
- * 只会得到一串报错，还会把错误日志刷满。所以一律排除 kind === 'serial'。
+ * 只会得到一串报错，还会把错误日志刷满。本地终端同理（没有 ssh2 Client），
+ * 所以按 isSshSession 正向筛选，而不是只排除串口。
  */
 export function pickSshSession(): SessionUi | null {
   const { sessions, activeId } = useSessionStore.getState()
-  const online = sessions.filter((s) => s.status === 'connected' && s.kind !== 'serial')
+  const online = sessions.filter((s) => s.status === 'connected' && isSshSession(s))
   return online.find((s) => s.id === activeId) ?? online[0] ?? null
 }
 
@@ -65,9 +66,30 @@ export function getSessionById(id: string): SessionUi | null {
   return indexMap.get(id) ?? null
 }
 
-/** 会话是否为 SSH 类型（串口会话缺省不算） */
+/**
+ * 会话是否为 SSH 类型。
+ *
+ * 缺省 kind 按 'ssh'（V1.x 会话没有这个字段）。以前写的是「不是串口」，
+ * 本地终端接进来后那种写法会把本地 PTY 也算成 SSH，指标/诊断面板就会
+ * 拿它去跑远端命令 —— 所以改成正向白名单。
+ */
 export function isSshSession(s: Pick<SessionUi, 'kind'>): boolean {
-  return s.kind !== 'serial'
+  return (s.kind ?? 'ssh') === 'ssh'
+}
+
+/** 会话是否为本地终端（本机 PTY，没有 SFTP / 远端 shell） */
+export function isLocalSession(s: Pick<SessionUi, 'kind'>): boolean {
+  return s.kind === 'local'
+}
+
+/** 是否有远端 shell 可跑命令（文件树、指标、诊断等依赖它）；目前只有 SSH */
+export function hasRemoteShell(s: Pick<SessionUi, 'kind'>): boolean {
+  return isSshSession(s)
+}
+
+/** 能否「再开一个终端」：SSH 复用连接开新 shell，本地再起一个 PTY；串口独占不行 */
+export function canMultiShell(s: Pick<SessionUi, 'kind'>): boolean {
+  return isSshSession(s) || isLocalSession(s)
 }
 
 /**

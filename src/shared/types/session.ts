@@ -4,6 +4,24 @@ import type { ConnKind, ConnPhase, ConnStatus } from './connection'
  *  会话 / 终端
  * ------------------------------------------------------------------ */
 
+export type LocalShellKind = 'pwsh' | 'powershell' | 'cmd' | 'git-bash' | 'wsl' | 'sh'
+
+export interface LocalShellInfo {
+  id: string
+  kind: LocalShellKind
+  label: string
+  path: string
+  args?: string[]
+}
+
+export interface OpenLocalSessionInput {
+  sessionId?: string
+  shellId?: string
+  cwd?: string
+  cols?: number
+  rows?: number
+}
+
 export interface SessionInfo {
   id: string
   connectionId: string
@@ -37,6 +55,8 @@ export interface SessionInfo {
   latencyMs?: number
   cols: number
   rows: number
+  /** 本地终端 Shell 信息（仅 kind = 'local' 时有值） */
+  shell?: LocalShellInfo
   /**
    * 串口会话当前生效的波特率（SSH 会话无此字段）。
    *

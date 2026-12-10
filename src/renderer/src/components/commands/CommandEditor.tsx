@@ -115,7 +115,8 @@ export function CommandEditor({
   const ENV_CHOICES: Array<{ key: string; label: string; value: ConnKind[] | undefined }> = [
     { key: 'all', label: t('cmd.editor.envAll'), value: undefined },
     { key: 'ssh', label: t('cmd.editor.envSsh'), value: ['ssh'] },
-    { key: 'serial', label: t('cmd.editor.envSerial'), value: ['serial'] }
+    { key: 'serial', label: t('cmd.editor.envSerial'), value: ['serial'] },
+    { key: 'local', label: t('cmd.editor.envLocal'), value: ['local'] }
   ]
 
   return (
