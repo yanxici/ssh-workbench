@@ -1,5 +1,7 @@
 import type * as React from 'react'
 import { useRef } from 'react'
+// 终端样式随终端 chunk 按需加载（原在 main.tsx 静态引入，会阻塞欢迎页首绘）
+import '@xterm/xterm/css/xterm.css'
 import type { Terminal } from '@xterm/xterm'
 import type { SessionUi } from '@/stores/sessionStore'
 import { terminalRegistry } from '@/stores/sessionStore'

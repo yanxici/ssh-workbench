@@ -2,7 +2,12 @@ import ReactDOM from 'react-dom/client'
 import { App } from './App'
 import { installCanvasFontShim } from './lib/canvasFont'
 import './styles/index.css'
-import '@xterm/xterm/css/xterm.css'
+/*
+ * xterm.css 不在这里引入：它只服务已打开的终端 / 日志回放，
+ * 已随 TerminalView 与 useLogPlayer 的懒加载 chunk 走。
+ * Vite 的 __vitePreload 会等对应 CSS 加载完才 resolve 动态 import，
+ * 终端首次挂载时不会出现无样式闪烁，欢迎页首绘也不再被它阻塞。
+ */
 
 /*
  * 必须在任何 canvas 绘制之前打上字体串补丁：

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+// 回放窗口同样是 xterm 实例：样式随本懒加载 chunk 走（main.tsx 已不再全局引入）
+import '@xterm/xterm/css/xterm.css'
 import { call } from '@/lib/ipc'
 import { resolveDark, useSettingsStore } from '@/stores/settingsStore'
 import { getXtermTheme } from '@/theme/colorThemes'

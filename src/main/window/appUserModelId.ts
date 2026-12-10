@@ -1,5 +1,5 @@
 import { app, shell } from 'electron'
-import { existsSync, readdirSync, realpathSync, type Dirent } from 'node:fs'
+import { existsSync, promises as fs, readdirSync, realpathSync, type Dirent } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 /**
@@ -49,6 +49,23 @@ function defaultCanonicalize(targetPath: string): string {
   }
 }
 
+async function defaultCanonicalizeAsync(targetPath: string): Promise<string> {
+  try {
+    return (await fs.realpath(targetPath)).toLowerCase()
+  } catch {
+    return resolve(targetPath).toLowerCase()
+  }
+}
+
+async function defaultExistsAsync(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function expandWinEnv(rawPath: string): string {
   return rawPath.replace(/%([^%]+)%/g, (full, key: string) => process.env[key] ?? full)
 }
@@ -66,6 +83,33 @@ function collectCandidateShortcuts(rootDir: string, depth = 0, out: string[] = [
     const full = join(rootDir, entry.name)
     if (entry.isDirectory()) {
       collectCandidateShortcuts(full, depth + 1, out)
+      continue
+    }
+    if (!entry.isFile()) continue
+    const lower = entry.name.toLowerCase()
+    if (!lower.endsWith('.lnk')) continue
+    if (SHORTCUT_NAME_RE.test(entry.name)) out.push(full)
+  }
+  return out
+}
+
+async function collectCandidateShortcutsAsync(
+  rootDir: string,
+  depth = 0,
+  out: string[] = []
+): Promise<string[]> {
+  if (depth > MAX_SCAN_DEPTH) return out
+  let entries: Dirent[]
+  try {
+    entries = await fs.readdir(rootDir, { withFileTypes: true })
+  } catch {
+    // 目录不存在或无权读取时静默跳过，后台扫描不因开始菜单权限问题抛错
+    return out
+  }
+  for (const entry of entries) {
+    const full = join(rootDir, entry.name)
+    if (entry.isDirectory()) {
+      await collectCandidateShortcutsAsync(full, depth + 1, out)
       continue
     }
     if (!entry.isFile()) continue
@@ -143,12 +187,83 @@ export function resolveWindowsAppUserModelId(options: ResolveAumidOptions = {}):
   return null
 }
 
+/** 异步版 AUMID 解析：供首窗加载后的延迟任务扫描开始菜单 .lnk，避免阻塞冷启动建窗 */
+export async function resolveWindowsAppUserModelIdAsync(
+  options: ResolveAumidOptions = {}
+): Promise<string | null> {
+  const platform = options.platform ?? process.platform
+  if (platform !== 'win32') return null
+
+  const isPackaged = options.isPackaged ?? app.isPackaged
+  const execPath = options.execPath ?? process.execPath
+  if (!isPackaged) return execPath
+
+  const appId = options.appId ?? APP_USER_MODEL_ID
+  const dirs = options.startMenuDirs ?? defaultStartMenuDirs()
+  const readLink = options.readShortcutLink ?? ((p: string) => shell.readShortcutLink(p))
+  const existsAsync = options.exists ?? defaultExistsAsync
+  const canonicalizeAsync = options.canonicalize ?? defaultCanonicalizeAsync
+
+  const currentExe = await canonicalizeAsync(execPath)
+
+  for (const dir of dirs) {
+    if (!dir) continue
+    const shortcuts = await collectCandidateShortcutsAsync(dir)
+    for (const lnkPath of shortcuts) {
+      let info: ShortcutLinkInfo
+      try {
+        info = readLink(lnkPath)
+      } catch {
+        // 坏 .lnk 不影响继续探测其他候选项
+        continue
+      }
+      if (info.appUserModelId !== appId) continue
+      const target = (info.target ?? '').trim()
+      if (!target || !(await existsAsync(target))) continue
+      if ((await canonicalizeAsync(target)) !== currentExe) continue
+
+      const icon = (info.icon ?? '').trim()
+      if (icon) {
+        const expandedIcon = expandWinEnv(icon)
+        if (!(await existsAsync(expandedIcon))) continue
+      }
+      return appId
+    }
+  }
+
+  return null
+}
+
 /**
  * 在主进程 `app.whenReady()` 早期（创建窗口之前）调用。
- * 返回最终生效的 AUMID；返回 null 表示刻意跳过绑定，走 exe/窗口原生图标链路。
+ * 同步阶段只做 < 1ms 的进程 AUMID 绑定，不再同步遍历开始菜单目录树：
+ * - 开发模式沿用 process.execPath；
+ * - 打包版先绑定 process.execPath 保证任务栏分组且不触发无 .lnk 白图标，
+ *   开始菜单 .lnk 扫描延后到首窗加载完成后的 `refreshWindowsAppUserModelIdDeferred()` 异步执行。
  */
 export function configureWindowsAppUserModelId(appId = APP_USER_MODEL_ID): string | null {
-  const resolved = resolveWindowsAppUserModelId({ appId })
+  if (process.platform !== 'win32') {
+    appliedAppUserModelId = null
+    return null
+  }
+  if (!app.isPackaged) {
+    appliedAppUserModelId = process.execPath
+    app.setAppUserModelId(process.execPath)
+    return process.execPath
+  }
+  // 打包版先按当前 exe 绑定，避免同步扫盘拖慢首屏，也不在未验证 .lnk 前绑定固定 appId
+  void appId
+  appliedAppUserModelId = null
+  app.setAppUserModelId(process.execPath)
+  return null
+}
+
+/** 首窗加载后异步扫描开始菜单 .lnk，命中安装版快捷方式后再升级绑定固定 AUMID */
+export async function refreshWindowsAppUserModelIdDeferred(
+  appId = APP_USER_MODEL_ID
+): Promise<string | null> {
+  if (process.platform !== 'win32' || !app.isPackaged) return appliedAppUserModelId
+  const resolved = await resolveWindowsAppUserModelIdAsync({ appId })
   appliedAppUserModelId = resolved
   if (resolved) {
     app.setAppUserModelId(resolved)

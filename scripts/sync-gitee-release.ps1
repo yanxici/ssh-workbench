@@ -109,9 +109,9 @@ try {
     }
   }
   if (-not $notes) {
-    $gen = Join-Path $PSScriptRoot "release-notes.cjs"
+    $gen = Join-Path $PSScriptRoot "extract-release-notes.cjs"
     $tmpNotes = Join-Path $env:TEMP "swb-gitee-notes-$tag.md"
-    & node $gen --version $ver --out $tmpNotes
+    & node $gen $ver $tmpNotes
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $tmpNotes)) {
       Write-Host "无法从 CHANGELOG 生成 $ver 的更新说明" -ForegroundColor Red
       exit 1

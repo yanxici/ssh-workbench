@@ -1,7 +1,8 @@
 import type * as React from 'react'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { Command, ConnectionInput } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useSftpStore } from '@/stores/sftpStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { useUiStore } from '@/stores/uiStore'
@@ -12,7 +13,6 @@ import { CommandRail } from '@/components/layout/CommandRail'
 import { PaneResizer, usePaneSizes } from '@/components/layout/PaneResizer'
 import { MainWorkspace } from '@/components/layout/MainWorkspace'
 import { StatusBar } from '@/components/layout/StatusBar'
-import { TransferProgressDock } from '@/components/files/TransferProgressDock'
 import { useStartupSync } from './app/useStartupSync'
 import { useMainEvents } from './app/useMainEvents'
 import { useGlobalShortcuts } from './app/useGlobalShortcuts'
@@ -20,6 +20,17 @@ import { useCommandDrop } from './app/useCommandDrop'
 import { AppOverlays } from './app/AppOverlays'
 // 副作用模块：仅 ZM_TEST 构建挂载 window.__lazy_test
 import './app/testHooks'
+
+/*
+ * 传输浮层（含 transferDock/* 与一批图标）只在有传输任务时才挂载：
+ * 原组件在 transfers 为空时本来就 return null，worthShowing 也会被重置，
+ * 所以「有任务才挂载」与常驻挂载行为一致，冷启动却少求值一整棵子树。
+ */
+const TransferProgressDock = lazy(() =>
+  import('@/components/files/TransferProgressDock').then((m) => ({
+    default: m.TransferProgressDock
+  }))
+)
 
 /**
  * 应用外壳。
@@ -50,6 +61,7 @@ export function App(): React.JSX.Element {
   const { sizes: paneSizes, setLive: setPaneLive, commit: commitPane } = usePaneSizes()
 
   const openConnEditor = useUiStore((s) => s.openConnEditor)
+  const hasTransfers = useSftpStore((s) => s.transfers.length > 0)
 
   const [cmdEditorOpen, setCmdEditorOpen] = useState(false)
   const [editingCmd, setEditingCmd] = useState<Command | null>(null)
@@ -133,7 +145,11 @@ export function App(): React.JSX.Element {
       {/*
         * 全局传输进度浮层：不依赖文件管理面板，长文件下载也能随时看到进度
         */}
-      <TransferProgressDock />
+      {hasTransfers && (
+        <Suspense fallback={null}>
+          <TransferProgressDock />
+        </Suspense>
+      )}
 
       <AppOverlays
         cmdEditor={{ open: cmdEditorOpen, initial: editingCmd, presetGroup: cmdPresetGroup }}

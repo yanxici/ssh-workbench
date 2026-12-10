@@ -2,18 +2,35 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Command, CommandInput } from '@shared/types'
 import { normalizeEnvs } from '@shared/commandEnv'
-import { buildSeedCommands } from '../../data/seedCommands'
 import { JsonStore, dataDir } from '../jsonStore'
 
 /** 常用命令（命令中心 / 命令按钮墙的数据源） */
 
 const cmdStore = new JsonStore<Command[]>(join(dataDir(), 'commands.json'), () => [])
 
-/** 首次运行种子写入的在途 Promise：允许启动期不阻塞建窗，同时保证 listCommands 读到已落盘结果 */
-let seedInFlight: Promise<void> | null = null
+/** 首次运行命令种子是否已完成（幂等短路，避免重复 stat/写盘） */
+let seedDone = false
+/** 共享在途 Promise：保证并发或提前触发的 command:list 绝不读到未初始化的数据 */
+let seedPromise: Promise<void> | null = null
+
+/** 幂等确保首次运行的内置命令已初始化，不阻塞首屏建窗且零竞态 */
+export function ensureSeeded(): Promise<void> {
+  if (seedDone) return Promise.resolve()
+  if (seedPromise) return seedPromise
+  seedPromise = (async () => {
+    if (!(await cmdStore.exists())) {
+      const { buildSeedCommands } = await import('../../data/seedCommands')
+      await cmdStore.write(buildSeedCommands())
+    }
+    seedDone = true
+  })().finally(() => {
+    seedPromise = null
+  })
+  return seedPromise
+}
 
 export async function listCommands(): Promise<Command[]> {
-  if (seedInFlight) await seedInFlight
+  await ensureSeeded()
   return cmdStore.read()
 }
 
@@ -185,18 +202,12 @@ export async function importCommands(
 }
 
 export async function exportCommands(): Promise<Command[]> {
+  await ensureSeeded()
   const list = await cmdStore.read()
   return [...list].sort((a, b) => a.sortOrder - b.sortOrder)
 }
 
 /** 首次运行时注入内置命令 */
 export function seedCommandsIfNeeded(): Promise<void> {
-  if (seedInFlight) return seedInFlight
-  seedInFlight = (async () => {
-    if (await cmdStore.exists()) return
-    await cmdStore.write(buildSeedCommands())
-  })().finally(() => {
-    seedInFlight = null
-  })
-  return seedInFlight
+  return ensureSeeded()
 }

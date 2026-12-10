@@ -3,6 +3,7 @@ import { installErrorReporter } from '@/lib/errorReporter'
 import { prefetchTerminalChunkIdle } from '@/lib/terminalChunk'
 import { startHeuristicSweep, stopHeuristicSweep } from '@/lib/taskNotify'
 import { isNestedPane } from '@/lib/paneRegistry'
+import { afterFirstPaint } from '@/lib/afterFirstPaint'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useConnectionStore } from '@/stores/connectionStore'
 import { useCommandStore } from '@/stores/commandStore'
@@ -40,21 +41,33 @@ export function useStartupSync(): void {
 
   /* ---------- 启动加载 ---------- */
   useEffect(() => {
+    /*
+     * 首帧关键的三路立即发出，settings 排第一：
+     * 主题 / 布局 / 语言都来自它；连接表与命令表直接决定侧栏和命令栏的首屏内容，
+     * 推迟它们会让两栏先空后满（闪烁），所以不动。
+     */
     void loadSettings()
     void loadConnections()
     void loadCommands()
-    void useTunnelStore.getState().load()
-    // 渲染层重载后主进程可能仍在采样：对齐监控状态
-    void useMetricsStore.getState().syncStates()
     /*
-     * 更新状态对齐。
-     *
-     * 事件订阅是「订阅之后才收得到」，而主进程的初始化与首轮检查
-     * 可能发生在渲染层订阅之前（窗口建好后主进程立刻 initUpdater）。
-     * 少了这一步，最快的一次检测结果就白丢了 —— 表现为「明明有新版，
-     * 标题栏却一直是空的，得等下次检查」。
+     * 非首屏关键的三路推迟到首帧绘制之后，不和上面三路在首帧前抢主线程。
+     * 事件订阅（useMainEvents）仍在挂载期立即注册，推迟的只是「主动拉一次」，
+     * 期间主进程推来的事件照常落进各自的 store，不会丢。
      */
-    void useUpdateStore.getState().sync()
+    return afterFirstPaint(() => {
+      void useTunnelStore.getState().load()
+      // 渲染层重载后主进程可能仍在采样：对齐监控状态
+      void useMetricsStore.getState().syncStates()
+      /*
+       * 更新状态对齐。
+       *
+       * 事件订阅是「订阅之后才收得到」，而主进程的初始化与首轮检查
+       * 可能发生在渲染层订阅之前（窗口建好后主进程立刻 initUpdater）。
+       * 少了这一步，最快的一次检测结果就白丢了 —— 表现为「明明有新版，
+       * 标题栏却一直是空的，得等下次检查」。
+       */
+      void useUpdateStore.getState().sync()
+    })
   }, [loadSettings, loadConnections, loadCommands])
 
   /* ---------- 会话恢复：启动时自动打开上次退出时的连接 ---------- */

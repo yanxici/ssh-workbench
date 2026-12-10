@@ -1,9 +1,11 @@
 import type * as React from 'react'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import type { Command } from '@shared/types'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { useUiStore } from '@/stores/uiStore'
-import { DangerConfirmDialog, VariablePromptDialog } from '@/components/execution/ExecutionDialogs'
+import { useExecutionStore } from '@/stores/executionStore'
+// 纯类型导入：编译期擦除，不会把弹窗模块拉回首包
+import type * as ExecutionDialogsModule from '@/components/execution/ExecutionDialogs'
 import { ToastHost } from '@/components/ui'
 /**
  * 面板 chunk 的空闲预加载与骨架兜底（阶段 2）。
@@ -36,6 +38,20 @@ const CommandEditor = lazy(() =>
 )
 const SettingsPanel = lazy(() =>
   import('@/components/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel }))
+)
+/*
+ * 变量填写 / 危险确认弹窗：只在执行流水线真的挂起时才出现，欢迎页首帧用不到。
+ * 两个 lazy 共用同一个 loader，模块缓存保证只取一次 chunk；
+ * 挂载条件与组件内部的 `if (!pending) return null` 守卫一致，
+ * 组件里的 useOverlayEscape 随挂载/卸载入栈出栈，行为与常驻时等价。
+ */
+const loadExecutionDialogs = (): Promise<typeof ExecutionDialogsModule> =>
+  import('@/components/execution/ExecutionDialogs')
+const VariablePromptDialog = lazy(() =>
+  loadExecutionDialogs().then((m) => ({ default: m.VariablePromptDialog }))
+)
+const DangerConfirmDialog = lazy(() =>
+  loadExecutionDialogs().then((m) => ({ default: m.DangerConfirmDialog }))
 )
 
 export interface CommandEditorState {
@@ -76,6 +92,19 @@ export function AppOverlays({
   const editingConn = useUiStore((s) => s.editingConn)
   const connPreset = useUiStore((s) => s.connPreset)
   const closeConnEditor = useUiStore((s) => s.closeConnEditor)
+
+  const varPending = useExecutionStore((s) => Boolean(s.pending))
+  const dangerPending = useExecutionStore((s) => Boolean(s.danger))
+  /*
+   * 启动后空闲时预取弹窗 chunk：用户第一次点带变量/危险命令时弹窗即刻出现，
+   * 不会因为现取 chunk 慢半拍。失败静默，真正需要时 lazy() 会再试。
+   */
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadExecutionDialogs().catch(() => undefined)
+    }, 1500)
+    return () => clearTimeout(timer)
+  }, [])
 
   return (
     <>
@@ -127,8 +156,16 @@ export function AppOverlays({
           <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
         </Suspense>
       )}
-      <VariablePromptDialog />
-      <DangerConfirmDialog />
+      {varPending && (
+        <Suspense fallback={null}>
+          <VariablePromptDialog />
+        </Suspense>
+      )}
+      {dangerPending && (
+        <Suspense fallback={null}>
+          <DangerConfirmDialog />
+        </Suspense>
+      )}
       <ToastHost />
     </>
   )

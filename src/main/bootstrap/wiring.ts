@@ -1,6 +1,6 @@
 import type { BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
-import { getSettings, listConnections } from '../store/repository'
+import { ensureSeeded, getSettings, listConnections } from '../store/repository'
 import { batchRunner } from '../ssh/batchExec'
 import { diagnosticsRunner } from '../ssh/diagnostics'
 import { firmwareOps } from '../ssh/firmware'
@@ -16,6 +16,7 @@ import { sftpManager } from '../ssh/sftpManager'
 import { tunnelManager } from '../ssh/portForward'
 import { sendToMainWindow } from '../windowRef'
 import { setRecordChangeHandler, sweepStale } from '../store/transferRecord'
+import { refreshWindowsAppUserModelIdDeferred } from '../window/appUserModelId'
 import { onTransferProgress } from '../window/taskbar'
 import { bootLog, log } from './logging'
 
@@ -226,6 +227,23 @@ export function prepareDeferredServices(): DeferredServices {
 export function scheduleDeferredServices(win: BrowserWindow, services: DeferredServices): void {
   win.webContents.once('did-finish-load', () => {
     const deferredTimer = setTimeout(() => {
+      // 打包版 .lnk 磁盘扫描与首次命令种子延后到首屏加载完成后，避免抢占建窗与首屏 IPC
+      void refreshWindowsAppUserModelIdDeferred()
+        .then((resolved) => {
+          log('aumid deferred:', resolved ?? 'skipped (unpacked/no matching Start Menu shortcut)')
+          bootLog('aumid deferred:', resolved ?? 'skipped')
+        })
+        .catch((err) => {
+          log(`aumid deferred failed: ${String(err)}`)
+        })
+      void ensureSeeded()
+        .then(() => {
+          log('seed commands done')
+          bootLog('seed commands done')
+        })
+        .catch((err) => {
+          console.error('[main] seed commands failed:', err)
+        })
       /*
        * 首屏空闲时把 ssh2 的 ~270ms 冷加载提前吃掉，第一次点连接
        * 不再等。放在延迟定时器里，开窗路径本身仍是零拖慢。

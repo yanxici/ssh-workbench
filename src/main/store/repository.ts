@@ -38,6 +38,7 @@ export {
 export {
   deleteCommand,
   deleteCommandGroup,
+  ensureSeeded,
   exportCommands,
   importCommands,
   listCommands,

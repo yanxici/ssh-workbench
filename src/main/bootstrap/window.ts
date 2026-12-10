@@ -59,7 +59,13 @@ export function createWindow(startupPrefs: StartupPrefs): BrowserWindow {
   })
 
   setMainWindow(win)
-  win.on('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    log('window ready-to-show')
+    bootLog('window ready-to-show')
+    win.show()
+    log('window shown')
+    bootLog('window shown')
+  })
   win.on('closed', () => setMainWindow(null))
 
   /*

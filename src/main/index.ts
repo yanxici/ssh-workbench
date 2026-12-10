@@ -1,7 +1,6 @@
 import { app, BrowserWindow, Menu } from 'electron'
 import { optimizer } from '@electron-toolkit/utils'
 import { registerAllIpc } from './ipc'
-import { seedCommandsIfNeeded } from './store/repository'
 import { sessionManager } from './ssh/sessionManager'
 import { sftpManager } from './ssh/sftpManager'
 import { configureWindowsAppUserModelId } from './window/appUserModelId'
@@ -38,7 +37,8 @@ if (!gotLock) {
     log('app ready')
     bootLog('app ready')
     const appliedAumid = configureWindowsAppUserModelId()
-    log('aumid:', appliedAumid ?? 'skipped (unpacked/no matching Start Menu shortcut)')
+    log('aumid:', appliedAumid ?? 'deferred (packaged .lnk scan after first paint)')
+    bootLog('aumid configured:', appliedAumid ?? 'deferred')
     app.on('browser-window-created', (_, window) => {
       optimizer.watchWindowShortcuts(window)
     })
@@ -47,16 +47,6 @@ if (!gotLock) {
 
     // 无边框自绘标题栏：去掉默认菜单（菜单的加速键也一并不存在，属预期）
     Menu.setApplicationMenu(null)
-
-    // 首次运行的命令种子改为并发执行、不阻塞建窗；listCommands() 会等待在途种子完成，无竞态
-    void seedCommandsIfNeeded()
-      .then(() => {
-        log('seed commands done')
-        bootLog('seed commands done')
-      })
-      .catch((err) => {
-        console.error('[main] seed commands failed:', err)
-      })
 
     wireServiceEvents()
     sessionManager.setProbeBusyChecker((sessionId) => sftpManager.hasActiveReadStream(sessionId))
