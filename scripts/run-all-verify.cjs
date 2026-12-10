@@ -51,8 +51,7 @@ const NEEDS_INTERACTIVE_DESKTOP = new Set(['verify-tabbar-os.cjs', 'verify-tabme
 const NEEDS_ELECTRON = new Set([
   'verify-ipc-registration.cjs',
   'verify-clipboard.cjs',
-  'verify-shortcut-scope.cjs',
-  'verify-xcmd-import.cjs'
+  'verify-shortcut-scope.cjs'
 ])
 
 /**
@@ -180,9 +179,7 @@ const NEEDS_TSC = new Set([
 const CORE_FAST_GUARDS = [
   'verify-repo-line.cjs',
   'verify-file-size.cjs',
-  'verify-batch-a-ui.cjs',
-  'verify-batch-b-ui.cjs',
-  'verify-batch-c-ui.cjs',
+  'verify-batch-ui.cjs',
   'verify-theme-tokens.cjs',
   'verify-i18n.cjs',
   'verify-privacy.cjs',

@@ -20,14 +20,10 @@ import {
 import { useLayoutStore, type ActivityView } from '@/stores/layoutStore'
 import { useDiagStore } from '@/stores/diagStore'
 import { useBatchStore } from '@/stores/batchStore'
-import { useProfileStore } from '@/stores/profileStore'
-import { useMetricsStore } from '@/stores/metricsStore'
-import { useFirmwareStore } from '@/stores/firmwareStore'
-import { useDiscoveryStore } from '@/stores/discoveryStore'
-import { useBackupStore } from '@/stores/backupStore'
-import { useTransferStore } from '@/stores/transferStore'
 import { useTftpStore } from '@/stores/tftpStore'
 import { useTunnelStore } from '@/stores/tunnelStore'
+import { useMetricsStore } from '@/stores/metricsStore'
+import { togglePanel, useAnyToolPanelOpen, type ToolPanelId } from '@/lib/panelRegistry'
 import { cn } from '@/lib/utils'
 import { prefetchPanelsIdle } from '@/lib/panelPrefetch'
 import { useI18n, type I18nKey } from '@/i18n'
@@ -72,28 +68,12 @@ export function ActivityBar(): React.JSX.Element {
   const toggleCommandRail = useLayoutStore((s) => s.toggleCommandRail)
   const setSettingsOpen = useLayoutStore((s) => s.setSettingsOpen)
 
-  const diagOpen = useDiagStore((s) => s.panelOpen)
-  const batchOpen = useBatchStore((s) => s.panelOpen)
-  const profileOpen = useProfileStore((s) => s.panelOpen)
-  const metricsOpen = useMetricsStore((s) => s.panelOpen)
-  const firmwareOpen = useFirmwareStore((s) => s.panelOpen)
-  const discoveryOpen = useDiscoveryStore((s) => s.panelOpen)
-  const backupOpen = useBackupStore((s) => s.panelOpen)
-  const transferOpen = useTransferStore((s) => s.panelOpen)
   const activeTunnelCount = useTunnelStore(
     (s) => Object.values(s.runtimes).filter((r) => r.status === 'active').length
   )
 
   /** 任一工具面板打开时，「工具」入口也要点亮 */
-  const toolsActive =
-    diagOpen ||
-    batchOpen ||
-    profileOpen ||
-    metricsOpen ||
-    firmwareOpen ||
-    discoveryOpen ||
-    backupOpen ||
-    transferOpen
+  const toolsActive = useAnyToolPanelOpen()
 
   return (
     <nav
@@ -234,53 +214,53 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
   }, [open])
 
   const items: Array<{
+    id: ToolPanelId
     label: string
     icon: React.JSX.Element
     running?: boolean
-    onClick: () => void
   }> = [
     {
+      id: 'diag',
       label: t('common.panel.diag'),
       icon: <Wrench size={14} />,
-      running: diagRunning,
-      onClick: () => useDiagStore.getState().togglePanel()
+      running: diagRunning
     },
     {
+      id: 'batch',
       label: t('common.panel.batch'),
       icon: <Boxes size={14} />,
-      running: batchRunning,
-      onClick: () => useBatchStore.getState().togglePanel()
+      running: batchRunning
     },
     {
+      id: 'profile',
       label: t('common.panel.profile'),
-      icon: <BookUser size={14} />,
-      onClick: () => useProfileStore.getState().togglePanel()
+      icon: <BookUser size={14} />
     },
     {
+      id: 'metrics',
       label: t('common.panel.metrics'),
       icon: <Gauge size={14} />,
-      running: metricsCount > 0,
-      onClick: () => useMetricsStore.getState().togglePanel()
+      running: metricsCount > 0
     },
     {
+      id: 'firmware',
       label: t('common.panel.firmware'),
-      icon: <Rocket size={14} />,
-      onClick: () => useFirmwareStore.getState().togglePanel()
+      icon: <Rocket size={14} />
     },
     {
+      id: 'discovery',
       label: t('common.panel.discovery'),
-      icon: <Radar size={14} />,
-      onClick: () => useDiscoveryStore.getState().togglePanel()
+      icon: <Radar size={14} />
     },
     {
+      id: 'backup',
       label: t('common.panel.backup'),
-      icon: <Archive size={14} />,
-      onClick: () => useBackupStore.getState().togglePanel()
+      icon: <Archive size={14} />
     },
     {
+      id: 'transfer',
       label: t('common.panel.transfer'),
-      icon: <ArrowUpDown size={14} />,
-      onClick: () => useTransferStore.getState().togglePanel()
+      icon: <ArrowUpDown size={14} />
     }
   ]
 
@@ -357,11 +337,11 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
       >
         {items.map((it) => (
           <button
-            key={it.label}
+            key={it.id}
             role="menuitem"
             className="menu-item"
             onClick={() => {
-              it.onClick()
+              togglePanel(it.id)
               close()
             }}
           >

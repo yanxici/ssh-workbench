@@ -44,7 +44,10 @@ export interface PanelDefinition {
   component: LazyExoticComponent<PanelComponent>
   /** 打开态读取：必须是 hook，App 才能随 store 变化重渲染 */
   useOpen: () => boolean
+  /** 打开态快照（非 hook，读 getState()），供事件回调里判断 */
+  isOpen: () => boolean
   close: () => void
+  toggle: () => void
 }
 
 function definePanel(
@@ -53,7 +56,9 @@ function definePanel(
   load: PanelLoader,
   exportName: string,
   useOpen: () => boolean,
-  close: () => void
+  isOpen: () => boolean,
+  close: () => void,
+  toggle: () => void
 ): PanelDefinition {
   const component = lazy(async () => {
     const mod = await load()
@@ -61,7 +66,7 @@ function definePanel(
     if (!named) throw new Error(`panel "${id}" missing export "${exportName}"`)
     return { default: named }
   })
-  return { id, titleKey, loader: load, component, useOpen, close }
+  return { id, titleKey, loader: load, component, useOpen, isOpen, close, toggle }
 }
 
 export const PANELS: readonly PanelDefinition[] = [
@@ -71,7 +76,13 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/files/FileManagerPanel'),
     'FileManagerPanel',
     () => useSftpStore((s) => s.open),
-    () => useSftpStore.getState().close()
+    () => useSftpStore.getState().open,
+    () => useSftpStore.getState().close(),
+    () => {
+      const s = useSftpStore.getState()
+      if (s.open) s.close()
+      else useSftpStore.setState({ open: true })
+    }
   ),
   definePanel(
     'diag',
@@ -79,7 +90,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/diagnostics/DiagnosticsPanel'),
     'DiagnosticsPanel',
     () => useDiagStore((s) => s.panelOpen),
-    () => useDiagStore.setState({ panelOpen: false })
+    () => useDiagStore.getState().panelOpen,
+    () => useDiagStore.setState({ panelOpen: false }),
+    () => useDiagStore.getState().togglePanel()
   ),
   definePanel(
     'batch',
@@ -87,7 +100,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/batch/BatchPanel'),
     'BatchPanel',
     () => useBatchStore((s) => s.panelOpen),
-    () => useBatchStore.setState({ panelOpen: false })
+    () => useBatchStore.getState().panelOpen,
+    () => useBatchStore.setState({ panelOpen: false }),
+    () => useBatchStore.getState().togglePanel()
   ),
   definePanel(
     'profile',
@@ -95,7 +110,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/profiles/ProfilesPanel'),
     'ProfilesPanel',
     () => useProfileStore((s) => s.panelOpen),
-    () => useProfileStore.setState({ panelOpen: false })
+    () => useProfileStore.getState().panelOpen,
+    () => useProfileStore.setState({ panelOpen: false }),
+    () => useProfileStore.getState().togglePanel()
   ),
   definePanel(
     'metrics',
@@ -103,7 +120,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/metrics/MetricsPanel'),
     'MetricsPanel',
     () => useMetricsStore((s) => s.panelOpen),
-    () => useMetricsStore.setState({ panelOpen: false })
+    () => useMetricsStore.getState().panelOpen,
+    () => useMetricsStore.setState({ panelOpen: false }),
+    () => useMetricsStore.getState().togglePanel()
   ),
   definePanel(
     'firmware',
@@ -111,7 +130,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/firmware/FirmwarePanel'),
     'FirmwarePanel',
     () => useFirmwareStore((s) => s.panelOpen),
-    () => useFirmwareStore.setState({ panelOpen: false })
+    () => useFirmwareStore.getState().panelOpen,
+    () => useFirmwareStore.setState({ panelOpen: false }),
+    () => useFirmwareStore.getState().togglePanel()
   ),
   definePanel(
     'discovery',
@@ -119,7 +140,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/discovery/DiscoveryPanel'),
     'DiscoveryPanel',
     () => useDiscoveryStore((s) => s.panelOpen),
-    () => useDiscoveryStore.setState({ panelOpen: false })
+    () => useDiscoveryStore.getState().panelOpen,
+    () => useDiscoveryStore.setState({ panelOpen: false }),
+    () => useDiscoveryStore.getState().togglePanel()
   ),
   definePanel(
     'backup',
@@ -127,7 +150,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/backup/BackupPanel'),
     'BackupPanel',
     () => useBackupStore((s) => s.panelOpen),
-    () => useBackupStore.setState({ panelOpen: false })
+    () => useBackupStore.getState().panelOpen,
+    () => useBackupStore.setState({ panelOpen: false }),
+    () => useBackupStore.getState().togglePanel()
   ),
   definePanel(
     'transfer',
@@ -135,7 +160,9 @@ export const PANELS: readonly PanelDefinition[] = [
     () => import('@/components/transfer/TransferPanel'),
     'TransferPanel',
     () => useTransferStore((s) => s.panelOpen),
-    () => useTransferStore.setState({ panelOpen: false })
+    () => useTransferStore.getState().panelOpen,
+    () => useTransferStore.setState({ panelOpen: false }),
+    () => useTransferStore.getState().togglePanel()
   )
 ]
 
@@ -167,4 +194,44 @@ export function usePanelOpenState(): Record<PanelId, boolean> {
     backup: useBackupStore((s) => s.panelOpen),
     transfer: useTransferStore((s) => s.panelOpen)
   }
+}
+
+/** 工具面板 ID（不含 sftp） */
+export type ToolPanelId = Exclude<PanelId, 'sftp'>
+
+/**
+ * 8 个工具面板的统一开关入口（互斥）。
+ *
+ * 即将打开时先关掉其余已打开的工具面板（不动 sftp），避免同层叠放；
+ * 这里直接遍历 PANELS 而不调 panels.ts 的 closePanelsExcept，防止循环依赖。
+ */
+export function togglePanel(id: ToolPanelId): void {
+  const panel = PANEL_BY_ID[id]
+  if (!panel) return
+  if (!panel.isOpen()) {
+    for (const p of PANELS) {
+      if (p.id !== id && p.id !== 'sftp') p.close()
+    }
+  }
+  panel.toggle()
+}
+
+/** 确保某个工具面板处于打开态（已开则不动） */
+export function openPanel(id: ToolPanelId): void {
+  const panel = PANEL_BY_ID[id]
+  if (!panel) return
+  if (!panel.isOpen()) togglePanel(id)
+}
+
+/** 订阅任一工具面板是否打开（用于活动栏工具图标激活态） */
+export function useAnyToolPanelOpen(): boolean {
+  const diag = useDiagStore((s) => s.panelOpen)
+  const batch = useBatchStore((s) => s.panelOpen)
+  const profile = useProfileStore((s) => s.panelOpen)
+  const metrics = useMetricsStore((s) => s.panelOpen)
+  const firmware = useFirmwareStore((s) => s.panelOpen)
+  const discovery = useDiscoveryStore((s) => s.panelOpen)
+  const backup = useBackupStore((s) => s.panelOpen)
+  const transfer = useTransferStore((s) => s.panelOpen)
+  return diag || batch || profile || metrics || firmware || discovery || backup || transfer
 }

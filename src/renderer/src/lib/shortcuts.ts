@@ -67,6 +67,13 @@ export const SHORTCUT_ACTIONS: Array<{ id: ShortcutAction; label: string; defaul
     default: 'Ctrl+Shift+W'
   },
   {
+    id: 'newTerminal',
+    get label() {
+      return tNow('common.shortcut.newTerminal')
+    },
+    default: 'Ctrl+Shift+T'
+  },
+  {
     id: 'terminalSearch',
     get label() {
       return tNow('common.shortcut.terminalSearch')
@@ -219,6 +226,7 @@ export const SHORTCUT_SCOPE: Record<ShortcutAction, ShortcutScope> = {
   toggleZen: 'global',
   nextTab: 'global',
   closeTab: 'global',
+  newTerminal: 'global',
   terminalSearch: 'terminal',
   terminalCopy: 'terminal',
   terminalPaste: 'terminal',

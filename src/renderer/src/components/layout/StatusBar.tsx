@@ -20,6 +20,7 @@ import { useSftpStore } from '@/stores/sftpStore'
 import { useTrzszStore } from '@/stores/trzszStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { useMetricsStore } from '@/stores/metricsStore'
+import { openPanel } from '@/lib/panelRegistry'
 import { useTftpStore } from '@/stores/tftpStore'
 import { useTunnelStore } from '@/stores/tunnelStore'
 import { call } from '@/lib/ipc'
@@ -257,8 +258,7 @@ export function StatusBar(): React.JSX.Element {
             className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
             title={t('common.status.monitoring', { count: metricsCount })}
             onClick={() => {
-              const metrics = useMetricsStore.getState()
-              if (!metrics.panelOpen) metrics.togglePanel()
+              openPanel('metrics')
             }}
           >
             <Gauge size={10} />

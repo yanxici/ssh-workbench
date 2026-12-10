@@ -15,7 +15,6 @@ import {
 import type { WorkspaceSnapshot } from '@shared/types'
 import { BrandMark } from '@/components/ui'
 import { useConnectionStore } from '@/stores/connectionStore'
-import { useDiscoveryStore } from '@/stores/discoveryStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useToastStore } from '@/stores/toastStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -24,6 +23,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { useUpdateStore } from '@/stores/updateStore'
 import { useI18n } from '@/i18n'
 import { call } from '@/lib/ipc'
+import { openPanel } from '@/lib/panelRegistry'
 import { isImeComposing } from '@/lib/ime'
 import { normalizeQuickConnect } from '@shared/quickConnect'
 import { RecentConnections } from './welcome/RecentConnections'
@@ -60,8 +60,7 @@ export function WelcomeQuickLaunch({
   const renameSnapshot = useWorkspaceSnapshotStore((s) => s.rename)
 
   const openDiscovery = (): void => {
-    const discovery = useDiscoveryStore.getState()
-    if (!discovery.panelOpen) discovery.togglePanel()
+    openPanel('discovery')
   }
 
   const submitQuickConnect = async (): Promise<void> => {

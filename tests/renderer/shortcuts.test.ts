@@ -118,6 +118,12 @@ describe('shortcuts: resolveShortcuts', () => {
     expect(map.closeTab).toBe('Ctrl+Shift+W')
   })
 
+  test('newTerminal 默认 Ctrl+Shift+T', () => {
+    const map = resolveShortcuts(undefined)
+    expect(map.newTerminal).toBe('Ctrl+Shift+T')
+    expect(matchShortcut(ev('T', { ctrl: true, shift: true }), map.newTerminal!)).toBeTruthy()
+  })
+
   test('动作表包含终端三项', () => {
     for (const id of ['terminalSearch', 'terminalCopy', 'terminalPaste'] as const) {
       expect(SHORTCUT_ACTIONS.some((a) => a.id === id)).toBe(true)

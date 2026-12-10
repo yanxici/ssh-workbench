@@ -1,13 +1,11 @@
 # 修复任务栏白图标：把带 AUMID 的快捷方式重新指到当前存在的 exe。
 #
-# 背景（2026-11-19 实测，见 scripts/probe-aumid.cjs 的注释）：
 #   主进程调了 app.setAppUserModelId('com.sshworkbench.app')，窗口一旦带显式 AUMID，
 #   Win10/11 任务栏按钮的图标就不再走 WM_GETICON / exe 资源，而是按
 #   「AUMID -> 开始菜单快捷方式 -> 该快捷方式的图标」解析。
 #   这条链断在哪一环，按钮就退化成 Windows 的空白文档占位图（白方块，右上角有个折角）。
 #   实测断点：SSH Workbench.lnk 的 TargetPath 还是上一版目录（dist-v30），
 #   electron-builder 每版换输出目录后旧目录被删 -> 图标源不存在 -> 白图标。
-#   而窗口自身的 HICON 一直是绿的（probe-taskbar 采样 green=86.8%），所以从窗口侧永远查不出来。
 #
 # 用法：
 #   pwsh -File scripts/fix-shortcut.ps1              # 自动取最新一版 dist-v*/win-unpacked/*.exe

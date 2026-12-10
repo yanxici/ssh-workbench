@@ -73,8 +73,6 @@ export function SideNav({
     }
   }, [activityView])
 
-  if (!sidebarVisible) return null
-
   /** 每个视图都包一层：非当前项 display:none，但仍保持挂载 */
   const pane = (view: ActivityView, node: React.JSX.Element): React.JSX.Element => (
     <div
@@ -90,7 +88,8 @@ export function SideNav({
   return (
     <aside
       aria-label={t('common.layout.paneSidebar')}
-      style={{ width }}
+      aria-hidden={!sidebarVisible}
+      style={{ width, display: sidebarVisible ? 'flex' : 'none' }}
       className="flex min-w-0 shrink-0 flex-col overflow-hidden border-r border-edge bg-panel"
     >
       {mounted.includes('connections') &&

@@ -305,6 +305,7 @@ export type ShortcutAction =
   | 'toggleZen'
   | 'nextTab'
   | 'closeTab'
+  | 'newTerminal'
   | 'terminalSearch'
   | 'terminalCopy'
   | 'terminalPaste'
