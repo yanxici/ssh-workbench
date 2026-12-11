@@ -1,15 +1,8 @@
-import type { ConnStatus, WorkspaceSnapshot } from '@shared/types'
+import type { WorkspaceSnapshot } from '@shared/types'
 import { countLeaves, leafIds, type PaneNode } from '@/lib/paneTree'
 
 /** 「刚跑完」的标签高亮持续时间。0.6s 的动画 + 一次停顿，太短会看不见 */
 export const FLASH_MS = 1200
-
-export const STATUS_DOT: Record<ConnStatus, string> = {
-  connecting: 'bg-warning animate-pulse-soft',
-  connected: 'bg-success',
-  disconnected: 'bg-ink-3',
-  error: 'bg-danger'
-}
 
 /** 横向滚动条滑块最小宽度（px）。太窄会点不中，24 是能用鼠标拖住的下限。 */
 export const MIN_THUMB = 24

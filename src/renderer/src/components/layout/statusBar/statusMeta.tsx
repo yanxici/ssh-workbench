@@ -75,13 +75,6 @@ export const PHASE_LABEL_KEY: Record<string, I18nKey> = {
   shell: 'common.status.phase.shell'
 }
 
-export const STATUS_DOT: Record<ConnStatus, string> = {
-  connecting: 'bg-warning animate-pulse-soft',
-  connected: 'bg-success',
-  disconnected: 'bg-ink-3',
-  error: 'bg-danger'
-}
-
 export const LATENCY_CLS = {
   none: 'text-ink-3',
   good: 'text-success',

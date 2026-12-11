@@ -4,6 +4,7 @@ import type { Connection } from '@shared/types'
 import { connectionAddress } from '@shared/serialDisplay'
 import { useI18n } from '@/i18n'
 import { cn, formatRelativeTime } from '@/lib/utils'
+import { StatusDot, STATUS_TONE } from '@/components/ui'
 import { CONN_MIME } from './constants'
 import type { SidebarState } from './useSidebarState'
 
@@ -40,7 +41,7 @@ export function ConnectionRow({
       className={cn(
         s.tokensOn
           ? 'conn-row-token group relative cursor-default rounded-md py-1 pl-2 pr-1'
-          : 'conn-row-cv group relative cursor-default rounded-md py-1.5 pl-2 pr-1 transition-colors duration-150',
+          : 'conn-row-cv group relative cursor-default rounded-md py-1.5 pl-2 pr-1 transition-colors duration-fast',
         /*
          * conn-hint：hover 时左侧淡入 2px 品牌条（样式见 index.css）。
          * 用伪元素绝对定位，不占布局 —— 列表是虚拟行，多 1px 就会溢出。
@@ -149,15 +150,7 @@ export function ConnectionRow({
               </span>
             )}
             {live && (
-              <span
-                className={cn(
-                  'h-1.5 w-1.5 shrink-0 rounded-full',
-                  live.status === 'connected' && 'bg-success',
-                  live.status === 'connecting' && 'bg-warning animate-pulse-soft',
-                  live.status === 'error' && 'bg-danger',
-                  live.status === 'disconnected' && 'bg-ink-3'
-                )}
-              />
+              <StatusDot tone={STATUS_TONE[live.status]} pulse={live.status === 'connecting'} />
             )}
             <span className="flex-1" />
             {recent && (
@@ -202,7 +195,7 @@ export function ConnectionRow({
          * （`RTU-消毒仓-3号-2024改`）会被无谓地截短 24px。
          */}
         <button
-          className="btn-icon absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+          className="btn-icon absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2 opacity-0 transition-opacity duration-fast group-hover:opacity-100 group-focus-visible:opacity-100"
           title={t('conn.ui.sidebar.openConn')}
           tabIndex={-1}
           onClick={(e) => {

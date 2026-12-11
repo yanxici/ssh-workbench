@@ -4,7 +4,7 @@ import type { MetricsSample } from '@shared/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useOverlayEscape } from '@/lib/overlayKeys'
-import { EmptyState } from '@/components/ui'
+import { EmptyState, StatusDot, STATUS_TONE } from '@/components/ui'
 import { useMetricsStore, type SessionSeries } from '@/stores/metricsStore'
 import { useSessionStore, useSshSessions } from '@/stores/sessionStore'
 
@@ -24,7 +24,7 @@ export function MetricsPanel(): React.JSX.Element | null {
   if (!panelOpen) return null
 
   return (
-    <div className="panel-shell fixed inset-x-0 z-30 flex flex-col bg-app">
+    <div className="panel-shell fixed inset-x-0 z-(--z-panel) flex flex-col bg-app">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-edge bg-panel px-3">
         <Gauge size={14} className="text-accent" />
         <span className="text-xs font-semibold">{t('panel.metrics.title')}</span>
@@ -106,19 +106,9 @@ function MonitorTargets(): React.JSX.Element {
                 selectable ? 'hover:bg-hover/60' : 'opacity-60'
               )}
             >
-              <span
-                className={cn(
-                  'h-1.5 w-1.5 shrink-0 rounded-full',
-                  isMonitored
-                    ? 'animate-pulse bg-success'
-                    : s.status === 'connected'
-                      ? 'bg-success'
-                      : s.status === 'connecting'
-                        ? 'bg-warning'
-                        : s.status === 'error'
-                          ? 'bg-danger'
-                          : 'bg-ink-3/40'
-                )}
+              <StatusDot
+                tone={isMonitored ? 'success' : STATUS_TONE[s.status]}
+                pulse={isMonitored || s.status === 'connecting'}
               />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs text-ink-2">{s.title}</div>

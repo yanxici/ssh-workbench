@@ -4,9 +4,9 @@ import { Loader2, RefreshCw, Usb, X } from 'lucide-react'
 import type { ReconnectEvent } from '@shared/types'
 import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
+import { StatusDot, STATUS_TONE } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
 import { useI18n } from '@/i18n'
-import { STATUS_DOT } from './constants'
 import type { TabRename } from './useTabRename'
 
 export interface SessionTabProps {
@@ -80,7 +80,7 @@ export function SessionTab({
     >
       <div
         className={cn(
-          'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-150',
+          'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-fast',
           isActive
             ? 'border-edge bg-app font-medium text-ink shadow-card'
             : 'border-transparent bg-transparent text-ink-3 hover:bg-hover/80 hover:text-ink-2',
@@ -96,7 +96,7 @@ export function SessionTab({
         />
       )}
 
-      <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', STATUS_DOT[s.status])} />
+      <StatusDot tone={STATUS_TONE[s.status]} pulse={s.status === 'connecting'} />
 
       {s.kind === 'serial' && <Usb size={11} className="shrink-0 text-ink-3" />}
 
@@ -147,7 +147,7 @@ export function SessionTab({
         (s.status === 'disconnected' || s.status === 'error') && (
           <button
             className={cn(
-              'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-colors duration-150',
+              'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-colors duration-fast',
               isActive ? 'text-warning hover:bg-hover' : 'text-ink-3 hover:bg-hover hover:text-ink'
             )}
             title={t('common.tab.reconnect')}
@@ -164,7 +164,7 @@ export function SessionTab({
 
       <button
         className={cn(
-          'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-150',
+          'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-fast',
           isActive
             ? 'text-ink-3 hover:bg-hover hover:text-ink'
             : /*

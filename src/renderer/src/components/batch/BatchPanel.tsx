@@ -19,7 +19,7 @@ import { useI18n, type I18nKey } from '@/i18n'
 import { call } from '@/lib/ipc'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import { cn } from '@/lib/utils'
-import { EmptyState } from '@/components/ui'
+import { EmptyState, StatusDot, STATUS_TONE } from '@/components/ui'
 import { useBatchStore } from '@/stores/batchStore'
 import { useCommandStore } from '@/stores/commandStore'
 import { useSessionStore, useSshSessions } from '@/stores/sessionStore'
@@ -40,7 +40,7 @@ export function BatchPanel(): React.JSX.Element | null {
   if (!panelOpen) return null
 
   return (
-    <div className="panel-shell fixed inset-x-0 z-30 flex flex-col bg-app">
+    <div className="panel-shell fixed inset-x-0 z-(--z-panel) flex flex-col bg-app">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-edge bg-panel px-3">
         <Boxes size={14} className="text-accent" />
         <span className="text-xs font-semibold">{t('panel.batch.title')}</span>
@@ -127,15 +127,7 @@ function SessionPicker(): React.JSX.Element {
                 <Square size={11} className="shrink-0 text-ink-3/60" />
               )}
               <span className="min-w-0 flex-1 truncate text-xs">{s.title}</span>
-              <span
-                className={cn(
-                  'h-1.5 w-1.5 shrink-0 rounded-full',
-                  s.status === 'connected' && 'bg-success',
-                  s.status === 'connecting' && 'animate-pulse bg-warning',
-                  s.status === 'error' && 'bg-danger',
-                  s.status === 'disconnected' && 'bg-ink-3/40'
-                )}
-              />
+              <StatusDot tone={STATUS_TONE[s.status]} pulse={s.status === 'connecting'} />
             </div>
           )
         })}

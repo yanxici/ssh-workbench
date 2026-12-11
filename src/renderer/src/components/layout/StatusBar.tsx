@@ -25,12 +25,12 @@ import { useTftpStore } from '@/stores/tftpStore'
 import { useTunnelStore } from '@/stores/tunnelStore'
 import { call } from '@/lib/ipc'
 import { cn, latencyLevel } from '@/lib/utils'
+import { StatusDot, STATUS_TONE } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import {
   IDLE,
   LATENCY_CLS,
   PHASE_LABEL_KEY,
-  STATUS_DOT,
   STATUS_TEXT_KEY,
   Sep,
   summarizeTransfers,
@@ -164,11 +164,11 @@ export function StatusBar(): React.JSX.Element {
           {canReconnect ? (
             <button
               type="button"
-              className="flex items-center gap-1.5 rounded-full px-1.5 py-px text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+              className="flex items-center gap-1.5 rounded-full px-1.5 py-px text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink"
               title={t('common.status.clickReconnect')}
               onClick={() => reconnect(session.id)}
             >
-              <span className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[session.status])} />
+              <StatusDot tone={STATUS_TONE[session.status]} pulse={session.status === 'connecting'} />
               <span>{t(STATUS_TEXT_KEY[session.status])}</span>
             </button>
           ) : (
@@ -178,7 +178,7 @@ export function StatusBar(): React.JSX.Element {
                 connected && 'rounded-full bg-accent/10 px-1.5 py-px text-accent'
               )}
             >
-              <span className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[session.status])} />
+              <StatusDot tone={STATUS_TONE[session.status]} pulse={session.status === 'connecting'} />
               <span className={cn(connected ? 'font-medium text-accent' : 'text-ink-2')}>
                 {session.phase && PHASE_LABEL_KEY[session.phase]
                   ? t(PHASE_LABEL_KEY[session.phase])
@@ -191,7 +191,7 @@ export function StatusBar(): React.JSX.Element {
 
           <button
             type="button"
-            className="flex min-w-0 items-center gap-1 rounded-sm px-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            className="flex min-w-0 items-center gap-1 rounded-sm px-0.5 text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink"
             title={t('common.status.copyTarget')}
             onClick={copyTarget}
           >
@@ -241,7 +241,7 @@ export function StatusBar(): React.JSX.Element {
         <>
           <button
             type="button"
-            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink"
             title={t('common.status.activeTunnels', { count: tunnelCount })}
             onClick={() => useLayoutStore.getState().setActivityView('tunnels')}
           >
@@ -256,7 +256,7 @@ export function StatusBar(): React.JSX.Element {
         <>
           <button
             type="button"
-            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink"
             title={t('common.status.monitoring', { count: metricsCount })}
             onClick={() => {
               openPanel('metrics')
@@ -273,7 +273,7 @@ export function StatusBar(): React.JSX.Element {
         <>
           <button
             type="button"
-            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink"
             title={t('common.status.tftpRunning', { port: tftpPort ?? 69 })}
             onClick={openTftpOwner}
           >
@@ -290,7 +290,7 @@ export function StatusBar(): React.JSX.Element {
       {activeCount > 0 && (
         <>
           <button
-            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-accent transition-colors duration-150 hover:bg-hover"
+            className="flex items-center gap-1 rounded-sm px-1 py-0.5 text-accent transition-colors duration-fast hover:bg-hover"
             title={t('common.status.viewTransfers')}
             onClick={showDock}
           >

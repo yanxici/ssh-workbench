@@ -8,9 +8,10 @@ import { useSessionStore } from '@/stores/sessionStore'
 import { useSftpStore } from '@/stores/sftpStore'
 import { useSplitStore } from '@/stores/splitStore'
 import { cn } from '@/lib/utils'
+import { StatusDot, STATUS_TONE } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
 import { useI18n } from '@/i18n'
-import { STATUS_DOT, baseName, paneCountOf } from './constants'
+import { baseName, paneCountOf } from './constants'
 import { SwitcherSnapshots } from './SwitcherSnapshots'
 
 interface SwitchItem {
@@ -188,7 +189,7 @@ export function TabSwitcher({
         createPortal(
           <div
             ref={switchPanelRef}
-            className="fixed z-70 w-72 rounded-md border border-edge bg-panel p-1.5 shadow-pop"
+            className="fixed z-(--z-toast) w-72 rounded-md border border-edge bg-panel p-1.5 shadow-pop"
             style={{ top: switchPos.top, right: switchPos.right }}
           >
             <div className="flex h-7 items-center gap-1.5 rounded-sm border border-edge bg-app px-2">
@@ -222,7 +223,7 @@ export function TabSwitcher({
                     key={`${item.kind}:${item.id}`}
                     type="button"
                     className={cn(
-                      'flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors duration-150',
+                      'flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors duration-fast',
                       item.active ? 'bg-accent/10 text-ink' : 'text-ink-2 hover:bg-hover'
                     )}
                     onClick={() => selectSwitchItem(item)}
@@ -236,11 +237,9 @@ export function TabSwitcher({
                     {item.kind === 'editor' ? (
                       <FileText size={11} className="shrink-0 text-ink-3" />
                     ) : (
-                      <span
-                        className={cn(
-                          'h-1.5 w-1.5 shrink-0 rounded-full',
-                          item.status ? STATUS_DOT[item.status] : 'bg-ink-3'
-                        )}
+                      <StatusDot
+                        tone={item.status ? STATUS_TONE[item.status] : 'muted'}
+                        pulse={item.status === 'connecting'}
                       />
                     )}
                     <span className="min-w-0 flex-1">
