@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 import { useOverlayEscape } from '@/lib/overlayKeys'
+import { useExitTransition } from '@/lib/useExitTransition'
 
 /* ------------------------------------------------------------------ *
  *  右键菜单
@@ -35,9 +36,29 @@ export function ContextMenu({
   y: number
   items: MenuEntry[]
   onClose: () => void
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
+
+  /*
+   * 关菜单要先播完退场动画：调用方几乎都是 {menu && <ContextMenu/>} 这类条件挂载，
+   * 一旦 onClose 立刻清状态，组件当场被卸载，pop-out 永远来不及画一帧。
+   * 所以内部先置 closing，动画跑完（mounted 变 false）再真正通知外面卸载。
+   * motion-off 时 useExitTransition 不走计时器，直接卸载。
+   */
+  const [closing, setClosing] = useState(false)
+  // 连续右键在别处重开菜单时，调用方往往复用同一个 <ContextMenu> 实例：
+  // 上一次 mousedown 置上的 closing 必须随新坐标/新条目复位，避免新菜单 120ms 后被秒关。
+  const [prevAnchor, setPrevAnchor] = useState({ x, y, items })
+  if (prevAnchor.x !== x || prevAnchor.y !== y || prevAnchor.items !== items) {
+    setPrevAnchor({ x, y, items })
+    if (closing) setClosing(false)
+  }
+  const { mounted, exiting } = useExitTransition(!closing)
+  const requestClose = useCallback(() => setClosing(true), [])
+  useEffect(() => {
+    if (!mounted && closing) onClose()
+  }, [mounted, closing, onClose])
 
   // 越界修正：贴边时向内翻转
   useEffect(() => {
@@ -53,16 +74,16 @@ export function ContextMenu({
   }, [x, y])
 
   useEffect(() => {
-    const close = (): void => onClose()
+    const close = (): void => requestClose()
     window.addEventListener('mousedown', close)
     window.addEventListener('blur', close)
     return () => {
       window.removeEventListener('mousedown', close)
       window.removeEventListener('blur', close)
     }
-  }, [onClose])
-  // Esc 走统一弹层栈：菜单开着时只关菜单，不会顺手把下层弹窗也关掉
-  useOverlayEscape(true, onClose)
+  }, [requestClose])
+  // Esc 走统一弹层栈：菜单开着时只关菜单，不会顺手把下层弹窗也关掉；退场中立即交出栈顶
+  useOverlayEscape(!closing, requestClose)
 
   /*
    * 必须 portal 到 body，直接原地渲染是"菜单能弹出但点了没反应"的根因。
@@ -80,7 +101,7 @@ export function ContextMenu({
   return createPortal(
     <div
       ref={ref}
-      className="menu no-drag"
+      className={cn('menu no-drag', exiting && 'menu-exit')}
       style={{ left: pos.x, top: pos.y }}
       onMouseDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
@@ -93,7 +114,7 @@ export function ContextMenu({
             className={cn('menu-item', item.danger && 'menu-item-danger')}
             disabled={item.disabled}
             onClick={() => {
-              onClose()
+              requestClose()
               item.onClick()
             }}
           >

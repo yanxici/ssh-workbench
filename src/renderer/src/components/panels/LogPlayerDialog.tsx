@@ -1,8 +1,12 @@
 import type * as React from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Pause, Play, RotateCcw, ScrollText } from 'lucide-react'
 import type { SessionLogFile } from '@shared/types'
 import { useI18n } from '@/i18n'
 import { useOverlayEscape } from '@/lib/overlayKeys'
+import { useExitTransition } from '@/lib/useExitTransition'
+import { cn } from '@/lib/utils'
+import { ProgressBar } from '@/components/ui'
 import { formatDuration } from './logPlayer/cursor'
 import { useLogPlayer } from './logPlayer/useLogPlayer'
 
@@ -19,8 +23,18 @@ export function LogPlayerDialog({
   onClose: () => void
 }): React.JSX.Element {
   const { t } = useI18n()
-  // 入弹层栈：回放器常驻在标签页里（不是条件渲染），必须入栈才能抢到 Esc 优先级
-  useOverlayEscape(true, onClose)
+  /*
+   * 回放器由 {playing && <Suspense>} 条件挂载，onClose 直接清状态就会当场卸载，
+   * 遮罩淡出与面板缩回一帧都画不出来。内部先置 closing，退场动画跑完再通知外层卸载。
+   */
+  const [closing, setClosing] = useState(false)
+  const { mounted, exiting } = useExitTransition(!closing)
+  const requestClose = useCallback(() => setClosing(true), [])
+  useEffect(() => {
+    if (!mounted) onClose()
+  }, [mounted, onClose])
+  // 入弹层栈：回放器常驻在标签页里（不是条件渲染），必须入栈才能抢到 Esc 优先级；退场中立即交出栈顶
+  useOverlayEscape(!closing, requestClose)
   const {
     containerRef,
     ready,
@@ -37,13 +51,13 @@ export function LogPlayerDialog({
 
   return (
     <div
-      className="modal-overlay items-start justify-center pt-[7vh]"
-      style={{ zIndex: 46 }}
+      className={cn('modal-overlay items-start justify-center pt-[7vh]', exiting && 'modal-overlay-exit')}
+      style={{ zIndex: 'var(--z-dialog)' }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (!exiting && e.target === e.currentTarget) requestClose()
       }}
     >
-      <div className="modal max-w-4xl">
+      <div className={cn('modal max-w-4xl', exiting && 'modal-exit')}>
         <div className="modal-header">
           <div className="modal-title flex min-w-0 items-center gap-2">
             <ScrollText size={13} className="shrink-0 text-accent" />
@@ -72,12 +86,7 @@ export function LogPlayerDialog({
             {playing ? t('panel.logPlayer.pause') : t('panel.logPlayer.play')}
           </button>
 
-          <div className="mx-2 h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-raised">
-            <div
-              className="h-full rounded-full bg-accent transition-[width] duration-150"
-              style={{ width: `${Math.round(progress * 100)}%` }}
-            />
-          </div>
+          <ProgressBar className="mx-2 min-w-0 flex-1" value={progress * 100} />
 
           <select
             className="input h-7 w-[92px] shrink-0 px-1 text-2xs"
@@ -90,7 +99,7 @@ export function LogPlayerDialog({
               </option>
             ))}
           </select>
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={requestClose}>
             {t('panel.logPlayer.close')}
           </button>
         </div>
