@@ -67,7 +67,20 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     }
     const listed = get().editorTabs.some((t) => t.sessionId === sessionId && t.path === path)
     if (!force && listed && get().editorsByKey[key]) {
-      set({ activeEditorKey: key, activeLogKey: null, open: false, pendingEditorOpen: null })
+      set((s) => {
+        const doc = s.editorsByKey[key]
+        const nextByKey =
+          doc && s.activeEditorKey !== key
+            ? { ...s.editorsByKey, [key]: { ...doc, rev: nextEditorRev() } }
+            : s.editorsByKey
+        return {
+          editorsByKey: nextByKey,
+          activeEditorKey: key,
+          activeLogKey: null,
+          open: false,
+          pendingEditorOpen: null
+        }
+      })
       return
     }
     const opening = get().openingEditor
