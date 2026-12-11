@@ -132,6 +132,7 @@ const CHANNEL_TITLES: Record<IpcInvokeChannel, string> = {
   'local:mkdir': '新建本地目录失败',
   'local:delete': '删除本地文件失败',
   'local:rename': '重命名本地文件失败',
+  'dialog:pick-dir': '选择目录失败',
 
   'log:list': '读取会话日志列表失败',
   'log:read': '读取会话日志失败',

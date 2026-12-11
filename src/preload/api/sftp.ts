@@ -17,6 +17,7 @@ import type {
   UploadScanResult,
   ZmodemStateEvent
 } from '@shared/types'
+import type { PickDirOptions } from '@shared/ipcContract'
 import { invoke } from './ipc'
 
 export const sftpApi = {
@@ -137,6 +138,13 @@ export const localApi = {
   remove: (paths: string[]): Promise<IpcResult<void>> => invoke(IPC.LOCAL_DELETE, paths),
   rename: (from: string, to: string): Promise<IpcResult<void>> =>
     invoke(IPC.LOCAL_RENAME, from, to)
+}
+
+/** 通用系统对话框：只返回用户选的路径，不改任何设置 */
+export const dialogApi = {
+  /** 选一个本机目录；取消返回 null。defaultPath 不存在时回退到上次选过的目录 */
+  pickDir: (opts?: PickDirOptions): Promise<IpcResult<string | null>> =>
+    invoke(IPC.DIALOG_PICK_DIR, opts)
 }
 
 

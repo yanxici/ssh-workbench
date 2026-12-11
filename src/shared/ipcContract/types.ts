@@ -75,6 +75,12 @@ export interface DownloadDirResult {
   dir: string
 }
 
+/** 通用选目录入参：都可省略；defaultPath 失效时主进程回退到上次选过的目录 */
+export interface PickDirOptions {
+  title?: string
+  defaultPath?: string
+}
+
 export interface TransferRecordStats {
   total: number
   withDetail: number

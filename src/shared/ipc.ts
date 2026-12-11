@@ -211,6 +211,14 @@ export const IPC = {
   LOCAL_DELETE: 'local:delete',
   LOCAL_RENAME: 'local:rename',
 
+  /* ---------------- 通用系统对话框 ---------------- */
+  /**
+   * 通用只读选目录：只返回路径，不写任何设置。
+   * 与 SFTP_PICK_DOWNLOAD_DIR 分开 —— 那条会把结果写进 settings.downloadDir，
+   * 设置页「默认工作目录」之类的场景复用它会悄悄改掉下载落点。
+   */
+  DIALOG_PICK_DIR: 'dialog:pick-dir',
+
   /* ---------------- 会话日志（录制 / 回放） ---------------- */
   LOG_LIST: 'log:list',
   LOG_READ: 'log:read',

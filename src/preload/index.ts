@@ -24,6 +24,7 @@ import {
   winApi
 } from './api/settings'
 import {
+  dialogApi,
   localApi,
   logsApi,
   sftpApi,
@@ -64,6 +65,7 @@ export const api = {
   editor: editorApi,
   sftp: sftpApi,
   local: localApi,
+  dialog: dialogApi,
   logs: logsApi,
   tunnel: tunnelApi,
   clip: clipApi,

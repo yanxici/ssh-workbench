@@ -2,9 +2,9 @@
  * IPC 契约门禁：通道覆盖、注册覆盖、标题覆盖、高危通道校验。
  *
  * 检查的是「三份清单是否同源」：
- *   src/shared/ipc.ts          常量（208 = 188 invoke + 20 event）
+ *   src/shared/ipc.ts          常量（209 = 189 invoke + 20 event）
  *   src/shared/ipcContract.ts  每个通道的 args/result
- *   src/main/ipc/handle.ts     188 个中文错误标题
+ *   src/main/ipc/handle.ts     189 个中文错误标题
  *   src/main/ipc/*.ts          实际注册的 handle(IPC.X) / ipcMain.handle(IPC.X)
  *
  * 另外把 validators.ts 打包后真跑几组坏参数，确认高危守卫不是「只写了个名字」。
@@ -43,8 +43,8 @@ const invokeValues = new Set(
 const eventValues = new Set(
   [...constants].filter(([key]) => key.startsWith('EVT_')).map(([, value]) => value)
 )
-check('ipc.ts 常量总数为 208', constants.size === 208, String(constants.size))
-check('invoke 通道 188 个', invokeValues.size === 188, String(invokeValues.size))
+check('ipc.ts 常量总数为 209', constants.size === 209, String(constants.size))
+check('invoke 通道 189 个', invokeValues.size === 189, String(invokeValues.size))
 check('event 通道 20 个', eventValues.size === 20, String(eventValues.size))
 
 /* ---------- 2. ipcContract.ts 覆盖 ---------- */
@@ -78,7 +78,7 @@ const eventBody = interfaceBody('IpcEventContract')
 const contractInvoke = new Set([...invokeBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 const contractEvent = new Set([...eventBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 
-check('IpcInvokeContract 恰好 188 条', contractInvoke.size === 188, String(contractInvoke.size))
+check('IpcInvokeContract 恰好 189 条', contractInvoke.size === 189, String(contractInvoke.size))
 check('IpcEventContract 恰好 20 条', contractEvent.size === 20, String(contractEvent.size))
 const missingInvoke = [...invokeValues].filter((channel) => !contractInvoke.has(channel))
 const extraInvoke = [...contractInvoke].filter((channel) => !invokeValues.has(channel))
@@ -202,7 +202,10 @@ const bad = [
   ['transfer:record-upsert', [{ id: 'x' }]],
   ['transfer:record-upsert', [{ id: 'x', direction: 'download', via: 'ftp' }]],
   ['conn:update-tags', [['id'], ['tag'], 'upsert']],
-  ['highlight:export', ['not-an-array']]
+  ['highlight:export', ['not-an-array']],
+  ['dialog:pick-dir', ['not-an-object']],
+  ['dialog:pick-dir', [{ title: 42 }]],
+  ['dialog:pick-dir', [{ defaultPath: 'x'.repeat(5000) }]]
 ]
 for (const [channel, args] of bad) {
   check(`坏参数被拒：${channel} ${JSON.stringify(args)}`, validateIpcArgs(channel, args) !== null)
@@ -229,7 +232,9 @@ const good = [
   ['conn:ext-import-apply', ['ssh-config', ['/tmp/cfg'], 'overwrite']],
   ['transfer:record-upsert', [{ id: 'x', direction: 'download', via: 'zmodem' }]],
   ['conn:update-tags', [['id'], ['tag'], 'add']],
-  ['highlight:export', [[]]]
+  ['highlight:export', [[]]],
+  ['dialog:pick-dir', []],
+  ['dialog:pick-dir', [{ title: 'x', defaultPath: 'C:/Users' }]]
 ]
 for (const [channel, args] of good) {
   const problem = validateIpcArgs(channel, args)

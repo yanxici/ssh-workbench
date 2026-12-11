@@ -21,8 +21,8 @@ import { existsSync, statSync } from 'node:fs'
 import { dirname, join, isAbsolute } from 'node:path'
 import { app } from 'electron'
 
-/** 记忆类别：按「用户在干什么」分，而不是按对话框 API 分 */
-export type DialogDirKind = 'file' | 'folder' | 'firmware' | 'report' | 'backup'
+/** 记忆类别：按「用户在干什么」分，而不是按对话框 API 分；pick = 通用只读选目录 */
+export type DialogDirKind = 'file' | 'folder' | 'firmware' | 'report' | 'backup' | 'pick'
 
 const memory = new Map<DialogDirKind, string>()
 
@@ -51,6 +51,11 @@ function usableDir(p: string | undefined): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** 调用方指定的起始目录：存在且是目录才用，否则退回该类别的记忆 / 下载目录 */
+export function dialogStartDir(kind: DialogDirKind, preferred?: string): string {
+  return usableDir(preferred) ?? dialogDefaultPath(kind)
 }
 
 /** 记住「已存在的目录」为某类别的起点 */

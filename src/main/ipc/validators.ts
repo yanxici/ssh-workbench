@@ -131,6 +131,7 @@ const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
   'local:mkdir': ['nonEmptyString', 'nonEmptyString'],
   'local:delete': ['string[]'],
   'local:rename': ['nonEmptyString', 'nonEmptyString'],
+  'dialog:pick-dir': ['object?'],
 
   'zm:confirm': ['nonEmptyString', 'boolean', 'boolean?'],
   'zm:choose-dir': ['nonEmptyString'],
@@ -341,6 +342,19 @@ const STRUCTURAL: Partial<Record<IpcInvokeChannel, Guard>> = {
     return null
   },
   'highlight:export': (args) => (Array.isArray(args[0]) ? null : '导出的规则必须是数组'),
+  /* 标题与起始目录直接进原生对话框：超长字符串没有合法用途，只会拖慢 Windows 对话框 */
+  'dialog:pick-dir': (args) => {
+    const o = args[0]
+    if (!isPlainObject(o)) return null
+    const { title, defaultPath } = o
+    if (title !== undefined && (!isString(title) || title.length > 200)) {
+      return 'title 必须是不超过 200 字的字符串'
+    }
+    if (defaultPath !== undefined && (!isString(defaultPath) || defaultPath.length > 4096)) {
+      return 'defaultPath 必须是不超过 4096 字的字符串'
+    }
+    return null
+  },
 
   /* ---- 补全段：枚举与必填字段 ---- */
   'cmd:import': (args) =>

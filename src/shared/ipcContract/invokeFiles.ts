@@ -25,6 +25,7 @@ import type {
   SftpUploadOptions,
   SftpDialogResult,
   DownloadDirResult,
+  PickDirOptions,
   TransferRecordStats,
   ZmChooseDirResult
 } from './types'
@@ -98,6 +99,9 @@ export interface IpcInvokeFilesContract {
   'local:mkdir': { args: [string, string]; result: void }
   'local:delete': { args: [string[]]; result: void }
   'local:rename': { args: [string, string]; result: void }
+
+  /* 通用系统对话框（只读，取消返回 null） */
+  'dialog:pick-dir': { args: [PickDirOptions?]; result: string | null }
 
   /* 会话日志 / 错误日志 */
   'log:list': { args: []; result: SessionLogFile[] }
