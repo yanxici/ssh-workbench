@@ -1,0 +1,119 @@
+name: Warmup CI Cache
+
+# 目的：在默认分支 main 上预热 npm / Electron / Rust 三大构建缓存。
+#
+# 根因（为什么必须有这个工作流）：
+#   GitHub Actions 的缓存按 ref 作用域隔离：refs/tags/v* 只能读取「本 tag 自己」或
+#   「默认分支 main」保存的缓存，永远读不到上一个 tag（如 v2.9.0）保存的缓存。
+#   release.yml 仅在 push tag 时触发，若 main 上从未写入缓存，每次发版都会 100% cache miss
+#   （重新下载 npm 包、重新下载 Electron/builder、从零编译 Rust release），额外浪费 6~7 分钟。
+#
+# 触发策略：
+#   仅在依赖或原生核心变动、或手动触发时跑，不拖慢日常纯业务代码提交。
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'package-lock.json'
+      - 'native/Cargo.lock'
+      - 'native/Cargo.toml'
+      - 'native/crates/**'
+      - '.github/workflows/cache-warmup.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cache-warmup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warmup:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Exclude build & cache dirs from Windows Defender
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            "C:\npm\cache",
+            "$env:LOCALAPPDATA\electron",
+            "$env:LOCALAPPDATA\electron-builder",
+            "$env:USERPROFILE\.cargo"
+          )
+          Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # 构造与项目版本号解耦的缓存键：
+      #   package-lock.json 顶层包含 "version": "x.y.z"，每次发版 bump 版本都会改变整文件 hash。
+      #   这里剔除根包 version 字段后计算依赖指纹，让「仅改版本号发版」也能 100% 精准命中 npm 缓存。
+      - name: Resolve cache keys
+        id: meta
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const { execSync } = require("node:child_process");
+            const npmCacheDir = execSync("npm config get cache", { encoding: "utf8" }).trim();
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            delete lock.version;
+            if (lock.packages && lock.packages[""]) {
+              const root = { ...lock.packages[""] };
+              delete root.version;
+              lock.packages[""] = root;
+            }
+            const depsHash = crypto.createHash("sha256").update(JSON.stringify(lock)).digest("hex").slice(0, 16);
+            const electronVer = (pkg.devDependencies.electron || "").replace(/[^0-9.]/g, "");
+            const ebVer = (pkg.devDependencies["electron-builder"] || "").replace(/[^0-9.]/g, "");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,
+              `npm_cache_dir=${npmCacheDir}\ndeps_hash=${depsHash}\nelectron=${electronVer}\neb=${ebVer}\n`);
+          '
+
+      - name: Cache npm packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.meta.outputs.npm_cache_dir }}
+          key: npm-cache-Windows-node22-${{ steps.meta.outputs.deps_hash }}
+          restore-keys: |
+            npm-cache-Windows-node22-
+
+      - name: Cache Electron & builder binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: Windows-electron-${{ steps.meta.outputs.electron }}-eb-${{ steps.meta.outputs.eb }}
+          restore-keys: |
+            Windows-electron-${{ steps.meta.outputs.electron }}-
+            Windows-electron-
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Install Electron runtime binary
+        shell: bash
+        run: npx install-electron --no
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # add-job-id-key: false 确保 warmup 与 release.yml(build) 共享同一份 Rust 缓存键
+      - name: Cache Rust native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          shared-key: native-core
+          add-job-id-key: false
+
+      - name: Build native Rust core
+        run: npm run build:native

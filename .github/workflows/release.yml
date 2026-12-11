@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version tag (e.g., v2.8.0)'
+        description: 'Version tag (e.g., v2.9.2)'
         required: true
-        default: 'v2.8.0'
+        default: 'v2.9.2'
+      include_zip:
+        description: 'Also build win.zip debug artifact (adds ~60s)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -21,124 +26,34 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # Windows Runner 默认开启 Defender 实时扫描，对 npm ci 解压大量小文件、
+      # Rust release 编译和 electron-builder 打包影响极大；排除工作与缓存目录。
+      - name: Exclude build & cache dirs from Windows Defender
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            "C:\npm\cache",
+            "$env:LOCALAPPDATA\electron",
+            "$env:LOCALAPPDATA\electron-builder",
+            "$env:USERPROFILE\.cargo"
+          )
+          Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
 
-      # 缓存 Electron 本体与 electron-builder 的二进制工具链。
-      # setup-node 的 cache: npm 只缓存 npm 包，Electron 的 110MB 运行时和
-      # winCodeSign/NSIS 每次都要重新下载 —— 历史连败里下载抖动是可疑因子。
-      # 必须放在 npm ci 之前：Electron 的运行时装在 postinstall 阶段拉取。
-      # key 带 Electron 版本，升级时自动失效，不会拿旧缓存配新运行时。
-      - name: Resolve Electron version
-        id: electron
-        shell: bash
-        run: |
-          echo "value=$(node -p 'require("./package.json").devDependencies.electron.replace(/[^0-9.]/g,"")')" >> $GITHUB_OUTPUT
-
-      - name: Cache Electron & builder binaries
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~\AppData\Local\electron\Cache
-            ~\AppData\Local\electron-builder\Cache
-          key: ${{ runner.os }}-electron-${{ steps.electron.outputs.value }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-electron-${{ steps.electron.outputs.value }}-
-            ${{ runner.os }}-electron-
-
-      - name: Install dependencies
-        run: npm ci
-
-      # Electron 42 起，electron 包的 postinstall 不再下载运行时二进制，
-      # 改成「首次运行其 bin 时按需下载」，并新增 install-electron 脚本。
-      # 不补这一步，CI 上第一个跑 electron 的步骤（UI e2e）会先等 150MB 下载，
-      # 而且这段下载落在 retry 的 timeout 里，超时表现为「e2e 偶发失败」，
-      # 排查时会误以为是 CDP 或服务器的问题。
-      #
-      # --no：只下载二进制，不额外做什么（与旧 postinstall 行为一致）。
-      # 这一步命中 actions/cache 的 Electron 缓存时几乎是瞬时的。
-      - name: Install Electron runtime binary
-        shell: bash
-        run: npx install-electron --no
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust native build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-
-      - name: Build native Rust core
-        run: npm run build:native
-
-      # 门禁第一步：类型检查 + 全部 verify 脚本，含 ssh2 lab server 用例。
-      # 单独成步而不是塞进 verify:prepackage：串在一个 command 里时，
-      # 失败只看到整条命令红了，不知道是类型错、还是某个 verify 挂了。
-      #
-      # 顺序硬要求：必须先 build，再跑 run-all-verify。
-      #
-      # run-all-verify 里有 16 个脚本会真起 Electron 走 CDP —— verify-xterm6、
-      # verify-webgl、verify-split-e2e、verify-tabmenu-e2e、verify-conn-phase、
-      # verify-design-tokens、verify-panel-switch、verify-resume-ui、
-      # verify-highlight-e2e、verify-notify-e2e、verify-trzsz-e2e、
-      # verify-theme-tw4、verify-experimental-flags、verify-tabbar-os、
-      # verify-tabmenu-os，以及读 out/renderer/assets 的 verify-icon-bundle。
-      # 它们加载的是 out/main/index.js；没有 out/ 时 electron 起一个空进程，
-      # 一律报 `FATAL Error: CDP 无可用页面目标`。
-      #
-      # 历史：build 原来排在 Verify 之后（为了让 e2e 有 out/），于是上面这 16 个
-      # 脚本在 CI 里从来没有一次通过过 —— v2.1.3 到 v2.1.8 六次 tag 推送全部
-      # 红在这一步，被读成「CI 环境跑不了 e2e」，实际只是顺序反了。
-      # 本地一直是绿的，因为本地工作区里早就有 out/。
-      #
-      # 编译产物后面 electron-builder 直接复用（yml 里 files 只收 out/**，
-      # 没有 beforeBuild 钩子），不会重复编译。
-      - name: Build (for CDP scripts)
-        shell: bash
-        run: npm run build
-
-      - name: Verify (typecheck + all unit checks)
-        shell: bash
-        run: |
-          npm run typecheck
-          npm run test:features
-          npm run test:uploadfolder
-          node scripts/run-all-verify.cjs
-
-      # 门禁：文档必须跟版本号一致。
-      # 单独成步是为了让失败原因一眼可见 —— 塞进 run-all-verify 里红的是
-      # 「某个 verify 挂了」，看不出是 README 停在上一版。
-      # 历史问题：v1.9.0 打出去后 GitHub 上 README 还写 v1.8.1、CHANGELOG
-      # 没有 1.9.0。release-notes 有硬门禁所以从没漏过，README / CHANGELOG
-      # 只是 checklist 里的一个 checkbox，没人跑就等于没有。
-      - name: Verify (docs synced with version)
-        shell: bash
-        run: node scripts/verify-docs-sync.cjs
-
-      # 门禁第二步：真起 Electron 走 CDP 的 UI 级 SFTP e2e（含上传文件夹/空目录/链接）。
-      # 复用上面那一步已经编好的 out/，这里不再重复 build。
-      # 放进 retry 只是因为 e2e 偶发抢不到窗口，不是因为编译不稳定。
-
-      - name: Verify (UI e2e)
-        uses: nick-fields/retry@v3
-        with:
-          max_attempts: 2
-          retry_wait_seconds: 20
-          timeout_minutes: 15
-          command: node scripts/e2e-ui-sftp.cjs
-
+      # 快速失败门禁前置（5 秒内完成，不必等完 10 分钟构建才发现版本号或文档漏改）。
       - name: Determine version
         id: version
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "value=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+            echo "value=${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
           else
-            echo "value=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            echo "value=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           fi
 
       # 门禁：tag 与 package.json 的 version 必须一致。
@@ -158,21 +73,121 @@ jobs:
             exit 1
           fi
 
-      # 发布只传 NSIS(Setup) + latest.yml；zip 仅作为排障 artifact 留着。
-      # 之前 CI 用 `--win nsis zip --publish always`，而 scripts/release.ps1:83-89
-      # 明确禁止上传 zip —— 同一仓库两个出口规则对不上，导致 Release 上挂了一个
-      # 112.5MB 的 win.zip，与 Setup 解包内容完全一致，纯冗余。
-      # 所以改成 --publish never 自己控制上传清单：zip 只进 artifact。
-      - name: Build (nsis + zip, no implicit publish)
+      # 门禁：文档必须跟版本号一致（纯 Node 脚本，不依赖 node_modules，前置快速失败）。
+      - name: Verify (docs synced with version)
+        shell: bash
+        run: node scripts/verify-docs-sync.cjs
+
+      # 构造与 cache-warmup.yml 完全一致的缓存键（剔除 package-lock.json 根包 version 字段），
+      # 确保 refs/tags/v* 能直接命中 main 分支预热的 npm / Electron / builder 缓存。
+      - name: Resolve cache keys
+        id: meta
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const { execSync } = require("node:child_process");
+            const npmCacheDir = execSync("npm config get cache", { encoding: "utf8" }).trim();
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            delete lock.version;
+            if (lock.packages && lock.packages[""]) {
+              const root = { ...lock.packages[""] };
+              delete root.version;
+              lock.packages[""] = root;
+            }
+            const depsHash = crypto.createHash("sha256").update(JSON.stringify(lock)).digest("hex").slice(0, 16);
+            const electronVer = (pkg.devDependencies.electron || "").replace(/[^0-9.]/g, "");
+            const ebVer = (pkg.devDependencies["electron-builder"] || "").replace(/[^0-9.]/g, "");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,
+              `npm_cache_dir=${npmCacheDir}\ndeps_hash=${depsHash}\nelectron=${electronVer}\neb=${ebVer}\n`);
+          '
+
+      # Tag 作用域写入的缓存无法被后续新 tag 读取，这里只读恢复 main 缓存，省去 Post Cache 无效上传。
+      - name: Restore npm cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.meta.outputs.npm_cache_dir }}
+          key: npm-cache-Windows-node22-${{ steps.meta.outputs.deps_hash }}
+          restore-keys: |
+            npm-cache-Windows-node22-
+
+      - name: Restore Electron & builder cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: Windows-electron-${{ steps.meta.outputs.electron }}-eb-${{ steps.meta.outputs.eb }}
+          restore-keys: |
+            Windows-electron-${{ steps.meta.outputs.electron }}-
+            Windows-electron-
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      # Electron 42 起，electron 包的 postinstall 不再下载运行时二进制，
+      # 改成「首次运行其 bin 时按需下载」，并新增 install-electron 脚本。
+      # 命中 main 预热的 Electron 缓存时几乎是瞬时的。
+      - name: Install Electron runtime binary
+        shell: bash
+        run: npx install-electron --no
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # add-job-id-key: false 与 cache-warmup.yml 共享同一份 Rust 缓存键；
+      # save-if 仅在 main 上写回，避免 tag 作用域白传 110MB+ 不可复用的缓存。
+      - name: Cache Rust native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          shared-key: native-core
+          add-job-id-key: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build native Rust core
+        run: npm run build:native
+
+      # 顺序硬要求：必须先 build，再跑 run-all-verify（CDP 脚本加载 out/main/index.js）。
+      # 编译产物后面 electron-builder 直接复用，不会重复编译。
+      - name: Build (for CDP scripts)
+        shell: bash
+        run: npm run build
+
+      # 门禁第一步：类型检查 + 全量 verify 套件（已包含 test:features / test:uploadfolder / vitest，不再重复跑）。
+      # 阶段 3 的独立 Electron CDP 脚本均已端口与 user-data-dir 隔离，4 核 Runner 上开 2 路并发提速约 40s。
+      - name: Verify (typecheck + full suite)
+        shell: bash
+        run: |
+          npm run typecheck
+          node scripts/run-all-verify.cjs --electron-jobs=2
+
+      # 门禁第二步：真起 Electron 走 CDP 的 UI 级 SFTP e2e（含上传文件夹/空目录/链接）。
+      # 复用上面已经编好的 out/，不再重复 build。
+      - name: Verify (UI e2e)
+        uses: nick-fields/retry@v3
+        with:
+          max_attempts: 2
+          retry_wait_seconds: 20
+          timeout_minutes: 15
+          command: node scripts/e2e-ui-sftp.cjs
+
+      # 默认只打要发布的 NSIS 安装包（省去 ~61s 的冗余 win.zip 压缩）；
+      # 需要排障 zip 时可通过 workflow_dispatch 勾选 include_zip 按需构建。
+      - name: Build (nsis, no implicit publish)
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis zip --config electron-builder.yml --publish never
+        run: |
+          TARGETS="nsis"
+          if [ "${{ inputs.include_zip }}" = "true" ]; then
+            TARGETS="nsis zip"
+          fi
+          npx electron-builder --win $TARGETS --config electron-builder.yml --publish never
 
-      # 只把 Setup、blockmap、latest.yml 传到 Release；zip/portable 走下面的 artifact。
-      # 输出目录从 electron-builder.yml 解析，避免像 release.ps1 那样硬编码目录名后失联。
-      # 解析结果写进 step output，供下面的 artifact 步骤复用 —— 不在那边再解析一遍：
-      # 两处各解析一次，口径迟早分裂（切目录时 Publish 正常、artifact 直接红，
-      # 而 artifact 是排障时唯一能拿到 zip 的地方）。
+      # 只把 Setup、blockmap、latest.yml 传到 Release；输出目录从 electron-builder.yml 解析。
       - name: Publish release assets (nsis + latest.yml only)
         id: publish
         shell: pwsh
@@ -195,14 +210,6 @@ jobs:
             exit 1
           }
           # Release 正文：从 CHANGELOG.md 现抽本版条目，仓库里不再存 release-notes-<tag>.md。
-          # 历史问题一：这里原本写的是 --notes "Release $tag"，CI 自动建 Release 时
-          # 正文就一行 "Release v1.8.0"，完整日志没有出口 —— 用户装到新版，
-          # Release 页面只有一行标题，等于没有更新说明。
-          # 历史问题二：后来改成仓库里放 release-notes-<tag>.md，每版一个文件，
-          # 20 个版本 20 份重复正文，和 CHANGELOG 迟早分裂。现在只有一个出口。
-          #
-          # 不做「找不到就拿别的版本顶上」的回退：v1.7 的日志挂到 v1.8 的
-          # Release 上，比空日志更误导。抽取器自己对「条目缺失 / 过短」exit 1。
           $notesFile = Join-Path $env:RUNNER_TEMP "release-notes-$tag.md"
           node scripts/extract-release-notes.cjs $ver $notesFile
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -225,19 +232,17 @@ jobs:
           gh release upload $tag @assets --clobber
 
       # Gitee 国内通道同步改为本机执行（不再在海外 GitHub Runner 上跑）：
-      # 从美国 Runner 向 Gitee 传 80MB+ 安装包极慢且常在 600s 超时，还会留下无附件的空壳发行版。
-      # GitHub Release 完成后在本机执行：
       #   pwsh -NoProfile -File scripts/sync-gitee-release.ps1 -Version <ver>
-      # 脚本会自动从 GitHub Release 拉取同字节产物并在国内网络直传 Gitee。
 
       - name: Upload build artifact (for debugging)
         uses: actions/upload-artifact@v4
         with:
-          name: win-zip-${{ steps.version.outputs.value }}
+          name: win-build-${{ steps.version.outputs.value }}
           # 复用 Publish 步骤解析出的目录，避免两处各写一份硬编码
           path: |
-            ${{ steps.publish.outputs.dir }}/*.zip
             ${{ steps.publish.outputs.dir }}/*.exe
+            ${{ steps.publish.outputs.dir }}/*.blockmap
             ${{ steps.publish.outputs.dir }}/latest.yml
+            ${{ steps.publish.outputs.dir }}/*.zip
           if-no-files-found: error
           retention-days: 7
