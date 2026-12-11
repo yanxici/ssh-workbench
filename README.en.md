@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.8.1 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.9.0 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.8.1** · [Changelog](./CHANGELOG.md)
+Current: **v2.9.0** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -75,15 +75,15 @@ Current: **v2.8.1** · [Changelog](./CHANGELOG.md)
 
 ## Download
 
-[**Download the latest v2.8.1 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**Download the latest v2.9.0 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.8.1.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.8.1-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.8.1-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.9.0.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.9.0-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.9.0-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
 
@@ -91,6 +91,13 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.9.0 · 2026-12-11
+
+- **A built-in local terminal, usable without connecting to anything:** it opens instantly and detects the shells already on your machine (PowerShell, CMD, Git Bash, WSL, and more). Pick the default shell and start folder in settings, browse to the folder instead of typing it, keep the live working directory in sync, and jump to it in Explorer with one click; a new split pane inherits the current shell and folder.
+- **Remote file editing and large logs became workspace tabs:** several remote files and large logs can stay open side by side without covering each other, each keeps its own unsaved edits, closing asks per file, and switching plus closing share one set of shortcuts.
+- **No more "upgraded and the window will not open":** stale graphics caches are cleared across major upgrades while connections and keys are preserved, and rendering is enabled only for the visible split pane, so opening many tabs no longer leaves a blank pane.
+- **A few long-standing annoyances fixed:** the sidebar file browser brings back "open terminal here", jump-host disconnects and errors are reported instead of silently swallowed, and an unavailable OS keystore now gives a clear warning.
 
 ### v2.8.1 · 2026-12-10
 

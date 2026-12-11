@@ -5,6 +5,25 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-11
+
+<!-- release-notes:start -->
+- **新增本机终端，不连服务器也能直接开干。** 打开就能用，程序会自动认出你电脑上装了哪些终端（PowerShell、CMD、Git Bash、WSL 等）。可以在设置里挑默认用哪个、从哪个目录开始，起始目录能直接浏览着选。终端会实时记住你当前所在的目录，点一下就帮你在资源管理器里打开它；开分屏时新的一格自动沿用当前终端和同一个目录，不会又跳回默认位置。
+- **远程文件编辑器和大日志改成了工作区标签页。** 以前打开远程文件或大日志，它会浮在当前画面之上，一次只能盯一个；现在它们和普通标签页一样排在一起，多个远程文件、多个大日志可以同时打开、互不遮挡，每个文件各自记住没保存的修改，关掉时会单独问你要不要保存，切换和关闭的快捷键也统一了。
+- **升级不再出现「装完打不开窗口」。** 跨大版本升级时会把过期的图形缓存清干净，同时完好保留你的连接和密钥，不用重新配置一遍；画面渲染只在当前看得见的分屏格子里启用，多开几个标签也不会再出现某格没画面、整片空白的情况。
+- **几处用起来别扭的地方一起修了。** 侧栏文件浏览恢复了「终端进入此目录」，看完目录可以直接把终端切过去；跳板机中途断线或报错会把原因如实告诉你，不再一声不响地失败；系统加密服务不可用时会明确提醒你，而不是让保存的密码悄悄失效。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **本机终端（Rust ConPTY）**：`native/crates/portix-core/src/pty/`（`session` / `shells` / `tests`）与 `native/crates/portix-napi/src/pty.rs` 新增本机伪终端会话，经 `src/main/native/pty.ts` 暴露 Node-API 绑定并保留纯 JS 回退；`src/main/transport/localPtyTransport.ts` 让本机终端复用了 SSH 会话那套传输与渲染链路，渲染层只经 `window.api.*` 访问。
+- **终端自动探测与偏好设置**：`pty/shells.rs` 探测 PowerShell / CMD / Git Bash / WSL，`src/main/ssh/session/localPrefs.ts` 用 `jsonStore` 落盘默认 shell 与起始目录，`LocalTerminalPrefsSection.tsx` + `i18n/locales/terminal/local.ts` 提供设置界面（文案全部走词典键）；选目录改走新增的 `dialog:pick-dir` 无副作用 IPC 通道，`src/main/util/dialogDirs.ts` 仍是唯一对话框出口。
+- **目录实时跟踪与「在资源管理器中打开」**：`src/main/ssh/session/oscCwd.ts` 解析 OSC 7 / OSC 9;9 上报的工作目录（`tests/unit/oscCwd.test.ts` 覆盖分块与转义边界），`localCwd.ts` / `localOps.ts` 同步到渲染层；侧栏恢复「终端进入此目录」（`LocalShellButton.tsx`），分屏新开时继承当前终端与目录。
+- **工作区标签页取代 z-10 浮层**：编辑器与大日志由覆盖层改为工作区标签（`feat(workspace): replace z-10 editor/log overlays with workspace tabs and unified shortcuts`），`sftpStore` 升级为多标签编辑器 + 大日志状态模型（`d9aadc5`），`refactor(sftp)` 统一活动编辑器镜像与并发守卫，每标签各自保留未保存修改与关闭确认，快捷键按作用域统一切换/关闭；`scripts/verify-batch-ui.cjs`、`tests/renderer/workspaceTabs.test.ts` 做回归。
+- **升级防「打不开窗口」**：新增 `src/main/bootstrap/electronCacheGuard.ts`，跨 Electron 大版本升级时清理过期 GPU/图形缓存，连接与密钥数据不动（`tests/unit/electronCacheGuard.test.ts`）；`terminalView/webglLifecycle.ts` 把 WebGL 限制在当前可见分屏格，避免多标签下丢画面（`tests/renderer/terminalWebglLifecycle.test.ts`）。
+- **跳板机错误与系统密钥降级**：`fix(ssh,vault)` 让跳板机断线/运行时错误带 teardown 上抛到界面，不再静默吞掉；`safeStorage` 不可用时给出明确提醒而不是让保存的凭据无声失效（`tests/unit/vaultDegraded.test.ts`）。
+- **重构与退役**：`src/renderer/src/lib/{fileList,remotePath}.ts` 收敛共享的文件列表过滤/排序/选择与远程路径工具，删除 `SessionFileTree` 死代码与残留 i18n 键；`native/` 清理被旁路的编码与行 diff 死路径；合并工具面板与快捷键作用域，退役一批一次性 `probe-*` 探针脚本；退役 cross-stack compat guard，改由 `scripts/verify-theme-tokens.cjs` 守卫主题 token。
+
 ## [2.8.1] - 2026-12-10
 
 <!-- release-notes:start -->
