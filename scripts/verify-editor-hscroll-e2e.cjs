@@ -221,7 +221,12 @@ window.__hscroll = {
     return 'ok'
   },
   sidebarOpen() {
-    return Array.from(document.querySelectorAll('button')).some((b) => /^上传文件/.test(b.getAttribute('title') || ''))
+    return Array.from(document.querySelectorAll('button')).some(
+      (b) =>
+        /^上传文件/.test(b.getAttribute('title') || '') &&
+        b.offsetParent !== null &&
+        b.getBoundingClientRect().width > 0
+    )
   },
   openSidebar() {
     if (this.sidebarOpen()) return 'already'

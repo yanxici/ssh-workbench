@@ -2,28 +2,20 @@ import type { StateCreator } from 'zustand'
 import { call } from '@/lib/ipc'
 import { tNow } from '@/i18n/core'
 import { fileTabKey, LARGE_LOG_LIMIT, OPEN_EDITOR_SLOW_MS, upsertEditorTab } from './constants'
-import type { RemoteEditing, SftpState } from './types'
+import type { SftpState } from './types'
 
 /*
  * 编辑器实例版本号（全局单调，所有 rev 都从这里取）。
- * 主区只挂激活的那个编辑器，切回一个已打开的标签 = 新挂载一个 CodeMirror 实例，
- * 所以要换新 rev：旧实例在途的保存回包按 rev 认领文档，认不出新实例，
- * 就不会清掉新实例的脏标、也不会把它关掉（同路径关闭重开同理）。
+ * 主区对已打开的标签按 key 常挂、只切 hidden，rev 是 <RemoteEditor> key 的一部分：
+ * 只有「读到新内容」（首次打开 / 重新载入）才换新 rev 重建实例，旧实例在途的保存回包
+ * 按 rev 认领文档，认不出新实例，就不会清掉新实例的脏标、也不会把它关掉。
+ * 切标签绝不能换 rev：key 一变就会卸载重挂，滚动位置 / 光标 / 撤销栈全丢，
+ * 后台期间推迟的横向宽度回收也无从补做。
  */
 let editorRev = 0
 function nextEditorRev(): number {
   editorRev += 1
   return editorRev
-}
-
-/**
- * 把即将挂到前台的标签换成新实例。已在前台的不能换：它的卸载清理会按旧 rev
- * 把草稿写回，rev 一变草稿就被当成过期丢弃。
- */
-function remount(s: SftpState, key: string): Record<string, RemoteEditing> {
-  const doc = s.editorsByKey[key]
-  if (!doc || s.activeEditorKey === key) return s.editorsByKey
-  return { ...s.editorsByKey, [key]: { ...doc, rev: nextEditorRev() } }
 }
 
 /**
@@ -75,13 +67,7 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     }
     const listed = get().editorTabs.some((t) => t.sessionId === sessionId && t.path === path)
     if (!force && listed && get().editorsByKey[key]) {
-      set((s) => ({
-        editorsByKey: remount(s, key),
-        activeEditorKey: key,
-        activeLogKey: null,
-        open: false,
-        pendingEditorOpen: null
-      }))
+      set({ activeEditorKey: key, activeLogKey: null, open: false, pendingEditorOpen: null })
       return
     }
     const opening = get().openingEditor
@@ -254,12 +240,7 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
   activateEditorTab: (key) => {
     const editor = get().editorsByKey[key]
     if (!editor) return
-    set((s) => ({
-      editorsByKey: remount(s, key),
-      activeEditorKey: key,
-      activeLogKey: null,
-      open: false
-    }))
+    set({ activeEditorKey: key, activeLogKey: null, open: false })
   },
 
   requestCloseEditorTab: (key) => {
@@ -269,7 +250,6 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     if (!editor) return
     if (editor.dirty) {
       set((s) => ({
-        editorsByKey: remount(s, targetKey),
         activeEditorKey: targetKey,
         activeLogKey: null,
         editorCloseRequest: s.editorCloseRequest + 1
@@ -311,11 +291,9 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
           nextActiveKey = null
         }
       }
-      // 回退到的相邻标签会被新挂载，同样换新实例
-      const remounted =
-        wasActive && nextActiveKey ? remount({ ...s, editorsByKey: nextByKey }, nextActiveKey) : nextByKey
+      // 回退到的相邻标签本就常挂着，直接切到前台，不换实例
       return {
-        editorsByKey: remounted,
+        editorsByKey: nextByKey,
         editorTabs: nextTabs,
         activeEditorKey: nextActiveKey
       }

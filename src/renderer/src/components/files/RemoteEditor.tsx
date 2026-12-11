@@ -112,8 +112,8 @@ export function RemoteEditor({
   tRef.current = t
 
   /*
-   * 主区只挂激活的那个编辑器，切标签 = 卸载。草稿只在卸载这一刻序列化回 store：
-   * 每次按键（或每次脏标翻转）都 sliceDoc 会让 20MB 文件的输入延迟爆掉。
+   * 主区对已打开标签常挂（只切 hidden），实例只在关标签或重新载入（rev 变）时卸载。
+   * 草稿只在卸载这一刻序列化回 store（逐键 sliceDoc 会拖垮 20MB 文件的输入延迟）。
    * 必须声明在 useEditorView 之前：卸载清理按声明顺序执行，它会先销毁 view。
    * rev 不符说明文档已被重新载入，旧草稿不能回写覆盖新内容。
    */
@@ -291,10 +291,12 @@ export function RemoteEditor({
     return () => cancelAnimationFrame(raf)
   }, [active, ready])
 
+  // 关闭请求是全局计数，常挂实例都会收到，只有前台那个响应（目标标签已在同一提交切到前台）
   useEffect(() => {
     if (closeRequest === lastCloseRequestRef.current) return
     lastCloseRequestRef.current = closeRequest
-    requestCloseRef.current()
+    if (active) requestCloseRef.current()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeRequest])
 
   const { contextMenu, setContextMenu } = menu

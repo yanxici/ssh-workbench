@@ -5,7 +5,7 @@ import type { SessionUi } from '@/stores/sessionStore'
 import { cn } from '@/lib/utils'
 import { LazyTerminalView as TerminalView, loadTerminalChunk } from '@/lib/terminalChunk'
 import { useSplitStore } from '@/stores/splitStore'
-import { useSftpStore } from '@/stores/sftpStore'
+import { useSftpStore, fileTabKey } from '@/stores/sftpStore'
 import { WelcomeQuickLaunch } from './WelcomeQuickLaunch'
 import { SplitDivider, SyncBar } from './mainWorkspace/SplitChrome'
 import { PaneHeader } from './mainWorkspace/PaneHeader'
@@ -22,6 +22,8 @@ const RemoteEditor = lazy(() =>
 const LargeLogView = lazy(() =>
   import('@/components/files/LargeLogView').then((m) => ({ default: m.LargeLogView }))
 )
+
+const noop = (): void => undefined
 
 /**
  * 主工作区：终端 / 编辑器的容器。
@@ -62,6 +64,7 @@ export function MainWorkspace({
   const zoomedPaneByTab = useSplitStore((s) => s.zoomedPaneByTab)
   const editorsByKey = useSftpStore((s) => s.editorsByKey)
   const activeEditorKey = useSftpStore((s) => s.activeEditorKey)
+  const editorTabs = useSftpStore((s) => s.editorTabs)
   const logsByKey = useSftpStore((s) => s.logsByKey)
   const activeLogKey = useSftpStore((s) => s.activeLogKey)
   const sftpPanelOpen = useSftpStore((s) => s.open)
@@ -89,6 +92,12 @@ export function MainWorkspace({
   const hasTabs = tabs.length > 0
   const showingFileTab = activeEditorKey !== null || activeLogKey !== null
   const activeEditor = activeEditorKey ? editorsByKey[activeEditorKey] : null
+  // 只认仍在标签栏里的文档：被挤出上限的孤儿条目不挂载
+  const openEditors = editorTabs.flatMap((tab) => {
+    const key = fileTabKey(tab.sessionId, tab.path)
+    const doc = editorsByKey[key]
+    return doc ? [{ key, doc }] : []
+  })
   const activeLog = activeLogKey ? logsByKey[activeLogKey] : null
   useEffect(() => {
     if (hasTabs) void loadTerminalChunk()
@@ -181,43 +190,63 @@ export function MainWorkspace({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {activeEditor && (
+      {/*
+        * 已打开的编辑器标签（上限 5 个）按 key 常挂、只切 hidden，与终端同一条红线：
+        * 切标签不重建 CodeMirror，滚动位置 / 光标 / 撤销栈都保留；后台标签 active=false
+        * （offsetParent 为 null）期间推迟的横向宽度回收，在切回前台 active=true 时补做。
+        * key 里的 rev 只在「重新载入」时变，切标签不变。
+        */}
+      {openEditors.length > 0 && (
         <Suspense
           fallback={
-            <div className="flex h-full w-full items-center justify-center gap-2 bg-app text-xs text-ink-3">
-              <Loader2 size={14} className="animate-spin" />
-              {t('editor.loading')}
-            </div>
+            activeEditor ? (
+              <div className="flex h-full w-full items-center justify-center gap-2 bg-app text-xs text-ink-3">
+                <Loader2 size={14} className="animate-spin" />
+                {t('editor.loading')}
+              </div>
+            ) : null
           }
         >
-          <RemoteEditor
-            key={`${activeEditor.sessionId}:${activeEditor.path}:${activeEditor.rev}`}
-            sessionId={activeEditor.sessionId}
-            revision={activeEditor.rev}
-            path={activeEditor.path}
-            content={activeEditor.content}
-            encoding={activeEditor.encoding}
-            active={true}
-            initialDirty={activeEditor.dirty === true}
-            readMs={editorReadMs}
-            readMode={activeEditor.readMode}
-            fallbackReason={activeEditor.fallbackReason}
-            size={activeEditor.size}
-            received={activeEditor.received}
-            loading={activeEditor.loading}
-            streamId={activeEditor.streamId}
-            closeRequest={editorCloseRequest}
-            pendingOpen={pendingEditorOpen}
-            onClose={() => {
-              if (activeEditorKey) closeEditorTab(activeEditorKey)
-            }}
-            onReload={reloadEditor}
-            conflict={editorConflict?.rev === activeEditor.rev ? editorConflict : null}
-            onResolveConflict={resolveEditorConflict}
-            onDirtyChange={setEditorDirty}
-            onConfirmPendingOpen={confirmPendingEditorOpen}
-            onCancelPendingOpen={cancelPendingEditorOpen}
-          />
+          {openEditors.map(({ key, doc }) => {
+            const active = key === activeEditorKey
+            return (
+              <div
+                key={key}
+                className={cn(
+                  'absolute inset-0 bg-app',
+                  !active && 'pointer-events-none invisible'
+                )}
+              >
+                <RemoteEditor
+                  key={`${doc.sessionId}:${doc.path}:${doc.rev}`}
+                  sessionId={doc.sessionId}
+                  revision={doc.rev}
+                  path={doc.path}
+                  content={doc.content}
+                  encoding={doc.encoding}
+                  active={active}
+                  initialDirty={doc.dirty === true}
+                  readMs={editorReadMs}
+                  readMode={doc.readMode}
+                  fallbackReason={doc.fallbackReason}
+                  size={doc.size}
+                  received={doc.received}
+                  loading={doc.loading}
+                  streamId={doc.streamId}
+                  closeRequest={editorCloseRequest}
+                  pendingOpen={active ? pendingEditorOpen : null}
+                  onClose={() => closeEditorTab(key)}
+                  onReload={reloadEditor}
+                  conflict={editorConflict?.rev === doc.rev ? editorConflict : null}
+                  onResolveConflict={resolveEditorConflict}
+                  /* 脏标镜像只写激活文档；后台实例不会产生用户编辑，防御性置空 */
+                  onDirtyChange={active ? setEditorDirty : noop}
+                  onConfirmPendingOpen={confirmPendingEditorOpen}
+                  onCancelPendingOpen={cancelPendingEditorOpen}
+                />
+              </div>
+            )
+          })}
         </Suspense>
       )}
 
