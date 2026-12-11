@@ -68,7 +68,7 @@ export function StepUpgrade(): React.JSX.Element {
 
         <span className="flex-1" />
         <label className="flex items-center gap-1 text-2xs text-ink-3">
-          <Timer size={11} />
+          <Timer size={11} className="shrink-0" />
           {t('panel.firmware.timeout')}
           <input
             className="input h-6 w-[72px] font-mono"

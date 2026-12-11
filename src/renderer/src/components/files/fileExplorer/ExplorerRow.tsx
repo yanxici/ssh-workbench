@@ -176,7 +176,7 @@ export function ExplorerRow({
        */
       tabIndex={0}
       className={cn(
-        'file-row-cv group flex h-6 cursor-default items-center gap-1 pr-2 text-xs transition-colors duration-150',
+        'file-row-cv group flex h-6 cursor-default items-center gap-1 pr-2 text-xs transition-colors duration-fast',
         'focus-visible:bg-hover focus-visible:outline-hidden',
         isSel ? 'bg-select text-ink' : 'text-ink-2 hover:bg-hover',
         rowLocked && 'opacity-60'
@@ -224,7 +224,7 @@ export function ExplorerRow({
         >
           <ChevronRight
             size={11}
-            className={cn('transition-transform duration-150', isOpen && 'rotate-90')}
+            className={cn('transition-transform duration-fast', isOpen && 'rotate-90')}
           />
         </button>
       ) : (

@@ -84,7 +84,7 @@ export function FileFilterBar({
       {value && (
         <button
           type="button"
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-fast hover:bg-hover hover:text-ink"
           title={t('files.ui.filterClear')}
           aria-label={t('files.ui.filterClear')}
           onClick={() => onChange('')}

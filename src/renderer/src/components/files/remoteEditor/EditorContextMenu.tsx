@@ -33,7 +33,7 @@ export function EditorContextMenu({
     <div
       role="menu"
       data-editor-context-menu=""
-      className="fixed z-50 w-48 rounded-md border border-edge bg-panel py-1 text-xs shadow-pop"
+      className="fixed z-(--z-menu) w-48 rounded-md border border-edge bg-panel py-1 text-xs shadow-pop"
       style={{ left: position.x, top: position.y }}
       onMouseDown={(e) => e.stopPropagation()}
     >
