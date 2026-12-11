@@ -566,7 +566,9 @@ function runStaticChecks() {
     /openingEditor\?\.slow && \(/.test(main) &&
       /cancelOpeningEditor/.test(main) &&
       /files\.ui\.openingFile/.test(main) &&
-      /z-40 flex items-center justify-center bg-app/.test(main) &&
+      // 层级走 --z-modal 语义档（值仍是 40，高于 --z-panel 的 30）；裸整数 z-40
+      // 已在 z-index 收敛里退役，这里跟着断言语义档，别再把字面值写回来。
+      /z-\(--z-modal\) flex items-center justify-center bg-app/.test(main) &&
       /sftpPanelOpen \? 'panel-shell fixed inset-x-0' : 'absolute inset-0'/.test(main)
   )
   check(
