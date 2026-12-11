@@ -1,9 +1,10 @@
-import { Download, FileText, FolderPlus, FolderUp, Pencil, Upload } from 'lucide-react'
+import { Download, FileText, FolderPlus, FolderUp, Pencil, Terminal, Upload } from 'lucide-react'
 import type { RemoteFile } from '@shared/types'
 import { busyPathKey, useSftpStore } from '@/stores/sftpStore'
 import { useToastStore } from '@/stores/toastStore'
 import { call } from '@/lib/ipc'
 import { remoteDirname, remoteJoin } from '@/lib/utils'
+import { isUnsafeForTerminal, shellQuote } from '@/lib/remotePath'
 import { useI18n } from '@/i18n'
 import type { MenuEntry } from '@/components/ui'
 import { useUploadTarget, type UploadTargetDialogProps } from '../useUploadTarget'
@@ -17,6 +18,7 @@ export interface ExplorerActions {
   mkdirDefault: () => void
   renameTo: (target: RemoteFile, name: string) => Promise<void>
   removeAt: (target: RemoteFile) => Promise<void>
+  cdInTerminal: (dirPath: string) => Promise<void>
   menuItems: (target: RemoteFile | null) => MenuEntry[]
 }
 
@@ -28,6 +30,7 @@ export function useExplorerActions({
   sessionId,
   currentDir,
   busySet,
+  terminalReady,
   onMkdirDialog,
   onRenameDialog,
   onDelete
@@ -35,6 +38,8 @@ export function useExplorerActions({
   sessionId: string | null
   currentDir: string
   busySet: Set<string>
+  /** 当前会话是已连接的 SSH 会话：只有它背后才有一个能接 cd 的远端 shell */
+  terminalReady: boolean
   onMkdirDialog: () => void
   onRenameDialog: () => void
   onDelete: (target: RemoteFile) => void
@@ -140,6 +145,26 @@ export function useExplorerActions({
     }
   }
 
+  /**
+   * 终端进入此目录：把 cd 写进当前会话的 shell。
+   * 单引号只能挡住 shell 元字符，挡不住控制字符 —— 它们会先被终端行规程 / readline
+   * 吃掉（回车提前提交、^C 打断），恶意目录名可借此拼出任意命令，所以直接拒发。
+   */
+  const cdInTerminal = async (dirPath: string): Promise<void> => {
+    if (!sessionId || !terminalReady) return
+    if (isUnsafeForTerminal(dirPath)) {
+      useToastStore.getState().push({
+        kind: 'warning',
+        title: t('files.ui.tree.cdBlocked'),
+        detail: t('files.ui.tree.cdBlockedDetail')
+      })
+      return
+    }
+    await call(window.api.session.write(sessionId, `cd ${shellQuote(dirPath)}\r`), {
+      errorTitle: t('files.ui.tree.cdFailed')
+    })
+  }
+
   /** 当前右键的目标集合：行 → 该行；空白处 → 当前目录 */
   const menuItems = (target: RemoteFile | null): MenuEntry[] => {
     /*
@@ -153,6 +178,20 @@ export function useExplorerActions({
         (openingEditor?.sessionId === sessionId && openingEditor?.path === target.path)
       : false
     return [
+      /*
+       * 指向目录的软链在列目录时已被解析成 type: 'directory'（isLink 仍为 true），
+       * 这里统一按 directory 判定；'symlink' 是指向文件或已断开的链接，cd 进不去
+       */
+      ...(target && target.type === 'directory'
+        ? [
+            {
+              label: t('files.ui.tree.cdHere'),
+              icon: <Terminal size={12} />,
+              disabled: !terminalReady || !sessionId,
+              onClick: () => void cdInTerminal(target.path)
+            }
+          ]
+        : []),
       ...(target && target.type !== 'directory'
         ? [
             {
@@ -181,6 +220,8 @@ export function useExplorerActions({
             : t('files.ui.explorer.download')
           : t('files.ui.explorer.downloadCurrent'),
         icon: <Download size={12} />,
+        // 目录行顶上多了「终端进入此目录」，用分隔线把它和传输类动作隔开
+        separatorBefore: target?.type === 'directory',
         disabled: !target && !currentDir,
         onClick: () => void downloadTo([target ? target.path : currentDir])
       },
@@ -245,6 +286,7 @@ export function useExplorerActions({
     mkdirDefault,
     renameTo,
     removeAt,
+    cdInTerminal,
     menuItems
   }
 }

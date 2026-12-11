@@ -116,6 +116,8 @@ export function FileExplorer({
     sessionId,
     currentDir,
     busySet,
+    // 本地终端已在 remote 里被过滤；kind 缺省的旧会话按 SSH 处理，串口没有远端 shell 路径语义
+    terminalReady: connected && (remote?.kind ?? 'ssh') === 'ssh',
     onMkdirDialog: () => setDialog('mkdir'),
     onRenameDialog: () => setDialog('rename'),
     onDelete: (target) => setPendingDelete(target)

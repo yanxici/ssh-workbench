@@ -94,18 +94,6 @@ export const zhFilesExplorer = {
   'files.ui.tree.cdBlocked': '未同步终端目录',
   'files.ui.tree.cdBlockedDetail': '路径包含控制字符，为安全起见不自动 cd，请在终端手动进入',
   'files.ui.tree.cdFailed': '终端同步目录失败',
-  'files.ui.tree.uploadFileTo': '上传文件到「{name}」（可改目标目录）',
-  'files.ui.tree.uploadFolderTo': '上传文件夹到「{name}」（远端保留同名目录）',
-  'files.ui.tree.downloadItem': '下载「{name}」',
-  'files.ui.tree.selectFirst': '先选中一个文件/目录',
-  'files.ui.tree.dualPaneTitle': '双栏传输模式（本地 ↔ 远端，适合批量互传）',
-  'files.ui.tree.closePanel': '关闭文件面板',
-  'files.ui.tree.waitingConnect': '等待会话连接…',
-  'files.ui.tree.sessionFailed': '会话连接失败。',
-  'files.ui.tree.sessionDisconnected': '会话已断开。',
-  'files.ui.tree.reconnectHint': '重新建立连接后，文件树会自动加载。',
-  'files.ui.tree.collapse': '收起',
-  'files.ui.tree.expand': '展开',
   'files.ui.tree.cdHere': '终端进入此目录'
 } as const
 
@@ -204,17 +192,5 @@ export const enFilesExplorer: Record<keyof typeof zhFilesExplorer, string> = {
   'files.ui.tree.cdBlocked': 'Terminal cwd not synced',
   'files.ui.tree.cdBlockedDetail': 'Path contains control characters; skipped auto-cd for safety',
   'files.ui.tree.cdFailed': 'Failed to sync terminal cwd',
-  'files.ui.tree.uploadFileTo': 'Upload files to "{name}" (target editable)',
-  'files.ui.tree.uploadFolderTo': 'Upload folder to "{name}" (keeps folder name)',
-  'files.ui.tree.downloadItem': 'Download "{name}"',
-  'files.ui.tree.selectFirst': 'Select a file or folder first',
-  'files.ui.tree.dualPaneTitle': 'Dual-pane transfer mode (Local ↔ Remote)',
-  'files.ui.tree.closePanel': 'Close file panel',
-  'files.ui.tree.waitingConnect': 'Waiting for connection…',
-  'files.ui.tree.sessionFailed': 'Session connection failed.',
-  'files.ui.tree.sessionDisconnected': 'Session disconnected.',
-  'files.ui.tree.reconnectHint': 'The file tree loads automatically once reconnected.',
-  'files.ui.tree.collapse': 'Collapse',
-  'files.ui.tree.expand': 'Expand',
   'files.ui.tree.cdHere': 'cd to this directory'
 }

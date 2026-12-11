@@ -26,6 +26,8 @@ export const zhTerminalLocal = {
   'term.local.prefs.cwd': '默认起始目录',
   'term.local.prefs.cwdHint': '需填写已存在目录的绝对路径，无效时回退到家目录',
   'term.local.prefs.cwdPlaceholder': '留空则使用系统默认家目录',
+  'term.local.prefs.cwdBrowse': '浏览选择目录',
+  'term.local.prefs.cwdBrowseFailed': '无法打开目录选择对话框',
   'term.local.prefs.cwdOpen': '在资源管理器中打开',
   'term.local.prefs.cwdClear': '清除'
 } as const
@@ -56,6 +58,8 @@ export const enTerminalLocal: Record<keyof typeof zhTerminalLocal, string> = {
   'term.local.prefs.cwd': 'Default starting folder',
   'term.local.prefs.cwdHint': 'Absolute path of an existing folder; falls back to home if invalid',
   'term.local.prefs.cwdPlaceholder': 'Leave empty to use the system home folder',
+  'term.local.prefs.cwdBrowse': 'Browse folder',
+  'term.local.prefs.cwdBrowseFailed': 'Failed to open folder picker',
   'term.local.prefs.cwdOpen': 'Open in file explorer',
   'term.local.prefs.cwdClear': 'Clear'
 }

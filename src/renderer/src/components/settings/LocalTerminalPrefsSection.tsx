@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
-import { FolderOpen, X } from 'lucide-react'
+import { Folder, FolderOpen, X } from 'lucide-react'
 import type { LocalShellInfo } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useI18n } from '@/i18n'
@@ -14,9 +14,6 @@ import { Row } from './sectionUi'
  *
  * 单独成组件：TerminalSection 管的是 xterm 渲染参数，这里管本地 PTY 的启动参数，
  * 而且要异步探测 Shell 列表，塞进去会让那个文件同时承担两种生命周期。
- *
- * 起始目录只有手填 + 打开校验，没有「浏览」：preload 目前没有无副作用的通用选目录接口
- * （sftp.pickDownloadDir 会改写下载目录，zmodem.chooseDir 只在传输中有效）。
  */
 export function LocalTerminalPrefsSection(): React.JSX.Element {
   const terminal = useSettingsStore((s) => s.settings.terminal)
@@ -98,6 +95,23 @@ export function LocalTerminalPrefsSection(): React.JSX.Element {
             if (e.key === 'Enter') e.currentTarget.blur()
           }}
         />
+        <button
+          className="btn btn-ghost h-7 px-2"
+          title={t('term.local.prefs.cwdBrowse')}
+          onClick={() => {
+            void call(
+              window.api.dialog.pickDir({
+                title: t('term.local.prefs.cwdBrowse'),
+                defaultPath: savedCwd || undefined
+              }),
+              { errorTitle: t('term.local.prefs.cwdBrowseFailed') }
+            ).then((picked) => {
+              if (picked) commitCwd(picked)
+            })
+          }}
+        >
+          <Folder size={12} />
+        </button>
         <button
           className="btn btn-ghost h-7 px-2"
           title={t('term.local.prefs.cwdOpen')}

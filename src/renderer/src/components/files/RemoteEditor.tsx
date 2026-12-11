@@ -118,8 +118,13 @@ export function RemoteEditor({
    * rev 不符说明文档已被重新载入，旧草稿不能回写覆盖新内容。
    */
   useEffect(() => {
+    /*
+     * 要的是卸载那一刻的 view（挂载时它还是 null），不能在 effect 体内快照 .current；
+     * 持有 ref 容器、清理时再取值，语义不变且不触发 exhaustive-deps 告警
+     */
+    const viewHolder = viewRef
     return () => {
-      const view = viewRef.current
+      const view = viewHolder.current
       if (!view) return
       const store = useSftpStore.getState()
       const key = fileTabKey(sessionId, path)
