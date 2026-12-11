@@ -109,7 +109,7 @@ export function Toggle({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative inline-block h-5 w-9 shrink-0 rounded-full border p-0 align-middle transition-colors duration-150',
+        'relative inline-block h-5 w-9 shrink-0 rounded-full border p-0 align-middle transition-colors duration-fast',
         checked ? 'border-accent/60 bg-accent/90' : 'border-edge bg-edge/70 dark:bg-raised',
         disabled && 'pointer-events-none opacity-45'
       )}
@@ -120,7 +120,7 @@ export function Toggle({
        */}
       <span
         className={cn(
-          'absolute left-px top-px h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-150',
+          'absolute left-px top-px h-4 w-4 rounded-full bg-knob shadow-xs transition-transform duration-fast',
           checked ? 'translate-x-4' : 'translate-x-0'
         )}
       />

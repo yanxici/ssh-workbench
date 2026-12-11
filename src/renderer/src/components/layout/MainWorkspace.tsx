@@ -355,15 +355,15 @@ export function MainWorkspace({
       {/*
         * 慢速打开占位（>180ms 才出现）：小文件不会闪这一层。
         * 纯色底，不用 backdrop-filter；旧编辑器始终挂载，取消后直接回到原视图。
-        * 双栏文件管理面板打开时它是全宽 fixed z-30，遮罩同步扩到 panel-shell fixed
-        * inset-x-0 z-40 盖住全屏工作区（同时保留标题栏与状态栏），避免露半边本地栏；
+        * 双栏文件管理面板打开时它是全宽 fixed --z-panel 层，遮罩同步扩到 panel-shell fixed
+        * inset-x-0 的 --z-modal 层盖住全屏工作区（同时保留标题栏与状态栏），避免露半边本地栏；
         * aria-busy="true" 跳过 .panel-shell 的 wall-in 进场动画，避免打开占位闪烁。
         */}
       {openingEditor?.slow && (
         <div
           aria-busy="true"
           className={cn(
-            'z-40 flex items-center justify-center bg-app',
+            'z-(--z-modal) flex items-center justify-center bg-app',
             sftpPanelOpen ? 'panel-shell fixed inset-x-0' : 'absolute inset-0'
           )}
         >
@@ -388,7 +388,7 @@ export function MainWorkspace({
 
       {/*
         * ZMODEM 传输确认与进度（跟随当前活动会话；无会话时不拉取 zmodem chunk）。
-        * 编辑器在前台时也要保持挂载，确认弹窗（z-60）与进度条（z-50）才能正常浮出；
+        * 编辑器在前台时也要保持挂载，确认弹窗（--z-popover）与进度条（--z-menu）才能正常浮出；
         * 此时传 allowEscAbort=false 避免用户在编辑器按 Esc 误中断后台传输。
         */}
       {tabs.length > 0 && (

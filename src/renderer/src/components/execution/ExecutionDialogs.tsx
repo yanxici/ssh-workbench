@@ -34,7 +34,7 @@ export function VariablePromptDialog(): React.JSX.Element | null {
   return (
     <div
       className="modal-overlay items-center pt-0"
-      style={{ zIndex: 45 }}
+      style={{ zIndex: 'var(--z-dialog)' }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) cancel()
       }}
@@ -132,7 +132,7 @@ export function DangerConfirmDialog(): React.JSX.Element | null {
   return (
     <div
       className="modal-overlay items-center pt-0"
-      style={{ zIndex: 50 }}
+      style={{ zIndex: 'var(--z-menu)' }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) cancel()
       }}
@@ -168,7 +168,7 @@ export function DangerConfirmDialog(): React.JSX.Element | null {
             {t('cmd.common.cancel')}
           </button>
           <button
-            className="btn border-transparent bg-warning text-black hover:bg-warning/90 hover:text-black"
+            className="btn border-transparent bg-warning text-on-warning hover:bg-warning/90 hover:text-on-warning"
             onClick={confirm}
           >
             {t('cmd.dangerDialog.confirm')}

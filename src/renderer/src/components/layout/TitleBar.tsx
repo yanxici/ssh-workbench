@@ -111,7 +111,7 @@ export function TitleBar(): React.JSX.Element {
           <Square size={10} />
         </button>
         <button
-          className={cn('titlebar-btn hover:bg-danger hover:text-white')}
+          className={cn('titlebar-btn hover:bg-danger hover:text-on-danger')}
           title={t('common.titlebar.close')}
           aria-label={t('common.titlebar.close')}
           onClick={() => void window.api.win.close()}

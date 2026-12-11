@@ -158,17 +158,21 @@ export function CommandCenter({
     <>
       <div
         /*
-         * z-35：必须低于自家菜单(z-50)、确认框(z-55)、输入弹窗(z-57) 和
-         * 命令编辑 Modal(z-40)，否则遮罩会把它们全压在底下 —— 右键菜单弹得出来
-         * 却看不见，删除确认点不到。同时仍高于右侧面板层(z-30)。
+         * z-(--z-dock)：必须低于自家菜单(--z-menu 50)、确认框(--z-peek 55)、
+         * 输入弹窗(--z-prompt 57) 和命令编辑 Modal(--z-modal 40)，否则遮罩会把它们
+         * 全压在底下 —— 右键菜单弹得出来却看不见，删除确认点不到。
+         * 同时仍高于右侧面板层(--z-panel 30)。
+         *
+         * 遮罩用 scrim：原来写的是 bg-ink/45，而暗色下 --c-ink 是纯白，
+         * 整个屏幕会被提亮成灰雾（浅色看着正常，暗色全毁）。
          */
-        className="fixed inset-0 z-35 flex animate-fade-in items-start justify-center bg-ink/45 p-4 pt-[9vh]"
+        className="scrim z-(--z-dock) items-start justify-center pt-[12vh]"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) close()
         }}
       >
         <div
-          className="flex max-h-[74vh] w-full max-w-[760px] animate-pop-in flex-col overflow-hidden rounded-xl border border-edge bg-panel shadow-pop"
+          className="flex max-h-[74vh] w-full max-w-[760px] animate-pop-in flex-col overflow-hidden rounded-lg border border-edge bg-panel shadow-pop"
           onKeyDown={onKeyDown}
         >
           <div className="flex shrink-0 items-center gap-2 border-b border-edge px-3 py-2">

@@ -86,7 +86,7 @@ export function ConfirmDialog({
   return (
     <div
       className={cn('modal-overlay items-center pt-0', exiting && 'modal-overlay-exit')}
-      style={{ zIndex: 55 }}
+      style={{ zIndex: 'var(--z-peek)' }}
       onMouseDown={(e) => {
         if (!exiting && e.target === e.currentTarget) onCancel()
       }}
@@ -156,7 +156,7 @@ export function PromptDialog({
   return (
     <div
       className={cn('modal-overlay items-center pt-0', exiting && 'modal-overlay-exit')}
-      style={{ zIndex: 57 }}
+      style={{ zIndex: 'var(--z-prompt)' }}
       onMouseDown={(e) => {
         if (!exiting && e.target === e.currentTarget) onCancel()
       }}
