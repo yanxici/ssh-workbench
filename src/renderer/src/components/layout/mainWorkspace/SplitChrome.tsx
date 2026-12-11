@@ -85,7 +85,7 @@ export function SplitDivider({
     >
       <span
         className={cn(
-          'pointer-events-none absolute bg-edge transition-colors duration-150 group-hover/sd:bg-accent/70',
+          'pointer-events-none absolute bg-edge transition-colors duration-fast group-hover/sd:bg-accent/70',
           row
             ? 'inset-y-0 left-1/2 w-px -translate-x-1/2'
             : 'inset-x-0 top-1/2 h-px -translate-y-1/2'
@@ -112,7 +112,7 @@ export function SyncBar({ ownerId, syncOn }: { ownerId: string; syncOn: boolean 
   return (
     <div
       className={cn(
-        'z-30 flex h-7 shrink-0 items-center gap-2 border-b px-2.5',
+        'z-(--z-panel) flex h-7 shrink-0 items-center gap-2 border-b px-2.5',
         syncOn
           ? 'border-warning/50 bg-warning/15 text-warning'
           : 'border-edge-soft bg-panel/80 text-ink-3'
@@ -123,7 +123,7 @@ export function SyncBar({ ownerId, syncOn }: { ownerId: string; syncOn: boolean 
         onClick={() => toggleSync(ownerId)}
         title={syncOn ? t('workspace.sync.on') : t('workspace.sync.off')}
         className={cn(
-          'flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-150',
+          'flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-fast',
           syncOn
             ? 'border-warning/60 bg-warning/20 text-warning hover:bg-warning/30'
             : 'border-edge bg-raised text-ink-3 hover:text-ink-2'

@@ -87,7 +87,7 @@ export function SerialSegment({
           <div ref={baudRef} className="relative">
             <button
               type="button"
-              className="rounded-sm px-1 font-mono tabular-nums text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink"
+              className="rounded-sm px-1 font-mono tabular-nums text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink"
               title={t('common.status.switchBaud')}
               aria-haspopup="menu"
               aria-expanded={baudOpen}
@@ -98,7 +98,7 @@ export function SerialSegment({
             {baudOpen && (
               <div
                 role="menu"
-                className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-32 overflow-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
+                className="absolute bottom-full right-0 z-(--z-menu) mb-1 max-h-64 w-32 overflow-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
               >
                 {SERIAL_BAUD_PRESETS.map((baud) => (
                   <button
@@ -107,7 +107,7 @@ export function SerialSegment({
                     role="menuitem"
                     disabled={!connected}
                     className={cn(
-                      'flex h-6 w-full min-w-0 items-center justify-between rounded-sm px-2 text-left font-mono text-2xs tabular-nums transition-colors duration-150',
+                      'flex h-6 w-full min-w-0 items-center justify-between rounded-sm px-2 text-left font-mono text-2xs tabular-nums transition-colors duration-fast',
                       baud === (serialCfg?.baudRate ?? 115200)
                         ? 'bg-accent/15 text-accent'
                         : 'text-ink-2 hover:bg-hover',

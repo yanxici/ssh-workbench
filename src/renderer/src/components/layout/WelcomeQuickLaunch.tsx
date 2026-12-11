@@ -172,7 +172,7 @@ export function WelcomeQuickLaunch({
           />
           <button
             type="button"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-on-accent transition-colors duration-150 hover:bg-accent/90 disabled:opacity-50"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent text-on-accent transition-colors duration-fast hover:bg-accent/90 disabled:opacity-50"
             title={t('welcome.quickConnect.connect')}
             aria-label={t('welcome.quickConnect.connect')}
             disabled={quickBusy || quickInput.trim().length === 0}
@@ -187,7 +187,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={onNewConnection}
-            className="group flex flex-col items-start rounded-lg border border-accent/35 bg-accent/10 p-3 text-left transition-colors duration-150 hover:border-accent/60 hover:bg-accent/15"
+            className="group flex flex-col items-start rounded-lg border border-accent/35 bg-accent/10 p-3 text-left transition-colors duration-fast hover:border-accent/60 hover:bg-accent/15"
           >
             <div className="flex w-full items-center justify-between gap-1">
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-on-accent">
@@ -206,7 +206,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={() => useSessionStore.getState().openLocal()}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-150 hover:border-accent/40 hover:bg-raised"
+            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
               <SquareTerminal size={14} />
@@ -221,7 +221,7 @@ export function WelcomeQuickLaunch({
             type="button"
             title={t('welcome.newSerial.hint')}
             onClick={() => openConnEditor(null, { kind: 'serial' })}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-150 hover:border-accent/40 hover:bg-raised"
+            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
               <Usb size={14} />
@@ -235,7 +235,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={openDiscovery}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-150 hover:border-accent/40 hover:bg-raised"
+            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
               <Radar size={14} />
@@ -249,7 +249,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={() => openCommandCenter('')}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-150 hover:border-accent/40 hover:bg-raised"
+            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <div className="flex w-full items-center justify-between gap-1">
               <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">

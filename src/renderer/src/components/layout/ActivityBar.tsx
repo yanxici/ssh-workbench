@@ -103,7 +103,7 @@ export function ActivityBar(): React.JSX.Element {
             )}
             <span
               className={cn(
-                'relative flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150',
+                'relative flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-fast',
                 active
                   ? 'border-edge/80 bg-app text-accent dark:bg-raised'
                   : 'border-transparent bg-transparent'
@@ -153,7 +153,7 @@ export function ActivityBar(): React.JSX.Element {
         )}
         <span
           className={cn(
-            'flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150',
+            'flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-fast',
             commandRailVisible
               ? 'border-edge/80 bg-app text-accent dark:bg-raised'
               : 'border-transparent bg-transparent'
@@ -307,7 +307,7 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
         )}
         <span
           className={cn(
-            'relative flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-150',
+            'relative flex h-8 w-8 items-center justify-center rounded-md border transition-colors duration-fast',
             active
               ? 'border-edge/80 bg-app text-accent dark:bg-raised'
               : 'border-transparent bg-transparent'
@@ -331,7 +331,7 @@ function ToolsButton({ active }: { active: boolean }): React.JSX.Element {
       <div
         role="menu"
         className={cn(
-          'absolute left-full top-0 z-50 w-44 rounded-md border border-edge bg-panel p-1 shadow-pop transition-opacity duration-150',
+          'absolute left-full top-0 z-(--z-menu) w-44 rounded-md border border-edge bg-panel p-1 shadow-pop transition-opacity duration-fast',
           open ? 'visible opacity-100' : 'invisible opacity-0'
         )}
       >

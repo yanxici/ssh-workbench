@@ -152,7 +152,7 @@ export function PaneResizer({
         */}
       <span
         className={cn(
-          'pointer-events-none absolute bg-edge transition-colors duration-150',
+          'pointer-events-none absolute bg-edge transition-colors duration-fast',
           horizontal
             ? 'inset-y-0 left-1/2 w-px -translate-x-1/2'
             : 'inset-x-0 top-1/2 h-px -translate-y-1/2',

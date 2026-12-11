@@ -55,7 +55,7 @@ export function EditorTabs(): React.JSX.Element {
           >
             <div
               className={cn(
-                'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-150',
+                'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-fast',
                 active
                   ? 'border-edge bg-app font-medium text-ink shadow-card'
                   : 'border-transparent bg-transparent text-ink-3 hover:bg-hover/80 hover:text-ink-2'
@@ -73,7 +73,7 @@ export function EditorTabs(): React.JSX.Element {
               )}
               <button
                 className={cn(
-                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-150',
+                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-fast',
                   active
                     ? 'text-ink-3 hover:bg-hover hover:text-ink'
                     : 'text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100'
@@ -114,7 +114,7 @@ export function EditorTabs(): React.JSX.Element {
           >
             <div
               className={cn(
-                'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-150',
+                'relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-fast',
                 active
                   ? 'border-edge bg-app font-medium text-ink shadow-card'
                   : 'border-transparent bg-transparent text-ink-3 hover:bg-hover/80 hover:text-ink-2'
@@ -125,7 +125,7 @@ export function EditorTabs(): React.JSX.Element {
               <span className="min-w-0 flex-1 truncate">{tab.name}</span>
               <button
                 className={cn(
-                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-150',
+                  'flex h-4 w-4 shrink-0 items-center justify-center rounded-sm transition-[color,background-color,opacity] duration-fast',
                   active
                     ? 'text-ink-3 hover:bg-hover hover:text-ink'
                     : 'text-ink-3 opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100'
@@ -156,7 +156,7 @@ export function EditorTabs(): React.JSX.Element {
             <Loader2 size={11} className="shrink-0 animate-spin" />
             <span className="min-w-0 flex-1 truncate">{baseName(openingEditor.path)}</span>
             <button
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors duration-fast hover:bg-hover hover:text-ink"
               title={t('files.ui.cancel')}
               onClick={(e) => {
                 e.stopPropagation()

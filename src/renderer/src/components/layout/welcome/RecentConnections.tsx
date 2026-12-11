@@ -82,7 +82,7 @@ export function RecentConnections(): React.JSX.Element {
                   launch(c)
                 }
               }}
-              className="group flex h-9 w-full cursor-default items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:bg-hover"
+              className="group flex h-9 w-full cursor-default items-center gap-2.5 rounded-md px-2 text-left transition-colors duration-fast hover:bg-hover focus-visible:bg-hover"
             >
               <span
                 className={cn(
@@ -106,7 +106,7 @@ export function RecentConnections(): React.JSX.Element {
               <span className="flex shrink-0 items-center gap-0.5">
                 <button
                   type="button"
-                  className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-150 hover:bg-app hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
+                  className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-fast hover:bg-app hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
                   title={t('welcome.recent.openTerminal')}
                   aria-label={t('welcome.recent.openTerminal')}
                   onKeyDown={(e) => e.stopPropagation()}
@@ -119,7 +119,7 @@ export function RecentConnections(): React.JSX.Element {
                 </button>
                 <button
                   type="button"
-                  className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-150 hover:bg-app hover:text-accent disabled:cursor-not-allowed disabled:opacity-30 group-hover:opacity-100 focus-visible:opacity-100"
+                  className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-fast hover:bg-app hover:text-accent disabled:cursor-not-allowed disabled:opacity-30 group-hover:opacity-100 focus-visible:opacity-100"
                   title={t('welcome.recent.openFiles')}
                   aria-label={t('welcome.recent.openFiles')}
                   disabled={c.kind === 'serial'}
@@ -133,7 +133,7 @@ export function RecentConnections(): React.JSX.Element {
                 </button>
                 <button
                   type="button"
-                  className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-150 hover:bg-app hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
+                  className="flex h-6 w-6 items-center justify-center rounded-sm text-ink-3 opacity-0 transition-colors duration-fast hover:bg-app hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
                   title={t('welcome.recent.edit')}
                   aria-label={t('welcome.recent.edit')}
                   onKeyDown={(e) => e.stopPropagation()}

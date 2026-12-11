@@ -125,7 +125,7 @@ export function LocalShellButton(): React.JSX.Element {
       </button>
 
       {dropdownOpen && (
-        <div className="absolute left-0 top-[calc(100%+4px)] z-50 min-w-[220px] animate-pop-in rounded-lg border border-edge bg-panel shadow-pop">
+        <div className="absolute left-0 top-[calc(100%+4px)] z-(--z-menu) min-w-[220px] animate-pop-in rounded-lg border border-edge bg-panel shadow-pop">
           {loading ? (
             <div className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-ink-3">
               <Loader2 size={12} className="animate-spin" />
@@ -140,7 +140,7 @@ export function LocalShellButton(): React.JSX.Element {
                 return (
                   <div
                     key={row.id}
-                    className="group flex items-center gap-1 rounded-md transition-colors duration-150 hover:bg-hover"
+                    className="group flex items-center gap-1 rounded-md transition-colors duration-fast hover:bg-hover"
                   >
                     <button
                       className={cn(
@@ -163,7 +163,7 @@ export function LocalShellButton(): React.JSX.Element {
                       <button
                         className={cn(
                           'mr-1 shrink-0 rounded px-1.5 py-0.5 text-2xs text-ink-3',
-                          'opacity-0 transition-opacity duration-150 hover:text-ink',
+                          'opacity-0 transition-opacity duration-fast hover:text-ink',
                           'focus-visible:opacity-100 group-hover:opacity-100'
                         )}
                         onClick={() => void setDefault(row.id)}
