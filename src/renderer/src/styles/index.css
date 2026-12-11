@@ -19,6 +19,13 @@
   --color-success: rgb(var(--c-success));
   --color-warning: rgb(var(--c-warning));
   --color-danger: rgb(var(--c-danger));
+  /* 覆盖色：语义色块上的文字/控件。warning 与 danger 在亮/暗主题下深浅相反
+     （亮色 warning 是深棕、暗色是亮黄），用同一个 text-white/text-black 必然
+     在其中一端读不出来，所以按主题各给一份。 */
+  --color-on-warning: rgb(var(--c-on-warning));
+  --color-on-danger: rgb(var(--c-on-danger));
+  /* Toggle 旋钮：暗色轨道是 --c-raised(10 10 10)，旋钮必须始终亮于轨道 */
+  --color-knob: rgb(var(--c-knob));
 
   --font-sans:
     Inter, system-ui, -apple-system, Segoe UI, PingFang SC, Microsoft YaHei,
@@ -64,7 +71,8 @@
   --spacing-4: 16px;
   --spacing-6: 24px;
 
-  /* 圆角阶梯：3 档 + full。取消 rounded-xl（审计中仅 1 处，收敛到 lg） */
+  /* 圆角阶梯：3 档 + full。取消 rounded-xl（12px 与 lg 的 10px 只差 2px 却
+     多一档，浮层已全部收敛到 lg；新增代码不要再写 rounded-xl） */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
@@ -75,6 +83,28 @@
   --duration-base: 180ms;
   --duration-slow: 240ms;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* 时长别名：Tailwind 4 的 transitionDuration 命名空间是
+     --transition-duration-*，直接写 --duration-* 只会被 var() 读到、
+     不生成 duration-fast 工具类。这里做一层别名，两个名字都保留 ——
+     @utility row-token 与 verify-design-tokens.cjs 仍在读 --duration-*。 */
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-base: var(--duration-base);
+  --transition-duration-slow: var(--duration-slow);
+
+  /* 层级阶梯：原来 12 档裸整数散落在各组件，靠注释说明谁在谁上面。
+     改成语义档位后，唯一例外（命令面板要低于自家菜单）也能一眼看懂。
+     用法：z-(--z-dock)。 */
+  --z-panel: 30;
+  --z-dock: 35;
+  --z-modal: 40;
+  --z-dialog: 45;
+  --z-menu: 50;
+  --z-peek: 55;
+  --z-prompt: 57;
+  --z-popover: 60;
+  --z-toast: 70;
+  --z-tip: 80;
 
   /* 语义尺寸：只收敛「重复 >=3 次」的任意值（Q9=a） */
   --size-rail: 248px;      /* 替代 4 处 w-[248px] */
@@ -184,7 +214,7 @@
      只做 scale、不做位移 —— 全局按钮一屏几十个，位移会让整块界面都在抖。 */
   @apply inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-edge
       bg-raised px-2.5 text-xs font-medium text-ink-2
-      transition-[color,background-color,border-color,transform,scale] duration-150
+      transition-[color,background-color,border-color,transform,scale] duration-fast
       hover:bg-hover hover:text-ink
       active:scale-[0.97] active:duration-75
       disabled:pointer-events-none disabled:opacity-45;
@@ -195,7 +225,7 @@
 }
 
 @utility btn-danger {
-  @apply border-transparent bg-danger text-white hover:bg-danger/90 hover:text-white;
+  @apply border-transparent bg-danger text-on-danger hover:bg-danger/90 hover:text-on-danger;
 }
 
 @utility btn-ghost {
@@ -204,7 +234,7 @@
 
 @utility btn-icon {
   @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-3
-      transition-[color,background-color,transform,scale] duration-150
+      transition-[color,background-color,transform,scale] duration-fast
       hover:bg-hover hover:text-ink
       active:scale-[0.94] active:duration-75
       disabled:pointer-events-none disabled:opacity-45;
@@ -213,13 +243,13 @@
 @utility input {
   /* ---------- 表单 ---------- */
   @apply h-7 w-full rounded-md border border-edge bg-app px-2 text-xs text-ink outline-hidden
-      transition-colors duration-150 placeholder:text-ink-3
+      transition-colors duration-fast placeholder:text-ink-3
       focus:border-accent/70 focus:ring-2 focus:ring-accent/15;
 }
 
 @utility textarea {
   @apply w-full resize-none rounded-md border border-edge bg-app px-2 py-1.5 text-xs text-ink
-      outline-hidden transition-colors duration-150 placeholder:text-ink-3
+      outline-hidden transition-colors duration-fast placeholder:text-ink-3
       focus:border-accent/70 focus:ring-2 focus:ring-accent/15;
 }
 
@@ -243,13 +273,18 @@
 
 @utility menu {
   /* ---------- 右键菜单 ---------- */
-  @apply fixed z-50 min-w-[168px] animate-pop-in overflow-hidden rounded-lg border border-edge
+  @apply fixed z-(--z-menu) min-w-[168px] animate-pop-in overflow-hidden rounded-lg border border-edge
       bg-panel p-1 shadow-pop;
+}
+
+@utility menu-exit {
+  /* 右键菜单的退场：与 .menu 的 animate-pop-in 对称，由 useExitTransition 驱动 */
+  @apply pointer-events-none animate-pop-out;
 }
 
 @utility menu-item {
   @apply flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs
-      text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink;
+      text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink;
 }
 
 @utility menu-item-danger {
@@ -260,16 +295,22 @@
   @apply my-1 h-px bg-edge-soft;
 }
 
+/* 遮罩唯一出口。
+   1) 必须用纯黑而不是 bg-ink —— 暗色下 --c-ink 是 255 255 255，
+      bg-ink/45 会把整窗提亮成灰雾（命令面板曾经就是这样）。
+   2) 不用 backdrop-blur：Windows 上关掉浮层后合成器会残留缩放帧，整窗文字发虚，
+      而且 2px 模糊本身几乎看不出来。纯色遮罩对 GPU 也更友好。 */
+@utility scrim {
+  @apply fixed inset-0 flex animate-fade-in bg-black/55 p-4;
+}
+
 @utility modal-overlay {
   /* ---------- 弹窗 ---------- */
-  /* 不用 backdrop-blur：Windows 上关掉浮层后合成器会残留缩放帧，整窗文字发虚，
-     而且 2px 模糊本身几乎看不出来。改用稍深的纯色遮罩，同时对 GPU 更友好。 */
-  @apply fixed inset-0 z-40 flex animate-fade-in items-start justify-center bg-black/55
-      p-4 pt-[12vh];
+  @apply scrim z-(--z-modal) items-start justify-center pt-[12vh];
 }
 
 @utility modal {
-  @apply flex max-h-[76vh] w-full max-w-lg animate-pop-in flex-col overflow-hidden rounded-xl
+  @apply flex max-h-[76vh] w-full max-w-lg animate-pop-in flex-col overflow-hidden rounded-lg
       border border-edge bg-panel shadow-pop;
 }
 
@@ -327,14 +368,14 @@
 @utility titlebar-btn {
   /* 标题栏图标按钮：中性描边感，悬停只叠一层 hover 底 —— 不做投影与位移 */
   @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-3
-      transition-colors duration-150 hover:bg-hover hover:text-ink
+      transition-colors duration-fast hover:bg-hover hover:text-ink
       disabled:pointer-events-none disabled:opacity-40;
 }
 
 @utility activity-item {
   /* 活动栏条目：44px 窄轨，图标竖排。激活项 = 左侧 2px 品牌条 + 内嵌浮块 */
   @apply relative flex h-11 w-full items-center justify-center text-ink-3
-      transition-colors duration-150 hover:text-ink;
+      transition-colors duration-fast hover:text-ink;
 }
 
 @utility activity-item-active {
@@ -352,7 +393,7 @@
 @utility seg-item {
   /* 分段控件：选中只改底色，不做位移/缩放 */
   @apply flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs text-ink-3
-      transition-colors duration-150 hover:bg-hover hover:text-ink-2;
+      transition-colors duration-fast hover:bg-hover hover:text-ink-2;
 }
 
 @utility seg-item-active {
@@ -449,7 +490,7 @@
 @utility row {
   /* 列表行：统一圆角、左右内距与 hover 色 */
   @apply relative flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5
-      text-left transition-colors duration-150;
+      text-left transition-colors duration-fast;
 }
 
 @utility row-hover {
@@ -657,6 +698,9 @@
     --c-success: 5 150 105;
     --c-warning: 180 83 9;
     --c-danger: 220 38 38;
+    --c-on-warning: 255 255 255;
+    --c-on-danger: 255 255 255;
+    --c-knob: 255 255 255;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
     --shadow-pop:
@@ -689,6 +733,9 @@
     --c-success: 5 150 105;
     --c-warning: 180 83 9;
     --c-danger: 220 38 38;
+    --c-on-warning: 255 255 255;
+    --c-on-danger: 255 255 255;
+    --c-knob: 255 255 255;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
     --shadow-pop:
@@ -722,6 +769,10 @@
     --c-success: 46 211 154;
     --c-warning: 250 204 21;
     --c-danger: 248 113 113;
+    /* 暗色的 warning/danger 是亮黄/亮红，白字读不清，必须换黑字 */
+    --c-on-warning: 0 0 0;
+    --c-on-danger: 0 0 0;
+    --c-knob: 255 255 255;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.28);
     --shadow-pop:

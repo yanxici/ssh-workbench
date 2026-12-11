@@ -149,6 +149,29 @@ async function main() {
   check('.btn 按下缩到 0.97', btnUtil.includes('active:scale-[0.97]'), btnUtil.slice(0, 200))
   check('.btn 过渡列覆盖 transform（TW4.3 的 scale 走 transform）', btnUtil.includes('transform'))
   check('.btn-icon 按下缩到 0.94', cssBlock(css, '@utility btn-icon {').includes('active:scale-[0.94]'))
+  /* ---- TW4 时长命名空间：--transition-duration-* 才是能生成 utility 的那个，
+     --duration-* 只是被 @utility 直接引用的旧名字。两者必须一起在。 ---- */
+  check('--transition-duration-fast 指向 --duration-fast', /--transition-duration-fast:\s*var\(--duration-fast\)/.test(css))
+  check('--transition-duration-base 指向 --duration-base', /--transition-duration-base:\s*var\(--duration-base\)/.test(css))
+  check('--transition-duration-slow 指向 --duration-slow', /--transition-duration-slow:\s*var\(--duration-slow\)/.test(css))
+  check('旧名 --duration-fast 仍保留（@utility 与门禁在读）', /--duration-fast:\s*120ms/.test(css))
+
+  /* ---- 遮罩：唯一出口是 .scrim，且必须是纯黑而不是主题 ink ---- */
+  const scrim = cssBlock(css, '@utility scrim {')
+  check('.scrim 用纯黑 55%（暗色下 --c-ink 是纯白，bg-ink/45 会把整窗提亮）', scrim.includes('bg-black/55'), scrim.slice(0, 160))
+  check('.scrim 自带 fixed inset-0 与 fade-in', scrim.includes('fixed') && scrim.includes('inset-0') && scrim.includes('animate-fade-in'), scrim.slice(0, 160))
+  check('.modal-overlay 复用 .scrim 而不是自己再写一遍背景', cssBlock(css, '@utility modal-overlay {').includes('@apply scrim'), cssBlock(css, '@utility modal-overlay {').slice(0, 200))
+  /* 断言要看「还在用的类名」，不是注释里提到过的历史写法：先剥掉块注释 */
+  const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  check('样式表里不再有 bg-ink/45 遮罩', !stripComments(css).includes('bg-ink/45'))
+  check('右键菜单有对称的退场 .menu-exit', cssBlock(css, '@utility menu-exit {').includes('animate-pop-out'))
+
+  /* ---- 层级语义档：裸整数只允许出现在组件内部的局部层叠里 ---- */
+  for (const tier of ['panel: 30', 'dock: 35', 'modal: 40', 'dialog: 45', 'menu: 50', 'peek: 55', 'prompt: 57', 'popover: 60', 'toast: 70', 'tip: 80']) {
+    const name = tier.split(':')[0]
+    check('@theme 定义了 --z-' + name, new RegExp('--z-' + name + ':\\s*' + tier.split(': ')[1]).test(css))
+  }
+
 
   const off = cssBlock(css, '.motion-off *:not(.xterm-cursor-blink),')
   check('.motion-off 通配关掉 transition 与 animation 且豁免 .xterm-cursor-blink', off.includes('transition: none !important') && off.includes('animation: none !important'), off.slice(0, 160))
@@ -170,6 +193,12 @@ async function main() {
   check('连接分组不再有双图标三元', !sidebar.includes('isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />'))
   check('设置分组箭头同通道', sectionUi.includes("cn('chev-rot shrink-0 text-ink-3', open && 'rotate-90')"))
   check('sectionUi 未留未使用的 ChevronDown 导入', sectionUi.includes("import { ChevronRight } from 'lucide-react'"))
+
+  /* ---- 命令面板遮罩与层级：bg-ink/45 在暗色下会把整屏提亮成灰雾 ---- */
+  check('命令面板遮罩走 .scrim', cmdCenter.includes('scrim z-(--z-dock)'), cmdCenter.slice(0, 200))
+  check('命令面板遮罩不再用 bg-ink/45', !stripComments(cmdCenter).includes('bg-ink/45'))
+  check('命令面板层级走 --z-dock 而不是裸 z-35', !cmdCenter.includes('z-35'))
+  check('命令面板顶部内距与 .modal-overlay 对齐（12vh）', !cmdCenter.includes('pt-[9vh]') && cmdCenter.includes('pt-[12vh]'))
 
   console.log('\n[C. 开关链路闭合]')
   check('ExperimentalFlags 有 motion', /motion\?:\s*boolean/.test(types))
@@ -221,6 +250,19 @@ async function main() {
     "const wall = mk('motion-in')",
     "document.documentElement.classList.remove('motion-off')",
     'out.liftTransition = getComputedStyle(lift).transitionProperty',
+    "const scrimEl = mk('scrim')",
+    "const durEl = mk('duration-fast')",
+    "const track = mk('w-full bg-raised')",
+    "const fill = document.createElement('div')",
+    "fill.className = 'h-full origin-left transition-transform duration-fast ease-out-expo bg-accent'",
+    'track.appendChild(fill)',
+    'const zEl = mk("z-(--z-dock)")',
+    'out.scrimBg = getComputedStyle(scrimEl).backgroundColor',
+    'out.scrimPos = getComputedStyle(scrimEl).position',
+    'out.durFast = getComputedStyle(durEl).transitionDuration',
+    'out.fillTransition = getComputedStyle(fill).transitionProperty',
+    'out.fillDuration = getComputedStyle(fill).transitionDuration',
+    'out.zDock = getComputedStyle(zEl).zIndex',
     'out.btnTransition = getComputedStyle(btn).transitionProperty',
     "out.shadowVar = getComputedStyle(document.documentElement).getPropertyValue('--shadow-lift').trim()",
     "document.documentElement.classList.add('motion-off')",
@@ -240,6 +282,10 @@ async function main() {
     "document.documentElement.classList.remove('motion-off')",
     'lift.remove()',
     'cur.remove()',
+    'scrimEl.remove()',
+    'durEl.remove()',
+    'track.remove()',
+    'zEl.remove()',
     'wall.remove()',
     'curStyle.remove()',
     'return out',
@@ -257,6 +303,16 @@ async function main() {
     probe.btnTransition
   )
   check('--shadow-lift 解析出实际投影而非空串', probe.shadowVar.startsWith('0 1px 2px'), probe.shadowVar)
+  /* bg-black/55 在产物里落在 color-mix()，Chromium 会把结果算成 oklab(0 0 0 / 0.55)；
+     有的版本仍是 rgba()。两种都表示「纯黑 55% 不透明」，白遮罩一定两种都不是。 */
+  const scrimIsBlack55 = /^(rgba\(0, 0, 0, 0\.55\)|oklab\(0 0 0 \/ 0\.55\))$/.test(probe.scrimBg)
+  check('命令面板遮罩算出来是 55% 纯黑（不是主题 ink）', scrimIsBlack55, probe.scrimBg)
+  check('.scrim 铺满视口（fixed）', probe.scrimPos === 'fixed', probe.scrimPos)
+  check('.duration-fast 真的解析成 120ms', probe.durFast === '0.12s', probe.durFast)
+  check('进度条填充走 transform 而不是宽度', probe.fillTransition.includes('transform') && !probe.fillTransition.includes('width'), probe.fillTransition)
+  check('进度条填充时长同为 120ms', probe.fillDuration === '0.12s', probe.fillDuration)
+  /* z-(--z-dock) 必须解析成 35，否则遮罩会盖住菜单或反过来被面板盖住 */
+  check('z-(--z-dock) 解析成 35', probe.zDock === '35', probe.zDock)
   check('挂上 .motion-off 后卡片过渡归零', probe.liftOff === 'none', probe.liftOff)
   check('挂上 .motion-off 后 .btn 过渡归零', probe.btnOff === 'none', probe)
   check('挂上 .motion-off 后位移归零', probe.liftOffTransform === 'none', probe.liftOffTransform)
