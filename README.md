@@ -261,6 +261,7 @@ npm run dev
 - [UI 截图与阶段记录](./docs/ui/README.md)
 - [完整更新日志](./CHANGELOG.md)
 - [发布检查清单](./docs/archive/RELEASE_CHECKLIST.md)
+- [架构链路与排查手册](./docs/agents/architecture-and-troubleshooting.md)
 
 ## 许可证
 

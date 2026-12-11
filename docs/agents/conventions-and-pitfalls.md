@@ -4,7 +4,7 @@
 
 - **零遥测**：不得引入统计/崩溃上报 SDK，不得出现 `crashReporter`。`src` 里每个 http(s) 主机都要在 `verify-privacy.cjs` 的白名单内。
 - **i18n 基线只减不增**：`src/renderer` 中文硬编码基线当前 **0 行**，新文案走 `src/renderer/src/i18n/` 词典键，不写死在 JSX。
-- **视觉铁律**：禁 `backdrop-filter`（Windows 合成器残影发虚）、禁 `transition-all`、过渡 ≤ 150ms、禁 transform 缩放动画、禁任意 `text-[Npx]`；`<button>` 内纵向 flex 子项必须配 `w-full min-w-0`。`smoke-result.json` 里的 `blurCount` / `longTransitionCount` / `transitionAllCount` **只上报、不判退出码** —— 违反了不会报错，改完自己看这三个数。
+- **视觉铁律**：禁 `backdrop-filter`（Windows 合成器残影发虚）、禁 `transition-all`、过渡 ≤ 150ms（统一 `duration-fast`）、禁 transform 缩放动画、禁任意 `text-[Npx]`；`<button>` 内纵向 flex 子项必须配 `w-full min-w-0`。`<ProgressBar>` 的填充走 `transform: scaleX()` 是这条规则的唯一例外 —— 它是数据驱动的等比拉伸，不产生"被按压"的错觉，而宽度是布局属性、每帧改动都会重排整行。`smoke-result.json` 里的 `blurCount` / `longTransitionCount` / `transitionAllCount` **只上报、不判退出码** —— 违反了不会报错，改完自己看这三个数。
 - **`sandbox: true` 已启用**：`src/main/bootstrap/window.ts` 不得改回 `sandbox: false`；preload 只允许依赖 `electron` 的 `contextBridge` / `ipcRenderer` / `webUtils`，禁引 Node 内置或外部模块。`scripts/verify-sandbox.cjs` 会做静态断言 + 真沙箱冒烟。
 
 ## 样式与运行时 API 写法
@@ -12,7 +12,7 @@
 - **CSS 变量**：TS/TSX（含内联 `style`、CodeMirror `EditorView.theme` 等）一律使用三通道变量 `rgb(var(--c-*))` / `rgb(var(--c-*) / <alpha>)` 及共用语义变量（`--shadow-*` / `--duration-*` / `--ease-out-expo` / `--size-*`）。等宽字体优先用 `font-mono` 类，写 CSS `fontFamily` 时必须带显式回退链 `var(--font-mono, 'JetBrains Mono', 'Fira Code', Consolas, monospace)`。
 - **Tailwind 4 用 `@theme`**：主题 token 在 `src/renderer/src/styles/index.css` 的 `@theme static` 块里，仓库里没有 `tailwind.config.js`。新增 token 时同时给暗色版兜底，别只加一半。
 - **Electron 45 的剪贴板是异步的**：`clipboard.readText()` / `writeText()` 返回 Promise。读统一 `await`，写统一走 preload 桥 `window.api.clip.write`，渲染层不直接碰原生 API。
-- **样式改动必跑静态守卫**：CSS 变量或工具类失效不会报 tsc 错误，改完样式必须跑 `node scripts/verify-theme-tokens.cjs`（已纳入 `run-all-verify.cjs`）与 `npm run verify:i18n`。
+- **样式改动必跑静态守卫**：CSS 变量或工具类失效不会报 tsc 错误，改完样式必须跑 `node scripts/verify-theme-tokens.cjs`（已纳入 `run-all-verify.cjs`）与 `npm run verify:i18n`；动效与层级再跑 `node scripts/verify-motion.cjs` 与 `tests/renderer/motionStyle.test.ts`。
 
 ## 主线特有的坑
 

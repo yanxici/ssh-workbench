@@ -62,6 +62,7 @@ npm run verify:prepackage                     # 打包前完整门禁
 - [docs/agents/repo-and-release.md](docs/agents/repo-and-release.md)：主线身份、发版 3 条硬约束与完整发布链路、Rust 原生核心、文档同步与不入库清单。
 - [docs/agents/gates-and-review.md](docs/agents/gates-and-review.md)：完整门禁矩阵、`run-all-verify.cjs` 全量/增量用法、7 维对抗式自检清单与变异测试要求。
 - [docs/agents/conventions-and-pitfalls.md](docs/agents/conventions-and-pitfalls.md)：硬约束细则、Tailwind 4 与 Electron 45 的写法、主线特有的坑、代码约定与 Windows 完整性说明。
+- [docs/agents/architecture-and-troubleshooting.md](docs/agents/architecture-and-troubleshooting.md)：请求全链路（invoke 去程九步 + evt 回程八步）、日志与配置位置速查、八个故障场景的排查入口。
 
 ## 发版前必查清单
 

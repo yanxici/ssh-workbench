@@ -70,6 +70,7 @@ xterm.write ◀── EVT_SESSION_DATA ◀── adaptiveFlush(8ms → 20/32ms, 
 - **终端 `cwd` 跟随与自适应合帧**：`adaptiveFlush` 在常规敲击维持 8ms 延迟，大数据洪峰动态升档至 20–32ms 并设 256KB 强制刷新；输入追踪与 OSC 7 解析写入 `cwdStore[sessionId]`，驱动侧栏文件树静默跟随跳转。
 - **串口与内置 TFTP 刷机闭环**：USB 身份三级识别（`serialNumber → pnpId → COM`）、`port.update()` 热切波特率不断线、`BREAK` 发送、`.cast` + 剥 ANSI `.log` 双写；`SerialBootBar` 提供 6s 倒计时后 250ms 连发 `2` 与单文件只读 TFTP（`blksize=1468`）。
 - **发布线多通道自动更新（`updaterChannel.ts`）**：默认在无代理时优先尝试 Gitee 同源镜像（关闭 Range 差量避免 CDN 200 误判），按 `Gitee → GitHub → gh-proxy.com → ghfast.top` 自动回退并在第三方通道强制校验官方 `sha512`。
+- **逐步链路与排查入口**：从 `session:open` 到 `evt:session-data` 的每一道门、日志与配置位置、常见故障从哪一格入手，见 [docs/agents/architecture-and-troubleshooting.md](./docs/agents/architecture-and-troubleshooting.md)。
 
 ---
 

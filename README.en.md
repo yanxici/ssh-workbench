@@ -260,6 +260,7 @@ Common gates:
 - [UI captures and milestone notes](./docs/ui/README.md)
 - [Full changelog](./CHANGELOG.md)
 - [Release checklist](./docs/archive/RELEASE_CHECKLIST.md)
+- [Architecture walkthrough and troubleshooting](./docs/agents/architecture-and-troubleshooting.md)
 
 ## License
 
