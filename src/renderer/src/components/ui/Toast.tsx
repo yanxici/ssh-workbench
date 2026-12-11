@@ -24,7 +24,7 @@ export function ToastHost(): React.JSX.Element {
 
   return (
     // 右上角通知：避开左下传输进度浮层与状态栏，避免长任务进行时被通知遮挡
-    <div className="pointer-events-none fixed right-3 top-[calc(var(--size-titlebar)+12px)] z-70 flex w-[340px] flex-col gap-2">
+    <div className="pointer-events-none fixed right-3 top-[calc(var(--size-titlebar)+12px)] z-(--z-toast) flex w-[340px] flex-col gap-2">
       {toasts.map((toast) => (
         <ToastItem
           key={toast.id}

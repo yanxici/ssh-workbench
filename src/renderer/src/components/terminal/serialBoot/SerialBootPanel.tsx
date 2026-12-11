@@ -49,7 +49,7 @@ export function SerialBootPanel({
         <button
           type="button"
           className={cn(
-            'flex h-6 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-150',
+            'flex h-6 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-fast',
             timestampOn
               ? 'border-accent/60 bg-accent/10 text-accent'
               : 'border-edge bg-raised text-ink-3 hover:text-ink-2'
@@ -63,7 +63,7 @@ export function SerialBootPanel({
         <button
           type="button"
           className={cn(
-            'flex h-6 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-150',
+            'flex h-6 items-center gap-1 rounded-sm border px-1.5 text-2xs transition-colors duration-fast',
             hitTotal > 0
               ? 'border-warning/60 bg-warning/10 text-warning'
               : 'border-edge bg-raised text-ink-3 hover:text-ink-2'
@@ -152,7 +152,7 @@ export function SerialBootPanel({
         <label className="ml-1 flex items-center gap-1 text-2xs text-ink-3">
           <input
             type="checkbox"
-            className="h-3 w-3 accent-accent"
+            className="h-3 w-3 shrink-0 accent-accent"
             checked={autoKey}
             onChange={(e) => {
               setAutoKey(e.target.checked)

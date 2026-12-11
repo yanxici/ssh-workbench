@@ -10,7 +10,7 @@ export function DropHintOverlay({ dropHint }: { dropHint: DropHint }): React.JSX
   const { t } = useI18n()
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-app/88">
-      <div className="flex max-w-[420px] flex-col items-center gap-1.5 rounded-xl border border-accent/40 bg-panel px-5 py-3 text-center shadow-pop">
+      <div className="flex max-w-[420px] flex-col items-center gap-1.5 rounded-lg border border-accent/40 bg-panel px-5 py-3 text-center shadow-pop">
         <div className="text-xs font-medium text-ink">
           {t('terminal.drop.overlay.title', { dir: dropHint.dir || '~' })}
         </div>

@@ -219,7 +219,7 @@ export function SessionLogsPanel(): React.JSX.Element {
       {playing && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/55">
+            <div className="scrim z-(--z-modal) items-center justify-center">
               <div className="flex items-center gap-2 rounded-md border border-edge bg-panel px-4 py-3 text-xs text-ink-3">
                 <Loader2 size={14} className="animate-spin" />
                 {t('panel.logs.playerLoading')}

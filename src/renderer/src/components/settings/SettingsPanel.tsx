@@ -142,7 +142,7 @@ export function SettingsPanel({
                 data-settings-tab={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'relative flex h-8 w-full cursor-default items-center gap-2 rounded-md border px-2.5 text-left text-xs transition-colors duration-150',
+                  'relative flex h-8 w-full cursor-default items-center gap-2 rounded-md border px-2.5 text-left text-xs transition-colors duration-fast',
                   active
                     ? 'border-edge bg-app font-medium text-ink shadow-card dark:bg-raised'
                     : 'border-transparent text-ink-2 hover:bg-hover hover:text-ink'

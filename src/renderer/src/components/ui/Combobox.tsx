@@ -156,7 +156,7 @@ export function Combobox({
       {open && rect && (
         <div
           ref={listRef}
-          className="scroll-thin fixed z-60 max-h-44 overflow-y-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
+          className="scroll-thin fixed z-(--z-popover) max-h-44 overflow-y-auto rounded-md border border-edge bg-panel p-1 shadow-pop"
           style={{ left: rect.left, top: rect.top, width: rect.width }}
         >
           {shown.length === 0 ? (

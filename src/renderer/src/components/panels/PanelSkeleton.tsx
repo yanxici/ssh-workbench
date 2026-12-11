@@ -17,7 +17,7 @@ import { useI18n } from '@/i18n'
 export function PanelSkeleton({ title }: { title?: string }): React.JSX.Element {
   const { t } = useI18n()
   return (
-    <div className="panel-shell fixed inset-x-0 z-30 flex flex-col bg-app" aria-busy="true">
+    <div className="panel-shell fixed inset-x-0 z-(--z-panel) flex flex-col bg-app" aria-busy="true">
       <div className="panel-head">
         <span className="panel-title">{title ?? t('panel.skeleton.loading')}</span>
       </div>
