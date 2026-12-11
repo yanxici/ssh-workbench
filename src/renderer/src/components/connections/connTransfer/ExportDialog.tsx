@@ -118,7 +118,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }): React.JSX.El
               >
                 <input
                   type="checkbox"
-                  className="h-3 w-3 accent-[rgb(var(--c-accent))]"
+                  className="h-3.5 w-3.5 shrink-0 accent-accent"
                   checked={selected.has(g.group)}
                   onChange={() => toggle(g.group)}
                 />
@@ -131,8 +131,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }): React.JSX.El
           </div>
         </Field>
 
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <div className="text-xs text-ink">{t('conn.ui.export.includeSecrets')}</div>
             <div className="mt-0.5 text-2xs leading-relaxed text-ink-3">
               {t('conn.ui.export.includeSecretsHint')}
@@ -142,8 +142,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }): React.JSX.El
         </div>
 
         <div>
-          <div className="flex items-start justify-between gap-3">
-            <div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
               <div className="text-xs text-ink">{t('conn.ui.export.usePass')}</div>
               <div className="mt-0.5 text-2xs leading-relaxed text-ink-3">
                 {t('conn.ui.export.usePassHint')}

@@ -239,7 +239,8 @@ export function TunnelEditor({
         >
           <input
             type="checkbox"
-            className="mt-0.5"
+            // 14px box on an ~18px (text-2xs leading-relaxed) first line: 2px top offset centers it
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent"
             disabled={!form.connectionId}
             checked={form.connectionId ? form.autoStart : false}
             onChange={(e) => set('autoStart', e.target.checked)}
@@ -304,7 +305,7 @@ export function TunnelEditor({
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
-                className="mt-0.5"
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent"
                 checked={form.allowLan}
                 onChange={(e) => set('allowLan', e.target.checked)}
               />

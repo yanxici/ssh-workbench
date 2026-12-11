@@ -244,7 +244,8 @@ export function UploadTargetDialog({
             <label className="flex items-start gap-1.5 text-2xs leading-4 text-ink-2">
               <input
                 type="checkbox"
-                className="mt-0.5"
+                // 14px box on a 16px (leading-4) first line: 1px top offset centers it
+                className="mt-px h-3.5 w-3.5 shrink-0 accent-accent"
                 checked={force}
                 onChange={(e) => setForce(e.target.checked)}
               />
@@ -292,7 +293,7 @@ export function UploadTargetDialog({
                   key={d.path}
                   className={cn(
                     'flex w-full items-center gap-2 px-2 py-1 text-left text-xs',
-                    'transition-colors duration-150 hover:bg-hover'
+                    'transition-colors duration-fast hover:bg-hover'
                   )}
                   title={d.path}
                   onClick={() => pickDir(d.path)}

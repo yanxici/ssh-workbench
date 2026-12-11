@@ -22,6 +22,7 @@ import type { ZmodemConfirmEvent, ZmodemStateEvent } from '@shared/types'
 import { useI18n, type I18nKey } from '@/i18n'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
 import { hasOpenOverlay, overlayDepth, useOverlayEscape } from '@/lib/overlayKeys'
+import { ProgressBar } from '@/components/ui'
 import {
   clearZmodemConfirm,
   getZmodemState,
@@ -152,39 +153,51 @@ export function ZmodemOverlay({
     return (
       <div
         className="modal-overlay items-center pt-0"
-        style={{ zIndex: 60 }}
+        style={{ zIndex: 'var(--z-popover)' }}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) answer(false)
         }}
       >
-        <div className="modal max-w-sm">
+        <div className="modal max-w-md">
           <div className="modal-header">
-            <div className="modal-title">
+            <div className="modal-title flex items-center gap-2">
+              {receiving ? (
+                <ArrowDownToLine size={14} className="shrink-0 text-accent" />
+              ) : (
+                <ArrowUpFromLine size={14} className="shrink-0 text-accent" />
+              )}
               {receiving ? t('zmodem.title.receive') : t('zmodem.title.send')}
             </div>
           </div>
-          <div className="modal-body space-y-2 text-xs leading-relaxed text-ink-2">
-            <div className="flex items-center gap-2 text-ink-1">
-              {receiving ? <ArrowDownToLine size={15} /> : <ArrowUpFromLine size={15} />}
-              <span>
-                {receiving ? t('zmodem.prompt.receive') : t('zmodem.prompt.send')}
-              </span>
+          <div className="modal-body space-y-3">
+            <div className="text-xs leading-relaxed text-ink">
+              {receiving ? t('zmodem.prompt.receive') : t('zmodem.prompt.send')}
             </div>
             {confirmSessionName && (
-              <div className="text-ink-3">{t('zmodem.session', { name: confirmSessionName })}</div>
+              <div className="flex min-w-0 items-center gap-1.5 text-2xs">
+                <span className="shrink-0 text-ink-3">
+                  {t('zmodem.session', { name: '' }).replace(/[:\uFF1A]\s*$/, '').trim()}
+                </span>
+                <code
+                  className="min-w-0 truncate rounded-sm border border-edge bg-raised px-1.5 py-0.5 font-mono text-ink-2"
+                  title={confirmSessionName}
+                >
+                  {confirmSessionName}
+                </code>
+              </div>
             )}
-            <div className="text-ink-3">
+            <div className="rounded-md border border-edge-soft bg-app/50 px-3 py-2 text-xs leading-relaxed text-ink-3">
               {receiving ? t('zmodem.hint.receive') : t('zmodem.hint.send')}
             </div>
             {receiving && (
-              <label className="flex cursor-pointer select-none items-center gap-2 pt-0.5 text-ink-1">
+              <label className="flex cursor-pointer select-none items-center gap-2 rounded-md px-1 py-1.5 text-xs text-ink transition-colors duration-fast hover:bg-hover">
                 <input
                   type="checkbox"
-                  className="accent-accent"
+                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent"
                   checked={skipExisting}
                   onChange={(e) => setSkipExisting(e.target.checked)}
                 />
-                <span>{t('zmodem.skipExisting')}</span>
+                <span className="select-none leading-snug">{t('zmodem.skipExisting')}</span>
               </label>
             )}
           </div>
@@ -192,7 +205,7 @@ export function ZmodemOverlay({
             <button className="btn" onClick={() => answer(false)}>
               {t('zmodem.cancel')}
             </button>
-            <button className="btn-primary" onClick={() => answer(true)} autoFocus>
+            <button className="btn btn-primary" onClick={() => answer(true)} autoFocus>
               {receiving ? t('zmodem.accept.receive') : t('zmodem.accept.send')}
             </button>
           </div>
@@ -215,19 +228,19 @@ export function ZmodemOverlay({
 
   const icon =
     progress.phase === 'done' ? (
-      <CheckCircle2 size={14} className="text-emerald-400" />
+      <CheckCircle2 size={14} className="shrink-0 text-success" />
     ) : progress.phase === 'error' ? (
-      <XCircle size={14} className="text-danger" />
+      <XCircle size={14} className="shrink-0 text-danger" />
     ) : progress.phase === 'canceled' ? (
-      <XCircle size={14} className="text-ink-3" />
+      <XCircle size={14} className="shrink-0 text-ink-3" />
     ) : progress.phase === 'detected' ? (
       receiving ? (
-        <ArrowDownToLine size={14} />
+        <ArrowDownToLine size={14} className="shrink-0" />
       ) : (
-        <ArrowUpFromLine size={14} />
+        <ArrowUpFromLine size={14} className="shrink-0" />
       )
     ) : (
-      <Loader2 size={14} className="animate-spin" />
+      <Loader2 size={14} className="shrink-0 animate-spin" />
     )
 
   const message = progress.messageKey
@@ -253,12 +266,15 @@ export function ZmodemOverlay({
   }
 
   return (
-    <div className="pointer-events-none absolute bottom-3 right-3 z-50 w-[300px]">
+    <div className="pointer-events-none absolute bottom-3 right-3 z-(--z-menu) w-[300px]">
       <div className="pointer-events-auto rounded-lg border border-edge bg-panel p-3 shadow-lg">
         <div className="mb-2 flex items-center gap-2 text-xs">
           {icon}
-          <span className="font-medium text-ink-1">{label}</span>
-          <span className="ml-auto text-ink-3">
+          {/* error/done labels carry the main-process message and can be long: truncate, keep % visible */}
+          <span className="min-w-0 truncate font-medium text-ink" title={label}>
+            {label}
+          </span>
+          <span className="ml-auto shrink-0 tabular-nums text-ink-3">
             {total > 0 || progress.phase === 'done' ? `${pct}%` : formatBytes(progress.bytesDone)}
           </span>
         </div>
@@ -276,12 +292,7 @@ export function ZmodemOverlay({
           </div>
         )}
 
-        <div className="h-1.5 overflow-hidden rounded-full bg-raised">
-          <div
-            className="h-full rounded-full bg-accent transition-[width] duration-150"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
+        <ProgressBar size="sm" value={pct} />
 
         <div className="mt-1.5 flex items-center justify-between text-3xs text-ink-3">
           <span>{formatBytes(progress.bytesDone)}</span>
@@ -319,7 +330,7 @@ export function ZmodemOverlay({
 
         {progress.phase === 'detected' && receiving && (
           <div className="mt-1 flex items-center gap-1 text-3xs text-ink-3">
-            <FolderOpen size={11} />
+            <FolderOpen size={11} className="shrink-0" />
             {t('term.zmodem.waitingDirAndHeader')}
           </div>
         )}

@@ -35,7 +35,7 @@ export function LayoutSection(): React.JSX.Element {
             <div key={key} className="flex items-center gap-2">
               <span className="w-24 shrink-0 text-xs text-ink-2">{paneLabel}</span>
               <input
-                className="input h-6 w-16 text-center font-mono text-2xs"
+                className="input w-16 text-center font-mono"
                 type="number"
                 min={spec.min}
                 max={spec.max}
@@ -52,7 +52,7 @@ export function LayoutSection(): React.JSX.Element {
                 {spec.min}–{spec.max}
               </span>
               <button
-                className="btn-icon h-6 w-6 shrink-0"
+                className="btn-icon shrink-0"
                 title={t('settings.ext.layout.resetPaneTitle', {
                   pane: paneLabel,
                   size: spec.default

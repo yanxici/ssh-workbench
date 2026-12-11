@@ -76,62 +76,74 @@ export function LocalTerminalPrefsSection(): React.JSX.Element {
         </select>
       </Row>
       <Row label={t('term.local.prefs.cwd')} hint={t('term.local.prefs.cwdHint')}>
-        <input
-          className="input h-7 w-56"
-          value={draft}
-          spellCheck={false}
-          placeholder={t('term.local.prefs.cwdPlaceholder')}
-          title={draft || undefined}
-          onFocus={() => {
-            focused.current = true
-          }}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={(e) => {
-            focused.current = false
-            commitCwd(e.target.value)
-          }}
-          onKeyDown={(e) => {
-            if (isImeComposing(e)) return
-            if (e.key === 'Enter') e.currentTarget.blur()
-          }}
-        />
-        <button
-          className="btn btn-ghost h-7 px-2"
-          title={t('term.local.prefs.cwdBrowse')}
-          onClick={() => {
-            void call(
-              window.api.dialog.pickDir({
-                title: t('term.local.prefs.cwdBrowse'),
-                defaultPath: savedCwd || undefined
-              }),
-              { errorTitle: t('term.local.prefs.cwdBrowseFailed') }
-            ).then((picked) => {
-              if (picked) commitCwd(picked)
-            })
-          }}
-        >
-          <Folder size={12} />
-        </button>
-        <button
-          className="btn btn-ghost h-7 px-2"
-          title={t('term.local.prefs.cwdOpen')}
-          disabled={!savedCwd}
-          onClick={() => {
-            void call(window.api.transfer.openDir(savedCwd), {
-              errorTitle: t('term.local.openCwdFailed')
-            })
-          }}
-        >
-          <FolderOpen size={12} />
-        </button>
-        <button
-          className="btn btn-ghost h-7 px-2"
-          title={t('term.local.prefs.cwdClear')}
-          disabled={!savedCwd && !draft}
-          onClick={() => commitCwd('')}
-        >
-          <X size={12} />
-        </button>
+        {/*
+          * One nowrap group: Row's control slot wraps, which dropped the icon buttons onto
+          * their own line; bordered square btn (no ghost) keeps them flush with the input height
+          */}
+        <div className="flex items-center gap-1">
+          <input
+            className="input h-7 w-56 min-w-0"
+            value={draft}
+            spellCheck={false}
+            placeholder={t('term.local.prefs.cwdPlaceholder')}
+            title={draft || undefined}
+            onFocus={() => {
+              focused.current = true
+            }}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={(e) => {
+              focused.current = false
+              commitCwd(e.target.value)
+            }}
+            onKeyDown={(e) => {
+              if (isImeComposing(e)) return
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+          />
+          <button
+            type="button"
+            className="btn h-7 w-7 px-0 text-ink-3"
+            title={t('term.local.prefs.cwdBrowse')}
+            aria-label={t('term.local.prefs.cwdBrowse')}
+            onClick={() => {
+              void call(
+                window.api.dialog.pickDir({
+                  title: t('term.local.prefs.cwdBrowse'),
+                  defaultPath: savedCwd || undefined
+                }),
+                { errorTitle: t('term.local.prefs.cwdBrowseFailed') }
+              ).then((picked) => {
+                if (picked) commitCwd(picked)
+              })
+            }}
+          >
+            <Folder size={13} className="shrink-0" />
+          </button>
+          <button
+            type="button"
+            className="btn h-7 w-7 px-0 text-ink-3"
+            title={t('term.local.prefs.cwdOpen')}
+            aria-label={t('term.local.prefs.cwdOpen')}
+            disabled={!savedCwd}
+            onClick={() => {
+              void call(window.api.transfer.openDir(savedCwd), {
+                errorTitle: t('term.local.openCwdFailed')
+              })
+            }}
+          >
+            <FolderOpen size={13} className="shrink-0" />
+          </button>
+          <button
+            type="button"
+            className="btn h-7 w-7 px-0 text-ink-3 hover:text-danger"
+            title={t('term.local.prefs.cwdClear')}
+            aria-label={t('term.local.prefs.cwdClear')}
+            disabled={!savedCwd && !draft}
+            onClick={() => commitCwd('')}
+          >
+            <X size={13} className="shrink-0" />
+          </button>
+        </div>
       </Row>
     </>
   )

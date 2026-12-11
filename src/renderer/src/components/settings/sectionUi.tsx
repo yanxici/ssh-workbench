@@ -114,7 +114,9 @@ export function Row({
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <div className="flex items-start justify-between gap-3">
+    // items-center: controls are 28px tall vs a 16px label line, so top alignment left labels
+    // riding high and switches floating; min-h-7 keeps switch-only rows as tall as input rows
+    <div className="flex min-h-7 items-center justify-between gap-3">
       <div className="min-w-0 flex-1">
         <div className="text-xs text-ink-2">{label}</div>
         {hint && <div className="mt-0.5 text-2xs leading-snug text-ink-3">{hint}</div>}

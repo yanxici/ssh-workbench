@@ -40,17 +40,19 @@ export function BatchTagsEditor({
           />
         </div>
         <div className="flex items-center gap-3 text-xs">
-          <label className="flex items-center gap-1.5">
+          <label className="flex cursor-pointer items-center gap-1.5">
             <input
               type="radio"
+              className="h-3.5 w-3.5 shrink-0 accent-accent"
               checked={addMode === 'append'}
               onChange={() => setAddMode('append')}
             />
             <span>{t('conn.ui.sidebar.batchTagsAppend')}</span>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex cursor-pointer items-center gap-1.5">
             <input
               type="radio"
+              className="h-3.5 w-3.5 shrink-0 accent-accent"
               checked={addMode === 'replace'}
               onChange={() => setAddMode('replace')}
             />
