@@ -2,7 +2,8 @@ import type * as React from 'react'
 import { Activity, ClipboardCopy, FileCode2, FileText, X } from 'lucide-react'
 import type { DiagSection } from '@shared/types'
 import { useI18n } from '@/i18n'
-import { EmptyState } from '@/components/ui'
+import { EmptyState, ProgressBar } from '@/components/ui'
+import { percentOf } from '@/lib/progress'
 import { useDiagStore } from '@/stores/diagStore'
 import { useSessionStore, useSshSessions } from '@/stores/sessionStore'
 import { SectionList } from './SectionList'
@@ -107,12 +108,12 @@ export function RunView({ onEditSection }: { onEditSection: (s: DiagSection | nu
         </div>
 
         {running && progress && (
-          <div className="h-0.5 shrink-0 bg-raised">
-            <div
-              className="h-full bg-accent transition-[width] duration-150"
-              style={{ width: `${(progress.index / Math.max(progress.total, 1)) * 100}%` }}
-            />
-          </div>
+          <ProgressBar
+            className="shrink-0"
+            size="2xs"
+            rounded={false}
+            value={percentOf(progress.index, progress.total)}
+          />
         )}
 
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3">

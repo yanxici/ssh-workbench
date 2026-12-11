@@ -17,6 +17,8 @@ import {
   useUpdateStore
 } from '@/stores/updateStore'
 import { cn } from '@/lib/utils'
+import { withMinVisible } from '@/lib/progress'
+import { ProgressBar } from '@/components/ui'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import { useI18n, type I18nKey } from '@/i18n'
 
@@ -129,7 +131,7 @@ export function UpdateBadge(): React.JSX.Element | null {
          */
         className={cn(
           'no-drag inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-2xs',
-          'text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink',
+          'text-ink-2 transition-colors duration-fast hover:bg-hover hover:text-ink',
           panelOpen && 'bg-hover text-ink'
         )}
         title={
@@ -151,7 +153,7 @@ export function UpdateBadge(): React.JSX.Element | null {
       {panelOpen && pos && (
         <div
           ref={panelRef}
-          className="no-drag fixed z-[70] w-[320px] overflow-hidden rounded-md border border-edge bg-panel text-ink shadow-pop"
+          className="no-drag fixed z-(--z-toast) w-[320px] overflow-hidden rounded-md border border-edge bg-panel text-ink shadow-pop"
           style={{ top: pos.top, right: pos.right }}
           role="dialog"
           aria-label={t('common.update.ariaLabel')}
@@ -195,12 +197,7 @@ export function UpdateBadge(): React.JSX.Element | null {
 
           {status.phase === 'downloading' && (
             <div className="border-b border-edge-soft px-3 py-2.5">
-              <div className="h-1.5 overflow-hidden rounded-full bg-raised">
-                <div
-                  className="h-full rounded-full bg-brand transition-[width] duration-150"
-                  style={{ width: `${Math.max(1, Math.min(100, status.percent ?? 0))}%` }}
-                />
-              </div>
+              <ProgressBar size="sm" value={withMinVisible(status.percent ?? 0)} />
               <div className="mt-1.5 flex items-center justify-between font-mono text-2xs text-ink-3">
                 <span>
                   {formatMB(status.transferred)} / {formatMB(status.total)}
@@ -226,7 +223,7 @@ export function UpdateBadge(): React.JSX.Element | null {
               <>
                 <button
                   type="button"
-                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity duration-150 hover:opacity-90"
+                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity duration-fast hover:opacity-90"
                   onClick={() => void download()}
                 >
                   <Download size={12} className="shrink-0" />
@@ -252,7 +249,7 @@ export function UpdateBadge(): React.JSX.Element | null {
               <>
                 <button
                   type="button"
-                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity duration-150 hover:opacity-90"
+                  className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity duration-fast hover:opacity-90"
                   onClick={() => void install()}
                 >
                   <RotateCcw size={12} className="shrink-0" />
@@ -292,7 +289,7 @@ export function UpdateBadge(): React.JSX.Element | null {
             </button>
             <button
               type="button"
-              className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-sm px-2 text-2xs text-ink-3 transition-colors duration-150 hover:bg-hover hover:text-ink"
+              className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-sm px-2 text-2xs text-ink-3 transition-colors duration-fast hover:bg-hover hover:text-ink"
               title={t('common.update.recheck')}
               onClick={() => void check()}
             >

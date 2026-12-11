@@ -15,6 +15,8 @@ import {
 import type { TransferRecord, ZmodemStateEvent } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { cn, formatBytes, formatRelativeTime } from '@/lib/utils'
+import { percentOf } from '@/lib/progress'
+import { ProgressBar } from '@/components/ui'
 import { useTransferStore, isFailedRecord, isLiveRecord } from '@/stores/transferStore'
 import { useSftpStore } from '@/stores/sftpStore'
 import { useSessionStore } from '@/stores/sessionStore'
@@ -86,7 +88,7 @@ export function TransferTab(): React.JSX.Element {
             <button
               key={f.key}
               className={cn(
-                'flex h-6 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-2xs transition-colors duration-150',
+                'flex h-6 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-2xs transition-colors duration-fast',
                 filter === f.key
                   ? 'bg-app font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)]'
                   : 'text-ink-3 hover:text-ink-2'
@@ -224,7 +226,7 @@ function TabRow({ record }: { record: TransferRecord }): React.JSX.Element {
           <span className="min-w-0 flex-1 truncate text-xs text-ink" title={record.remotePath || record.localPath}>
             {name}
           </span>
-          <StatusDot record={record} />
+          <TransferStatusIcon record={record} />
         </div>
         <div className="flex items-center gap-1 text-3xs text-ink-3">
           <span className="min-w-0 flex-1 truncate" title={record.connectionName ?? record.target ?? ''}>
@@ -289,7 +291,8 @@ function TabRow({ record }: { record: TransferRecord }): React.JSX.Element {
   )
 }
 
-function StatusDot({ record }: { record: TransferRecord }): React.JSX.Element {
+/** 传输记录的状态图标：走图标而不是圆点，与列表里的成功/失败语义对齐 */
+function TransferStatusIcon({ record }: { record: TransferRecord }): React.JSX.Element {
   if (record.status === 'running' || record.status === 'pending') {
     return <Loader2 size={10} className={cn('shrink-0 animate-spin', STATUS_CLASS[record.status])} />
   }
@@ -377,19 +380,12 @@ function LiveProgressBar({
   )
   let pct: number | null = null
   if (zm && zm.bytesTotal > 0) {
-    pct = Math.min(100, Math.round((zm.bytesDone / zm.bytesTotal) * 100))
+    pct = percentOf(zm.bytesDone, zm.bytesTotal)
   } else if (task && task.total > 0) {
-    pct = Math.min(100, Math.round((task.transferred / task.total) * 100))
+    pct = percentOf(task.transferred, task.total)
   }
   if (pct === null) return null
-  return (
-    <div className="mt-1 h-1 overflow-hidden rounded-full bg-raised">
-      <div
-        className="h-full rounded-full bg-accent transition-[width] duration-150"
-        style={{ width: `${pct}%` }}
-      />
-    </div>
-  )
+  return <ProgressBar className="mt-1" value={pct} />
 }
 
 function RemoteLocate({ record }: { record: TransferRecord }): React.JSX.Element {

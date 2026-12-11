@@ -4,6 +4,8 @@ import type { RemoteTextReadMode } from '@shared/types'
 import type { EditorConflict, EditorTabMeta } from '@/stores/sftpStore'
 import { useI18n } from '@/i18n'
 import { formatBytes } from '@/lib/utils'
+import { percentOf } from '@/lib/progress'
+import { ProgressBar } from '@/components/ui'
 
 /** 保存前远端已变更：覆盖 / 重新加载 / 取消 三态确认条 */
 export function EditorConflictBar({
@@ -83,16 +85,7 @@ export function EditorLoadBanner({
           {t('editor.sftpChannel')}
         </span>
       )}
-      {loading && (
-        <span className="h-1 w-28 shrink-0 overflow-hidden rounded-full bg-edge">
-          <span
-            className="block h-full bg-accent"
-            style={{
-              width: `${initialBytes > 0 ? Math.min(100, Math.round((received / initialBytes) * 100)) : 0}%`
-            }}
-          />
-        </span>
-      )}
+      {loading && <ProgressBar className="w-28 shrink-0" value={percentOf(received, initialBytes)} />}
     </div>
   )
 }

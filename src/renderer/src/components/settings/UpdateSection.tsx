@@ -4,8 +4,9 @@ import { AlertTriangle, CheckCircle2, Download, ExternalLink, RefreshCw, RotateC
 import type { UpdatePrefs, UpdateStatus } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUpdateStore, formatMB, formatRemaining } from '@/stores/updateStore'
-import { Toggle } from '@/components/ui'
+import { ProgressBar, Toggle } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { withMinVisible } from '@/lib/progress'
 import { isImeComposing } from '@/lib/ime'
 import { useI18n, type I18nKey } from '@/i18n'
 
@@ -78,12 +79,7 @@ export function UpdateSection(): React.JSX.Element {
             <div className="text-xs text-ink-2">{describe(status, t)}</div>
             {phase === 'downloading' && (
               <div className="mt-1.5 space-y-1">
-                <div className="h-1 overflow-hidden rounded-full bg-edge-soft">
-                  <div
-                    className="h-full rounded-full bg-accent transition-[width] duration-150"
-                    style={{ width: `${Math.max(1, status?.percent ?? 0)}%` }}
-                  />
-                </div>
+                <ProgressBar value={withMinVisible(status?.percent ?? 0)} />
                 <div className="flex items-center justify-between font-mono text-3xs text-ink-3">
                   <span>
                     {formatMB(status?.transferred)} / {formatMB(status?.total)}
@@ -125,7 +121,7 @@ export function UpdateSection(): React.JSX.Element {
             <RefreshCw size={11} className={cn(busy && 'animate-spin')} />
             {phase === 'checking' ? t('update.checking') : t('update.checkNow')}
           </button>
-          <button className="btn-ghost h-6 gap-1 px-2 text-2xs" onClick={() => void openRelease()}>
+          <button className="btn btn-ghost h-6 gap-1 px-2 text-2xs" onClick={() => void openRelease()}>
             <ExternalLink size={11} />
             {t('update.openRelease')}
           </button>
@@ -133,7 +129,7 @@ export function UpdateSection(): React.JSX.Element {
             * GitHub 在国内经常连不上，给一条能真下到包的替代入口
             */}
           <button
-            className="btn-ghost h-6 gap-1 px-2 text-2xs"
+            className="btn btn-ghost h-6 gap-1 px-2 text-2xs"
             title={t('update.openGitee.title')}
             onClick={() => void openMirror()}
           >
@@ -143,7 +139,7 @@ export function UpdateSection(): React.JSX.Element {
         </div>
       </div>
 
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-xs text-ink-2">{t('update.autoCheck')}</div>
           <div className="mt-0.5 text-2xs leading-snug text-ink-3">
@@ -153,7 +149,7 @@ export function UpdateSection(): React.JSX.Element {
         <Toggle checked={prefs.autoCheck !== false} onChange={(v) => setPrefs({ autoCheck: v })} />
       </div>
 
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-xs text-ink-2">{t('update.autoDownload')}</div>
           <div className="mt-0.5 text-2xs leading-snug text-ink-3">
@@ -194,7 +190,7 @@ export function UpdateSection(): React.JSX.Element {
             return (
               <button
                 key={p.value || 'auto'}
-                className={cn('btn-ghost h-5 px-1.5 text-3xs', active && 'text-accent')}
+                className={cn('btn btn-ghost h-5 px-1.5 text-3xs', active && 'text-accent!')}
                 onClick={() => {
                   setMirrorDraft(null)
                   setPrefs({ mirror: p.value })

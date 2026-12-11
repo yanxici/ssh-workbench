@@ -5,7 +5,7 @@ import { useI18n } from '@/i18n'
 import { call } from '@/lib/ipc'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import { guessVendor } from '@shared/arpVendor'
-import { EmptyState } from '@/components/ui'
+import { EmptyState, ProgressBar } from '@/components/ui'
 import { useDiscoveryStore } from '@/stores/discoveryStore'
 import { useToastStore } from '@/stores/toastStore'
 
@@ -42,7 +42,7 @@ export function DiscoveryPanel(): React.JSX.Element | null {
   if (!panelOpen) return null
 
   return (
-    <div className="panel-shell fixed inset-x-0 z-30 flex flex-col bg-app">
+    <div className="panel-shell fixed inset-x-0 z-(--z-panel) flex flex-col bg-app">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-edge bg-panel px-3">
         <Radar size={14} className="text-accent" />
         <span className="text-xs font-semibold">{t('panel.discovery.title')}</span>
@@ -178,9 +178,7 @@ function ScanView(): React.JSX.Element {
 
         {scanning && total > 0 && (
           <div className="mt-2 flex items-center gap-2">
-            <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-raised">
-              <div className="h-full bg-accent transition-[width] duration-150" style={{ width: `${pct}%` }} />
-            </div>
+            <ProgressBar className="min-w-0 flex-1" size="sm" value={pct} />
             <span className="shrink-0 font-mono text-2xs text-ink-3">{pct}%</span>
           </div>
         )}

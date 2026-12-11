@@ -17,6 +17,8 @@ import {
 import type { TransferTask } from '@shared/types'
 import { useSftpStore } from '@/stores/sftpStore'
 import { cn } from '@/lib/utils'
+import { withMinVisible } from '@/lib/progress'
+import { ProgressBar, type ProgressTone } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import { amountText, fileName, isLive, revealTask, statusText, taskPercent } from './taskHelpers'
 
@@ -41,17 +43,15 @@ export function TransferRow({
   const canResume = paused
   const canCancel = isLive(task)
 
-  const barColor = failed
-    ? 'bg-danger'
+  // 状态色收敛到 ProgressBar 的 4 档：原来 canceled(ink-3/50)、paused(ink-3)、
+  // pending(ink-3/60) 三种近乎相同的灰，肉眼分不出，统一为 muted。
+  const tone: ProgressTone = failed
+    ? 'danger'
     : task.status === 'done'
-      ? 'bg-success'
-      : task.status === 'canceled'
-        ? 'bg-ink-3/50'
-        : paused
-          ? 'bg-ink-3'
-          : task.status === 'pending'
-            ? 'bg-ink-3/60'
-            : 'bg-accent'
+      ? 'success'
+      : task.status === 'pending' || paused || task.status === 'canceled'
+        ? 'muted'
+        : 'accent'
 
   return (
     <div className="group rounded-md px-1.5 py-1 transition-colors hover:bg-raised/60">
@@ -141,18 +141,18 @@ export function TransferRow({
         </button>
       </div>
 
-      <div className="mt-1 h-1 overflow-hidden rounded-full bg-raised">
-        <div
-          className={cn(
-            'h-full rounded-full transition-[width] duration-150',
-            barColor,
-            task.status === 'pending' && 'animate-pulse-soft'
-          )}
-          style={{
-            width: `${task.status === 'done' ? 100 : Math.max(pct, task.status === 'running' ? 1 : 0)}%`
-          }}
-        />
-      </div>
+      <ProgressBar
+        className="mt-1"
+        tone={tone}
+        pulse={task.status === 'pending'}
+        value={
+          task.status === 'done'
+            ? 100
+            : task.status === 'running'
+              ? withMinVisible(pct)
+              : pct
+        }
+      />
 
       <div className="mt-0.5 flex items-center gap-2 font-mono text-3xs leading-3 text-ink-3">
         <span className="min-w-0 flex-1 truncate">

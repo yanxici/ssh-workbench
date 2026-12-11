@@ -18,6 +18,8 @@ import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, Loader2, X } from 'lucide-react'
 import { useSftpStore } from '@/stores/sftpStore'
 import { cn } from '@/lib/utils'
+import { withMinVisible } from '@/lib/progress'
+import { ProgressBar } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import {
   LONG_TASK_BYTES,
@@ -107,7 +109,7 @@ export function TransferProgressDock(): React.JSX.Element | null {
   return (
     <div
       className={cn(
-        'fixed bottom-[calc(var(--size-statusbar)+8px)] right-3 z-35 animate-slide-up',
+        'fixed bottom-[calc(var(--size-statusbar)+8px)] right-3 z-(--z-dock) animate-slide-up',
         collapsed ? 'w-[248px]' : 'w-[380px] max-w-[calc(100vw-24px)]'
       )}
     >
@@ -175,15 +177,12 @@ export function TransferProgressDock(): React.JSX.Element | null {
          * 总进度：折叠时也保留，保证任何状态下都能看到长文件进度
          */}
         {active.length > 0 && (
-          <div className="h-1.5 bg-raised">
-            <div
-              className={cn(
-                'h-full rounded-r-full transition-[width] duration-150',
-                pausedCount === active.length ? 'bg-ink-3' : 'bg-accent'
-              )}
-              style={{ width: `${Math.max(overall, 1)}%` }}
-            />
-          </div>
+          <ProgressBar
+            size="sm"
+            rounded={false}
+            tone={pausedCount === active.length ? 'muted' : 'accent'}
+            value={withMinVisible(overall)}
+          />
         )}
 
         {!collapsed && (
