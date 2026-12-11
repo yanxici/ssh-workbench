@@ -48,10 +48,11 @@ export function ContextMenu({
    */
   const [closing, setClosing] = useState(false)
   // 连续右键在别处重开菜单时，调用方往往复用同一个 <ContextMenu> 实例：
-  // 上一次 mousedown 置上的 closing 必须随新坐标/新条目复位，避免新菜单 120ms 后被秒关。
-  const [prevAnchor, setPrevAnchor] = useState({ x, y, items })
-  if (prevAnchor.x !== x || prevAnchor.y !== y || prevAnchor.items !== items) {
-    setPrevAnchor({ x, y, items })
+  // 上一次 mousedown 置上的 closing 必须随新坐标复位，避免新菜单 120ms 后被秒关；
+  // 不可比对 items 引用（调用方多传内联数组，点击菜单项触发父组件重渲染会误取消关闭）。
+  const [prevPos, setPrevPos] = useState({ x, y })
+  if (prevPos.x !== x || prevPos.y !== y) {
+    setPrevPos({ x, y })
     if (closing) setClosing(false)
   }
   const { mounted, exiting } = useExitTransition(!closing)
