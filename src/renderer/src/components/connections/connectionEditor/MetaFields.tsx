@@ -50,7 +50,7 @@ export function MetaFields({ s }: { s: ConnectionEditorState }): React.JSX.Eleme
               type="button"
               onClick={() => set('color', c)}
               className={cn(
-                'h-5 w-5 rounded-full border-2 transition-transform hover:scale-110',
+                'h-5 w-5 rounded-full border-2 transition-colors duration-fast hover:border-ink/45 focus-visible:border-accent/70',
                 form.color === c ? 'border-ink' : 'border-transparent'
               )}
               style={{ background: c }}

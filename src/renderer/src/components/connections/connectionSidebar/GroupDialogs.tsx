@@ -23,7 +23,7 @@ export function GroupDialogs({ s }: { s: SidebarState }): React.JSX.Element {
             {GROUP_PALETTE.map((c) => (
               <button
                 key={c}
-                className="h-7 w-7 rounded-full border border-edge-soft transition-transform hover:scale-110"
+                className="h-7 w-7 rounded-full border border-edge-soft transition-colors duration-fast hover:border-accent/70 focus-visible:border-accent/70"
                 style={{ background: c }}
                 title={c}
                 onClick={() => {

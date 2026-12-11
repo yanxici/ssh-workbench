@@ -106,7 +106,7 @@ export function WallView({
                    * 悬停时按钮正好压在警示三角上。
                    */}
                   <span className="pointer-events-none absolute right-1 top-1 flex items-center gap-0.5">
-                    <span className="flex items-center gap-0.5 transition-opacity duration-150 group-hover:opacity-0">
+                    <span className="flex items-center gap-0.5 transition-opacity duration-fast group-hover:opacity-0">
                       {pinned && <Pin size={9} className="text-warning" />}
                       {c.confirmRequired && (
                         <AlertTriangle size={9} className="text-warning" />
@@ -115,7 +115,7 @@ export function WallView({
                         <Braces size={9} className="text-accent/80" />
                       )}
                     </span>
-                    <span className="pointer-events-none absolute right-0 top-0 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
+                    <span className="pointer-events-none absolute right-0 top-0 opacity-0 transition-opacity duration-fast group-hover:pointer-events-auto group-hover:opacity-100">
                       <button
                         className={cn(
                           'flex h-5 w-5 items-center justify-center rounded-sm text-ink-3 hover:text-warning',

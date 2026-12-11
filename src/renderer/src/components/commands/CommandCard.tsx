@@ -200,7 +200,7 @@ export function CommandCard({
          * 平时完全不可见，不占名字宽度（旧实现用 pr-6 常驻预留 24px）。
          * 两个动作都 stopPropagation，否则点收藏会顺带执行命令。
          */}
-        <span className="pointer-events-none absolute right-0.5 top-0.5 flex items-center gap-px opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
+        <span className="pointer-events-none absolute right-0.5 top-0.5 flex items-center gap-px opacity-0 transition-opacity duration-fast group-hover:pointer-events-auto group-hover:opacity-100">
           <span
             role="button"
             tabIndex={-1}

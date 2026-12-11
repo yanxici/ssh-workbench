@@ -29,7 +29,7 @@ export function ScopeSidebar({
             {showSep && <div className="my-1 h-px bg-edge-soft" />}
             <button
               className={cn(
-                'group relative flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-[color,background-color,transform,scale] duration-150 active:scale-[0.98]',
+                'group relative flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-[color,background-color,transform,scale] duration-fast active:scale-[0.98]',
                 selected ? 'bg-hover text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink',
                 // 层级分组缩进
                 entry.depth > 0 && 'pl-4'
@@ -63,7 +63,7 @@ export function ScopeSidebar({
       })}
       <div className="mt-auto pt-1.5">
         <button
-          className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-ink-3 transition-[color,background-color,transform,scale] duration-150 hover:bg-hover hover:text-ink active:scale-[0.98]"
+          className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-ink-3 transition-[color,background-color,transform,scale] duration-fast hover:bg-hover hover:text-ink active:scale-[0.98]"
           onClick={onNew}
         >
           <Plus size={11} />

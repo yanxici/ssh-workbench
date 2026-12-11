@@ -70,7 +70,7 @@ export function CommandCardTip({
     <div
       ref={ref}
       role="tooltip"
-      className="pointer-events-none fixed z-80 max-w-[460px] rounded-md border border-edge bg-app px-2.5 py-1.5 shadow-pop"
+      className="pointer-events-none fixed z-(--z-tip) max-w-[460px] rounded-md border border-edge bg-app px-2.5 py-1.5 shadow-pop"
       style={{ left: pos?.x ?? -9999, top: pos?.y ?? -9999 }}
     >
       {/*

@@ -27,7 +27,7 @@ export function BackupPanel(): React.JSX.Element | null {
   if (!panelOpen) return null
 
   return (
-    <div className="panel-shell fixed inset-x-0 z-30 flex flex-col bg-app">
+    <div className="panel-shell fixed inset-x-0 z-(--z-panel) flex flex-col bg-app">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-edge bg-panel px-3">
         <Archive size={14} className="text-accent" />
         <span className="text-xs font-semibold">{t('panel.backup.title')}</span>
