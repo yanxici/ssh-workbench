@@ -33,8 +33,8 @@ export function wireServiceEvents(): void {
         sessionId,
         data
       }),
-    onStatus: (sessionId, status, error, phase) =>
-      sendToMainWindow(IPC.EVT_SESSION_STATUS, { sessionId, status, error, phase }),
+    onStatus: (sessionId, status, error, phase, cwd) =>
+      sendToMainWindow(IPC.EVT_SESSION_STATUS, { sessionId, status, error, phase, cwd }),
     onLatency: (sessionId, ms) =>
       sendToMainWindow(IPC.EVT_SESSION_LATENCY, { sessionId, ms }),
     /*

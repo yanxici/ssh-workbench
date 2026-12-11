@@ -98,7 +98,7 @@ export function useMainEvents(): void {
       }
       pushSessionData(sessionId, { data: outgoing })
     })
-    const offStatus = window.api.on.sessionStatus(({ sessionId, status, error, phase }) => {
+    const offStatus = window.api.on.sessionStatus(({ sessionId, status, error, phase, cwd }) => {
       if (status === 'disconnected' || status === 'error') {
         reconnectDividerPendingRef.current.add(sessionId)
       } else if (status === 'connected' && reconnectDividerPendingRef.current.has(sessionId)) {
@@ -110,7 +110,7 @@ export function useMainEvents(): void {
             `\r\n\x1b[90m── ${stamp} ${tNow('term.session.reconnectedDivider')} ──\x1b[0m\r\n`
           )
       }
-      useSessionStore.getState().updateStatus(sessionId, status, error, phase)
+      useSessionStore.getState().updateStatus(sessionId, status, error, phase, cwd)
       /*
        * 断开时清掉该会话的染色。
        *

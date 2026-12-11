@@ -17,7 +17,14 @@ import type { TrzszState } from '../trzszBridge'
 
 export interface SessionEvents {
   onData: (sessionId: string, data: string) => void
-  onStatus: (sessionId: string, status: ConnStatus, error?: string, phase?: ConnPhase) => void
+  /** cwd 仅本地终端有值：随状态一起下发，OSC 7 / 9;9 目录变化也复用这条事件 */
+  onStatus: (
+    sessionId: string,
+    status: ConnStatus,
+    error?: string,
+    phase?: ConnPhase,
+    cwd?: string
+  ) => void
   onLatency: (sessionId: string, ms: number) => void
   /** trzsz 传输状态（可选：主进程启动早期可能还没接上） */
   onTrzszState?: (sessionId: string, state: TrzszState) => void

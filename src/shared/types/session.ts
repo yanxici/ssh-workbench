@@ -242,6 +242,11 @@ export interface SessionStatusEvent {
   error?: string
   /** 连接阶段（仅 connecting 时有值） */
   phase?: ConnPhase
+  /**
+   * 本地终端当前工作目录（仅 kind='local'）。
+   * Shell 通过 OSC 7 / OSC 9;9 上报目录变化时，主进程校验目录存在后以同一状态重发本事件。
+   */
+  cwd?: string
 }
 
 /** 终端数据推送（主进程 -> 渲染进程） */

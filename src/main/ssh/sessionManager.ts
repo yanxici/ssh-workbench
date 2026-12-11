@@ -14,6 +14,7 @@ import { zmodemManager } from './zmodemBridge'
 import { getSecret } from '../store/vault'
 import { READY_TIMEOUT_MS, createSessionRecord, toSessionInfo, type ConnectOpsContext, type LocalOpsContext, type OutputStreamContext, type ProbeTickerContext, type ReadyWaiter, type ReconnectContext, type ReconnectEntry, type SerialOpsContext, type SerialWaitingEntry, type SessionEvents, type SessionRecord } from './session/types'
 import { openLocalSession } from './session/localOps'
+import { trackLocalCwd } from './session/localCwd'
 import { cleanupRecord, openShell, openSsh, settleReadyWaiters, waitUntilReady } from './session/connectOps'
 import { ensureTrzsz, feed, flush } from './session/outputStream'
 import { cancelReconnect, resumeSerialSessions, scheduleReconnect, waitForDevice } from './session/reconnectOps'
@@ -215,7 +216,10 @@ class SessionManager {
 
   private transportEvents(record: SessionRecord): TransportEvents {
     return {
-      onData: (raw: Buffer, text: string) => feed(this.outputCtx, record, raw, text),
+      onData: (raw: Buffer, text: string) => {
+        if (record.kind === 'local') trackLocalCwd(record, text, (rec) => this.emitCwd(rec))
+        feed(this.outputCtx, record, raw, text)
+      },
       onClose: (error?: Error) => {
         if (record.closedByUser) return
         this.teardown(record, error ? 'error' : 'disconnected', error?.message)
@@ -452,7 +456,13 @@ class SessionManager {
         record.transport?.resize(flushAct.cols, flushAct.rows)
       }
     }
-    this.handlers?.onStatus(record.id, status, error, record.phase)
+    this.handlers?.onStatus(record.id, status, error, record.phase, record.cwd)
+  }
+
+  /** 只重发状态事件带上新 cwd；不走 emitStatus，避免重复触发就绪等待与生命周期副作用 */
+  private emitCwd(record: SessionRecord): void {
+    if (record.closed || this.sessions.get(record.id) !== record) return
+    this.handlers?.onStatus(record.id, record.status, record.error, record.phase, record.cwd)
   }
 }
 

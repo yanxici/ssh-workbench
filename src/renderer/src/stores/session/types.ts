@@ -123,7 +123,7 @@ export interface SessionState {
    * 由 SerialBootBar 在切换成功后调用 —— 主进程是唯一权威，这里只跟随。
    */
   applySerialBaud: (id: string, baudRate: number) => void
-  updateStatus: (id: string, status: ConnStatus, error?: string, phase?: ConnPhase) => void
+  updateStatus: (id: string, status: ConnStatus, error?: string, phase?: ConnPhase, cwd?: string) => void
   updateLatency: (id: string, ms: number) => void
   setSize: (id: string, cols: number, rows: number) => void
   reorder: (from: number, to: number) => void

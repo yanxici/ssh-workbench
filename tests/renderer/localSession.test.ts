@@ -214,4 +214,27 @@ describe('local session open / inherit', () => {
     expect(calls[0].shellId).toBeUndefined()
     expect(calls[0].cwd).toBeUndefined()
   })
+
+  it('本地会话收到带 cwd 的 status 更新后立即同步到 SessionUi.cwd', () => {
+    useSessionStore.setState({
+      sessions: [localHost({ id: 'local-1', cwd: 'D:\\initial' })],
+      activeId: 'local-1'
+    })
+    // 模拟本地终端通过 OSC 7 / OSC 9;9 切换目录后主进程推送的状态更新
+    useSessionStore.getState().updateStatus('local-1', 'connected', undefined, undefined, 'D:\\work')
+    const session = useSessionStore.getState().sessions.find((x) => x.id === 'local-1')
+    expect(session?.cwd).toBe('D:\\work')
+  })
+
+  it('只更新 cwd 的 status 事件不触发重连分割线，不重置其他字段', () => {
+    useSessionStore.setState({
+      sessions: [localHost({ id: 'local-2', title: 'My Terminal', cwd: 'D:\\old' })],
+      activeId: 'local-2'
+    })
+    useSessionStore.getState().updateStatus('local-2', 'connected', undefined, undefined, 'D:\\new')
+    const session = useSessionStore.getState().sessions.find((x) => x.id === 'local-2')
+    expect(session?.cwd).toBe('D:\\new')
+    expect(session?.title).toBe('My Terminal')
+    expect(session?.status).toBe('connected')
+  })
 })

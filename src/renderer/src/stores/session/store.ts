@@ -52,12 +52,16 @@ export const useSessionStore = create<SessionState>()((set, get, api) => ({
       })
     })),
 
-  updateStatus: (id, status, error, phase) =>
+  updateStatus: (id, status, error, phase, cwd) =>
     set((s) => ({
-      sessions: s.sessions.map((x) =>
+      sessions: s.sessions.map((x) => {
+        if (x.id !== id) return x
         // 只有 connecting 阶段保留 phase：连上之后它就不再有意义，留着会让状态栏显示残留文案
-        (x.id === id ? { ...x, status, error, phase: status === 'connecting' ? phase : undefined } : x)
-      )
+        const nextPhase = status === 'connecting' ? phase : undefined
+        // 当事件带有 cwd 时同步更新（仅本地终端通过 OSC 7/9;9 上报时）
+        const nextCwd = cwd !== undefined ? cwd : x.cwd
+        return { ...x, status, error, phase: nextPhase, cwd: nextCwd }
+      })
     })),
 
   /**
