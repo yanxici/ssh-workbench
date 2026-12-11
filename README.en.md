@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.9.0 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.9.1 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.9.0** · [Changelog](./CHANGELOG.md)
+Current: **v2.9.1** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -75,15 +75,15 @@ Current: **v2.9.0** · [Changelog](./CHANGELOG.md)
 
 ## Download
 
-[**Download the latest v2.9.0 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**Download the latest v2.9.1 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.9.0.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.9.0-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.9.0-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.9.1.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.9.1-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.9.1-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
 
@@ -91,6 +91,14 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.9.1 · 2026-12-11
+
+- **Switching and reopening editor tabs behaves properly:** a file tab moved to the background is no longer unmounted, so returning to it shows exactly what you left there; reopening a tab that is already open in the background no longer discards it and re-reads the file.
+- **The command palette no longer washes out the window in the dark theme:** its backdrop used to lift the whole window into grey haze in dark mode, which is fixed; buttons that carry warning colours, such as confirm and delete, are now legible in both themes.
+- **Smoother progress bars:** transfers, update downloads, log playback, firmware upload and scans no longer jitter on every step, and their heights, corners and track colours are consistent; the first sliver of progress is no longer invisible right after a transfer starts.
+- **Context menus and the log player close gracefully:** they used to vanish the instant you clicked or pressed Esc; now they have a closing animation symmetric with the opening one, and opening a menu elsewhere right after closing one works correctly.
+- **Local terminal settings and the ZMODEM dialog are easier to use:** the start-folder field in settings and the buttons next to it no longer wrap onto two lines; in the ZMODEM confirmation dialog a long session name is truncated, the hint text is grouped, and a long status message can no longer distort the progress area.
 
 ### v2.9.0 · 2026-12-11
 

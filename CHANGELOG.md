@@ -5,6 +5,27 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.1] - 2026-12-11
+
+<!-- release-notes:start -->
+- **编辑器标签的切换和重新打开顺手了。** 之前把已经打开的文件切到后台，它会悄悄被收掉，切回来要重新读一遍；重新点一个已经在后台的标签，还可能把没保存的修改冲掉。现在后台标签原样留着，切回来就是离开时的样子，重新打开也不会再刷新内容。
+- **暗色主题下命令面板不再整屏发白。** 命令面板背后那层遮罩会跟着主题一起变色，暗色下反而把整个窗口提亮成一层灰雾，浅色主题还看不出问题。现在遮罩任何主题下都是正常的暗色。确认、删除这类带警告色的按钮，文字在亮色和暗色里也都能看清了。
+- **进度条更顺畅、也更统一。** 文件传输、更新下载、大日志回放、固件上传和网段扫描的进度条不再每走一格就抖一下；高矮、圆角、轨道底色统一成同一套，刚开始传输时那一点点进度也不会再看不见。
+- **右键菜单和日志回放器关得自然了。** 以前点一下或者按 Esc，面板会直接消失；现在有和打开时对称的收起动画。连续在别处右键重新打开菜单也正常，不会刚弹出来就被上一次的关闭动作带走。
+- **本地终端设置和 ZMODEM 弹窗好用了些。** 设置里终端起始目录的输入框和旁边的按钮不再被挤成两行，图标按钮和输入框等高对齐。ZMODEM 收发确认弹窗里，会话名过长会截断显示、提示文字有了分组，进度区的状态消息再长也不会把百分比挤歪。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **编辑器标签常驻与重开刷新**：`MainWorkspace` 把已打开编辑器标签改为离屏常驻而不是条件卸载（`fix(editor): keep open editor tabs mounted off-screen`），`sftp/editorSlice` 的 `openEditor` 只在「重开一个已在后台的非活动标签」时轮转 rev，避免无条件重读把未保存修改冲掉（`fix(editor): rotate rev only when reopening inactive tab`）；`scripts/verify-editor-hscroll-e2e.cjs` 的侧栏可见性判据同步修正。
+- **遮罩与语义色 token**：`src/renderer/src/styles/index.css` 新增 `@utility scrim`（`bg-black/55` + `animate-fade-in`），`.modal-overlay` 改为 `@apply scrim`；命令面板去掉 `bg-ink/45`（暗色下 `--c-ink` 为纯白，遮罩会把整窗提亮成灰雾），顶部内距 9vh → 12vh 与 `.modal-overlay` 对齐。新增 `--c-on-warning` / `--c-on-danger` / `--c-knob` 三组按主题给值的覆盖色，替换 `text-white` / `text-black` / `bg-white` 硬编码（`btn-danger`、危险确认按钮、Toggle 旋钮、标题栏关闭按钮）。
+- **时长与层级 token**：`@theme static` 补 `--transition-duration-fast/base/slow`（TW4 的 transitionDuration 命名空间只认这个前缀，直接写 `--duration-*` 不会生成 utility，两个名字并存以兼容 `@utility` 与 `verify-design-tokens.cjs`）；全仓 77 处 `duration-150` 换成 `duration-fast`（仍为 120ms），跨组件裸整数 z-index 收敛到 `--z-panel/dock/modal/dialog/menu/peek/prompt/popover/toast/tip` 十档，写法统一为 `z-(--z-*)`。浮层 `rounded-xl` 全部并入 `rounded-lg`。
+- **进度条与状态点单一出口**：新增 `src/renderer/src/lib/progress.ts`（`clampPercent` / `percentOf` / `withMinVisible`）与 `ui/ProgressBar.tsx`、`ui/StatusDot.tsx`。11 处手写「轨道 + 填充」迁移到 `ProgressBar`，填充由 `transition-[width]` 改为 `transform: scaleX()` —— 宽度是布局属性，每个进度事件都会重排整条轨道；保底可见从散落的 `Math.max(1, …)` 改为显式 `withMinVisible`。8 处状态点收敛到 `StatusDot` 的 `tone` + `pulse`，呼吸节奏统一为 `animate-pulse-soft`，删除 `tabBar/constants.ts` 与 `statusBar/statusMeta.tsx` 里重复的 `STATUS_DOT` 表。
+- **退场动效补齐**：`ContextMenu` 新增 `.menu-exit`（`animate-pop-out`）并接入既有 `useExitTransition`，内部先置 `closing`、动画跑完再 `onClose`；连续右键重开时按新坐标/条目复位，避免新菜单 120ms 后被上一次的计时器关掉，退场中立即交出弹层栈栈顶。`LogPlayerDialog` 同样接入 `useExitTransition`，遮罩淡出与面板缩回同帧完成。
+- **面板排布微调**：`settings/sectionUi` 的 `Row` 改 `items-center` + `min-h-7`（控件 28px 对 16px 标签行，顶部对齐会让开关浮在标题之上）；`LocalTerminalPrefsSection` 的起始目录输入与三个图标按钮收进一个 nowrap 分组，图标按钮改为与输入等高的方形 `btn` 并补 `aria-label`；`ZmodemOverlay` 确认弹窗的会话名转为可截断等宽标记、提示文案进边框卡片、进度区标签可截断且百分比 `tabular-nums`；`ExportDialog` / `UpdateSection` / `CommandEditor` / `TunnelEditor` / `UploadTargetDialog` 的复选框统一 14px + `shrink-0` + `accent-accent`。
+- **新增静态护栏**：`scripts/verify-motion.cjs` 从 60 条扩到 76 条（含 `duration-fast` 解析成 120ms、`.scrim` 算出 55% 纯黑、`z-(--z-dock)` 解析成 35、进度条填充只动 transform 等 CDP 计算样式断言）；新增 `tests/renderer/motionStyle.test.ts`（11 条静态护栏，扫全仓类名）与 `tests/unit/progress.test.ts`（10 条纯函数用例）。两条新增断言均做过变异测试：把 `bg-ink/45` / `z-35` / `pt-[9vh]` / `rounded-xl` 改回去会分别报红并打印违规行号。
+- **文档**：新增 `docs/agents/architecture-and-troubleshooting.md`（invoke 去程九步 + evt 回程八步的完整链路、日志与配置位置速查、八个故障场景的排查入口）与 `docs/ui/motion-refine.md`（这一轮收敛的范围、修掉的 4 个真实缺陷、4 条实测结论与新增代码写法约定）；`AGENTS.md` / `README.md` / `README.en.md` / `DESIGN.md` 补上手册入口，`docs/agents/conventions-and-pitfalls.md` 补 `duration-fast` 口径与 `ProgressBar` 的 transform 例外说明。
+
 ## [2.9.0] - 2026-12-11
 
 <!-- release-notes:start -->
