@@ -1,7 +1,7 @@
 # AGENTS.md — ssh-workbench（主线）
 
 Portix / ssh-workbench 主线仓库：GitHub `yanxici/ssh-workbench`（Gitee 镜像 `w3554334905/ssh-workbench`，发版以 `origin` 与 tag 为准）。
-当前版本 **v2.9.2**，技术栈：**Electron 45 / React 19 / xterm 6 / Tailwind CSS 4（`@theme`）/ Vite 7 / electron-vite 5 / electron-builder 26**，打包目录固定 **`dist-release`**。
+当前版本 **v2.9.3**，技术栈：**Electron 45 / React 19 / xterm 6 / Tailwind CSS 4（`@theme`）/ Vite 7 / electron-vite 5 / electron-builder 26**，打包目录固定 **`dist-release`**。
 
 - `archive/electron-33` 是 v2.8.0 前的冻结归档分支，仅作取证对照，不开发、不回灌。
 - **发版契约**：tag 与 `package.json` `version` 一致；打包目录固定 `dist-release`；Release 只传 Setup / blockmap / `latest.yml`（zip 仅作 artifact）；勿改 `appId` / `productName` / `publish.repo` / `artifactName`（破坏原地升级）。

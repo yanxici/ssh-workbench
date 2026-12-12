@@ -82,7 +82,12 @@ xterm.write ◀── EVT_SESSION_DATA ◀── adaptiveFlush(8ms → 20/32ms, 
 2. **布局与性能约束**：
    - 左侧栏 `SideNav`（默认 280px）对视图做按需首次挂载 + `display` keep-alive 切换，保留滚动与展开状态；`settings` 已重构为 6 选项卡双语结构（`general / terminal / workflow / shortcuts / security / system`）。
    - 大规模连接（实测 2900+）采用组内分页（60/页）+ 超长组默认折叠 + 结构化字段（`host`/`port`/`serial.path`/`username`）及数字连续匹配 + 全局单轮转探活定时器 + `latencyById` 独立映射。
-   - **渲染与内存铁律**：全站禁用 `backdrop-filter`（防 Windows 合成器残影发虚）；禁止 `transition-all`，过渡时长 `<= 150ms`；仅对 `opacity` / `transform` / `backgroundColor` 做动画；禁止任意 `text-[Npx]` 字号；`<button>` 内纵向 flex 子项必须配 `w-full min-w-0`；默认 DOM 渲染关闭硬件 GPU 加速并按活跃标签池化 WebGL 上下文，重型面板/弹窗均懒加载（鼠标悬停工具栏按需预热）；打包经 `scripts/after-pack.cjs` 仅留 `zh-CN`/`en-US` 语言 pak 与目标架构原生二进制。
+   - **渲染与内存铁律**：
+     - **`backdrop-filter` 白名单例外制**（原「全站禁用」更新）：终端在 canvas 上逐帧重绘，上层毛玻璃会引发离屏采样掉帧与 Windows 合成器残影，因此全站仍默认禁用 `backdrop-filter`，**仅对以下 4 类壳层白名单开例外**（且须在 `html.glass-on` 实验开关开启时生效）：① 顶层 chrome（`TitleBar` / `ActivityBar` / `StatusBar` / `SideNav` / `CommandRail` / `TabBar` 外层轨道）；② 浮层（`Modal` / `ContextMenu` / `Toast` / `CommandCenter` 面板，遮罩 `.scrim` 维持纯黑无模糊）；③ 卡片与工具条（`panels` 容器卡、统计卡、`SettingsPanel` 分组卡）；④ Bento 网格单元。列表行、hover 态、按钮内部一律禁止。
+     - **玻璃层叠上限 2 层**：视口内任意渲染路径最多同时叠加 **2 层** `backdrop-filter`（如 `TitleBar` + `TabBar` 外层，或 `Modal` + `SettingsCard`），严禁 3 层及以上嵌套模糊。
+     - **终端子树永久禁止**：`src/renderer/src/components/terminal/**`、`MainWorkspace`（`<main>`）、CodeMirror 编辑区、`LargeLogView`、`LogPlayerDialog` 正文区及其**所有祖先节点**永久禁止 `backdrop-filter`，底色一律保持 `rgb(var(--c-app))` 不透明实色（alpha = 1），由 `scripts/verify-glass.cjs` D 组红线守卫。
+     - **失败回滚与无障碍降级**：全部液态玻璃样式收敛在 `html.glass-on` 下，受设置项 `experimental.glass`（默认关闭）控制，关闭开关即可一键回到纯色旧观感；同时监听 `@media (prefers-reduced-transparency: reduce)` 自动将不透明度抬回 1 并归零模糊。
+     - **其余渲染约束**：禁止 `transition-all`，过渡时长 `<= 150ms`；仅对 `opacity` / `transform` / `backgroundColor` 做动画；禁止任意 `text-[Npx]` 字号；`<button>` 内纵向 flex 子项必须配 `w-full min-w-0`；默认 DOM 渲染关闭硬件 GPU 加速并按活跃标签池化 WebGL 上下文，重型面板/弹窗均懒加载（鼠标悬停工具栏按需预热）；打包经 `scripts/after-pack.cjs` 仅留 `zh-CN`/`en-US` 语言 pak 与目标架构原生二进制。
    - **全量双语 `i18n`**：`src/renderer/src/i18n/core.ts` 保持零 React/Electron 依赖，7 个分域词典实现渲染层 `verify:i18n` 0 行硬编码中文基线，并由 `verify-i18n-en.cjs` 做全英文零溢出回归。
 3. **品牌与仓库 Naming 收口**：
    自 **v2.5.1** 起应用端正式启用 **Portix**（窗口标题、`Portix.exe` 与 `make-icon.cjs` 生成的 7 尺寸 BMP+PNG `.ico`）；为维持老版自动更新与 `%APPDATA%/ssh-workbench/data/` 兼容性，仓库、安装包名（`ssh-workbench-Setup-*.exe`）与数据目录延续 `ssh-workbench` 命名。

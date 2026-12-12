@@ -5,6 +5,21 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.3] - 2026-12-12
+
+<!-- release-notes:start -->
+- **新增「液态玻璃外壳」外观开关（实验性）。** 前往「设置 → 更新与诊断 → 实验性功能」即可一键开启，为顶栏、侧栏、启动页卡片、设置分组卡和各类弹窗带来柔和半透明的玻璃层次与圆角边光，同时终端与文件编辑区始终保持清晰实色；如果不习惯，随时关掉就能立刻回到原来的纯色外观。开启强制软件渲染或系统「降低透明度」时会自动关闭模糊，防止低配机器掉帧。
+- **终端浮框效果支持独立开关。** 开启液态玻璃外壳后，终端区域默认带有柔和边距与圆角边框；如果想让终端重新贴满窗口边缘，可以直接在设置里单独关闭「终端 Bento 浮框」，周边玻璃壳层不受影响。
+- **标题栏「选择 Shell」下拉按钮可按需隐藏。** 在「设置 → 终端与通知 → 本地终端」里新增了显示开关，平时只用默认终端的话可以把那个小下拉箭头藏起来，标题栏更清爽。
+- **修复侧栏搜索框与下方列表边缘错位。** 连接列表、常用命令栏以及历史/日志/隧道侧栏的搜索框与下方卡片现在左右齐平，滚动条出现或消失时列表宽度也不再左右晃动。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **液态玻璃设计令牌与 4 主题 × 明暗 8 变体**：在 `src/renderer/src/styles/index.css` `@theme static` 新增 11 个 `--glass-*` 尺度令牌，并在 `src/renderer/src/theme/colorThemes.ts`（拆出 `colorThemes/types.ts` 与 `colorThemes/presets.ts` 保持单文件体积合规）为 `vscode` / `mono` / `solarized` / `dracula` 全部 8 个变体补齐 `glass` / `glass-2` / `glass-edge` / `glass-hi`；`tests/renderer/theme.test.ts` 新增 8 变体三档玻璃合成底色正文 WCAG ≥ 4.5:1 自动化校验。
+- **`GlassSurface` 组件、开关与性能降级**：新增 `src/renderer/src/components/ui/GlassSurface.tsx` 与 `ExperimentalFlags.glass` / `glassTerminalFrame` 开关（`html.glass-on` / `html.glass-term-frame`），常驻壳层采用半透明底 + 边光 + 顶部高光实现零实时 blur（主界面常驻 blur 节点 = 0），仅真浮层启用单层模糊，并在 `experimental.softwareRender` 下自动挂 `.glass-no-blur` 与 `@media (prefers-reduced-transparency: reduce)` 降级；新增 `scripts/verify-glass.cjs`（27 项 CDP 断言，含真实 `.xterm` 挂载禁区守卫与降级实测），更新 `DESIGN.md` 为 `backdrop-filter` 白名单例外制。
+- **标题栏 Shell 选择器开关与侧栏对齐**：`TerminalPrefs` 新增 `showShellPicker`，在 `LocalTerminalPrefsSection.tsx` 与 `LocalShellButton.tsx` 接入开关并适配下拉菜单玻璃风格；统一 `panel-body`（`pl-2 pr-0` + `scrollbar-gutter: stable`）与 `CommandPanel` 列表内距（`px-2`），消除侧栏搜索框与列表左右错位。
+
 ## [2.9.2] - 2026-12-12
 
 <!-- release-notes:start -->

@@ -1,6 +1,6 @@
 {
   "name": "ssh-workbench",
-  "version": "2.9.2",
+  "version": "2.9.3",
   "private": true,
   "description": "Portix — 现代 SSH 与串口终端工作台",
   "author": "ssh-workbench",
