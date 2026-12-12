@@ -62,7 +62,11 @@ const REQUIRED_VARS = [
   'on-accent',
   'success',
   'warning',
-  'danger'
+  'danger',
+  'glass',
+  'glass-2',
+  'glass-edge',
+  'glass-hi'
 ] as const
 
 const TERMINAL_KEYS = [
@@ -99,6 +103,12 @@ function contrast(a: string, b: string): number {
   const l2 = relLuma(b)
   const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1]
   return (hi + 0.05) / (lo + 0.05)
+}
+
+function blendRgb(fg: string, bg: string, alpha: number): string {
+  const f = fg.split(' ').map(Number)
+  const b = bg.split(' ').map(Number)
+  return f.map((v, i) => Math.round(v * alpha + b[i] * (1 - alpha))).join(' ')
 }
 
 function hexToRgbStr(hex: string): string {
@@ -202,6 +212,22 @@ describe('4. 回退行为', () => {
 
 describe('5-6. 明暗两套必须不同且亮度正确', () => {
   for (const t of COLOR_THEMES) {
+    test(`${t.id}: 液态玻璃三档底色上正文对比度均 >= 4.5:1`, () => {
+      for (const mode of MODES) {
+        const v = t[mode].vars
+        for (const [key, wash] of [
+          ['glass', 0.55],
+          ['glass', 0.72],
+          ['glass-2', 0.72],
+          ['glass', 0.88]
+        ] as const) {
+          const surface = blendRgb(v[key], v.app, wash)
+          expect(contrast(v.ink, surface), `${t.id}.${mode} ink on ${key}/${wash}`).toBeGreaterThanOrEqual(4.5)
+          expect(contrast(v['ink-2'], surface), `${t.id}.${mode} ink-2 on ${key}/${wash}`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+
     test(`${t.id}: 明暗背景 / 前景 / 终端背景不同`, () => {
       expect(t.dark.vars.app).not.toBe(t.light.vars.app)
       expect(t.dark.vars.ink).not.toBe(t.light.vars.ink)

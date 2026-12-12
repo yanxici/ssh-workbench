@@ -86,7 +86,7 @@ async function main() {
   if (!ready) throw new Error('应用 30s 内未就绪')
 
   console.log('\n[A. token 变量]')
-  const vars = await p.evaluate(`(() => { const cs = getComputedStyle(document.documentElement); const g = (n) => cs.getPropertyValue(n).trim(); return { s1: g('--spacing-1'), s2: g('--spacing-2'), s3: g('--spacing-3'), rSm: g('--radius-sm'), rMd: g('--radius-md'), rLg: g('--radius-lg'), dFast: g('--duration-fast'), dBase: g('--duration-base'), ease: g('--ease-out-expo'), sb: g('--size-statusbar'), tb: g('--size-titlebar'), rail: g('--size-rail') } })()`)
+  const vars = await p.evaluate(`(() => { const cs = getComputedStyle(document.documentElement); const g = (n) => cs.getPropertyValue(n).trim(); return { s1: g('--spacing-1'), s2: g('--spacing-2'), s3: g('--spacing-3'), rSm: g('--radius-sm'), rMd: g('--radius-md'), rLg: g('--radius-lg'), dFast: g('--duration-fast'), dBase: g('--duration-base'), ease: g('--ease-out-expo'), sb: g('--size-statusbar'), tb: g('--size-titlebar'), rail: g('--size-rail'), gBlur1: g('--glass-blur-1'), gWash1: g('--glass-wash-1') } })()`)
   check('间距阶梯 4/8/12px', vars.s1 === '4px' && vars.s2 === '8px' && vars.s3 === '12px', vars)
   check('圆角阶梯 4/6/10px', vars.rSm === '4px' && vars.rMd === '6px' && vars.rLg === '10px', vars)
   /*
@@ -98,6 +98,12 @@ async function main() {
   )
   /* 4px 栅格校准：外壳统一为「36px 顶栏 + 28px 状态栏 + 248px 左轨」 */
   check('语义尺寸 28/36/248px', vars.sb === '28px' && vars.tb === '36px' && vars.rail === '248px', vars)
+  /* CSS 压缩可能省略小数前导 0（0.55 -> .55），两种等价形式均接受 */
+  check(
+    '液态玻璃基准 token（--glass-blur-1=10px / --glass-wash-1=0.55）',
+    vars.gBlur1 === '10px' && /^0?\.55$/.test(vars.gWash1),
+    { gBlur1: vars.gBlur1, gWash1: vars.gWash1 }
+  )
 
   console.log('\n[B. 任意值收敛]')
   const shell = await p.evaluate(`(() => { const el = document.createElement('div'); el.className = 'panel-shell'; document.body.appendChild(el); const cs = getComputedStyle(el); const r = { top: cs.top, bottom: cs.bottom }; el.remove(); return r })()`)
