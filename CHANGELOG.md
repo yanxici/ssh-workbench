@@ -5,6 +5,18 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.4] - 2026-12-12
+
+<!-- release-notes:start -->
+- **液态玻璃弹窗不再透字、表单与提示更清晰。** 之前在密集终端输出之上打开变量填写、设置或右键菜单时，尤其是开启强制软件渲染关闭模糊后，背后的终端文字会直接穿透弹窗导致前景字看不清。现在大幅抬高了浮层底色不透明度并增强景深投影，软件渲染模式下会自动提亮为近实色柔光底，既保留柔和的玻璃质感，又让正文在任何背景下都清晰锐利。
+- **全站弹窗与卡片圆角更圆润柔和。** 修正了之前超椭圆曲率偏尖导致弹窗四角显得生硬的问题，现在所有对话框、右键菜单、启动页卡片与终端浮框都呈现出柔和饱满的大圆角观感。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **真超椭圆曲率修正**：`src/renderer/src/styles/index.css` 全站 `corner-shape` 由 `superellipse(4)`（$n=16$，近似直角）改为 `superellipse(2)`（$n=4$，标准连续曲率超椭圆），同步更新 `scripts/verify-glass.cjs` 特性兜底断言。
+- **浮层可读性与软渲染不透明度抬升**：`.modal` / `.menu` / `.glass-menu-dropdown` 与 `float` 级 `GlassSurface` 在 GPU 模式下底色由 `--glass-wash-2`（0.72）抬升至 `--glass-wash-3`（0.88）并配合 `--shadow-pop-lg`；在 `.glass-no-blur`（`experimental.softwareRender=true` 无模糊）下自动抬升至 `0.96`，杜绝背景终端文本穿透干扰阅读。
+
 ## [2.9.3] - 2026-12-12
 
 <!-- release-notes:start -->
