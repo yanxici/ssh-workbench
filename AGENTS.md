@@ -64,11 +64,12 @@ npm run verify:prepackage                     # 打包前完整门禁
 - [docs/agents/conventions-and-pitfalls.md](docs/agents/conventions-and-pitfalls.md)：硬约束细则、Tailwind 4 与 Electron 45 的写法、主线特有的坑、代码约定与 Windows 完整性说明。
 - [docs/agents/architecture-and-troubleshooting.md](docs/agents/architecture-and-troubleshooting.md)：请求全链路（invoke 去程九步 + evt 回程八步）、日志与配置位置速查、八个故障场景的排查入口。
 
-## 发版前必查清单
+## 发版必查清单
 
 1. `npm run assert:line && npm run check:integrity` 确认主线环境与目录完整性。
 2. `npm run build:native && npm run test:docs && npm run test:unit && npm run verify:prepackage` 全绿。
 3. 核对 `package.json` 版本号、`README.md`、`README.en.md`、`AGENTS.md` 与 `CHANGELOG.md` 一致。
-4. 打 tag 后确认 Release 正文来自 `scripts/extract-release-notes.cjs`，不是占位符。
+4. 打 tag 后确认 GitHub Release 正文来自 `scripts/extract-release-notes.cjs`，不是占位符，且仅含 Setup / blockmap / `latest.yml`。
+5. **自动同步 Gitee 国内镜像（发版必做，不得遗漏）**：GitHub Release 绿灯后，无需等用户提醒，必须立即在本机执行 `pwsh -NoProfile -File scripts/sync-gitee-release.ps1 -Version <ver> -FromGitHub`，将安装包、blockmap、`latest.yml` 与更新说明同步至 Gitee（`w3554334905/ssh-workbench`）并核验发行版链接。
 
 `CHANGELOG.md` 很大，按版本段读，别整文件灌进上下文。
