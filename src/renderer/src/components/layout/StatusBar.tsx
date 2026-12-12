@@ -155,7 +155,7 @@ export function StatusBar(): React.JSX.Element {
   const { activeCount, activePct, firstDirection } = transfer
 
   return (
-    <footer className="statusbar">
+    <footer className="statusbar glass-chrome">
       {/*
         * ---------- 左：SSH 状态 + Git 分支 ----------
         */}

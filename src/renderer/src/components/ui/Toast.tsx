@@ -4,6 +4,7 @@ import { AlertTriangle, Check, CheckCircle2, Copy, Info, X, XCircle } from 'luci
 import { cn } from '@/lib/utils'
 import { useToastStore, type Toast } from '@/stores/toastStore'
 import { useI18n } from '@/i18n'
+import { GlassSurface } from './GlassSurface'
 
 /* ------------------------------------------------------------------ *
  *  Toast
@@ -73,7 +74,9 @@ function ToastItem({
   }
 
   return (
-    <div
+    <GlassSurface
+      level="float"
+      radius={1}
       className={cn(
         'rounded-lg border border-edge bg-panel p-3 shadow-pop',
         toast.leaving ? 'pointer-events-none animate-slide-out' : 'pointer-events-auto animate-slide-up'
@@ -108,6 +111,6 @@ function ToastItem({
           <X size={11} />
         </button>
       </div>
-    </div>
+    </GlassSurface>
   )
 }

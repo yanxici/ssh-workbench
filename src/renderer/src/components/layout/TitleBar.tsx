@@ -32,7 +32,7 @@ export function TitleBar(): React.JSX.Element {
   const { t } = useI18n()
 
   return (
-    <header className="titlebar drag-region">
+    <header className="titlebar glass-chrome drag-region">
       {/*
         * 左：Logo + 产品名
         */}

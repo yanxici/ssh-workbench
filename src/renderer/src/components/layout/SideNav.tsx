@@ -90,7 +90,7 @@ export function SideNav({
       aria-label={t('common.layout.paneSidebar')}
       aria-hidden={!sidebarVisible}
       style={{ width, display: sidebarVisible ? 'flex' : 'none' }}
-      className="flex min-w-0 shrink-0 flex-col overflow-hidden border-r border-edge bg-panel"
+      className="glass-rail flex min-w-0 shrink-0 flex-col overflow-hidden border-r border-edge bg-panel"
     >
       {mounted.includes('connections') &&
         pane('connections', <ConnectionSidebar onEdit={onEditConnection} />)}

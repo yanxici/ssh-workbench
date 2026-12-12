@@ -8,7 +8,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { runCommand } from '@/stores/executionStore'
 import { useActiveEnv } from '@/stores/sessionStore'
 import { sameScope, type Scope, type SortMode } from '@/lib/commandSearch'
-import { ContextMenu, useContextMenu } from '@/components/ui'
+import { ContextMenu, GlassSurface, useContextMenu } from '@/components/ui'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import { useI18n } from '@/i18n'
 import { EMPTY_GROUPS, EMPTY_IDS } from './commandCenter/constants'
@@ -171,7 +171,9 @@ export function CommandCenter({
           if (e.target === e.currentTarget) close()
         }}
       >
-        <div
+        <GlassSurface
+          level="float"
+          radius={2}
           className="flex max-h-[74vh] w-full max-w-[760px] animate-pop-in flex-col overflow-hidden rounded-lg border border-edge bg-panel shadow-pop"
           onKeyDown={onKeyDown}
         >
@@ -293,7 +295,7 @@ export function CommandCenter({
               {wallMode && <span className="ml-1 text-ink-3/60">{t('cmd.center.wallBadge')}</span>}
             </span>
           </div>
-        </div>
+        </GlassSurface>
       </div>
 
       {menu.menu && (

@@ -25,7 +25,7 @@ export function PanelSkeleton({ title }: { title?: string }): React.JSX.Element 
         {/*
          * 左轨：与 rail-w 同宽，避免内容区左右跳
          */}
-        <div className="rail-w shrink-0 border-r border-edge bg-panel" />
+        <div className="glass-rail rail-w shrink-0 border-r border-edge bg-panel" />
         <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div

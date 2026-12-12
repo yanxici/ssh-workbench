@@ -89,7 +89,7 @@ export function App(): React.JSX.Element {
   return (
     <div
       data-density={settings.uiDensity ?? 'compact'}
-      className="flex h-screen w-screen flex-col overflow-hidden bg-app text-ink-2"
+      className="app-shell flex h-screen w-screen flex-col overflow-hidden bg-app text-ink-2"
     >
       {/*
         * ================= 顶部标题栏（36px，中性仪器底） =================

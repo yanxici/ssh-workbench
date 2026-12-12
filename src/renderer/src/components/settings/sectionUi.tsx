@@ -1,6 +1,7 @@
 import type * as React from 'react'
 import { useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { GlassSurface } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 
@@ -58,7 +59,11 @@ export function Section({
   }
 
   return (
-    <div className="mb-2 overflow-hidden rounded-lg border border-edge-soft bg-app/50">
+    <GlassSurface
+      level="card"
+      radius={1}
+      className="mb-2 overflow-hidden rounded-lg border border-edge-soft bg-app/50"
+    >
       <button
         className="flex w-full cursor-default items-center gap-1.5 px-2.5 py-1.5 text-left transition-colors hover:bg-hover/50"
         onClick={toggle}
@@ -72,7 +77,7 @@ export function Section({
         {hint && <span className="ml-1 truncate text-2xs text-ink-3/80">{hint}</span>}
       </button>
       {open && <div className="motion-reveal space-y-2.5 border-t border-edge-soft px-2.5 py-2.5">{children}</div>}
-    </div>
+    </GlassSurface>
   )
 }
 
@@ -89,7 +94,9 @@ export function SettingsCard({
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <section
+    <GlassSurface
+      level="card"
+      radius={1}
       data-settings-section={id}
       className="rounded-lg border border-edge bg-app p-3.5 shadow-card"
     >
@@ -100,7 +107,7 @@ export function SettingsCard({
         </div>
       )}
       <div className="space-y-2.5">{children}</div>
-    </section>
+    </GlassSurface>
   )
 }
 

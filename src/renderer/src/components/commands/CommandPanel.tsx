@@ -223,7 +223,7 @@ export function CommandPanel({
         ref={wallRef}
         className={cn(
           'scroll-thin min-h-0 flex-1 pb-1',
-          horizontal ? 'flex gap-2 overflow-x-auto px-2 pt-0.5' : 'overflow-y-auto px-1.5'
+          horizontal ? 'flex gap-2 overflow-x-auto px-2 pt-0.5' : 'overflow-y-auto px-2'
         )}
       >
         {groups.length === 0 && (

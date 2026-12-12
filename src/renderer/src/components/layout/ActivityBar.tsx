@@ -78,7 +78,7 @@ export function ActivityBar(): React.JSX.Element {
   return (
     <nav
       aria-label={t('common.activity.navLabel')}
-      className="flex w-11 shrink-0 flex-col items-stretch border-r border-edge bg-chrome"
+      className="glass-chrome flex w-11 shrink-0 flex-col items-stretch border-r border-edge bg-chrome"
     >
       {MAIN_ITEMS.map(({ view, labelKey, icon: Icon }) => {
         const label = t(labelKey)

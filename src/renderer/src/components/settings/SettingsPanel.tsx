@@ -128,7 +128,7 @@ export function SettingsPanel({
       }
     >
       {/* Left category rail */}
-      <aside className="flex w-[176px] shrink-0 flex-col justify-between border-r border-edge bg-chrome p-2">
+      <aside className="glass-inset-rail flex w-[176px] shrink-0 flex-col justify-between border-r border-edge bg-chrome p-2">
         <div role="tablist" aria-label={t('settings.tab.navLabel')} className="space-y-0.5">
           {SETTINGS_TABS.map((tab) => {
             const Icon = tab.icon

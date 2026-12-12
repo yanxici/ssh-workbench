@@ -62,11 +62,19 @@ export function RecentConnections(): React.JSX.Element {
       </div>
 
       {recent.length === 0 ? (
-        <div className="mt-2 rounded-lg border border-dashed border-edge bg-panel/60 px-4 py-5 text-center text-xs text-ink-3">
+        <div
+          data-glass-level="chrome"
+          data-glass-radius="1"
+          className="glass-surface mt-2 rounded-lg border border-dashed border-edge bg-panel/60 px-4 py-5 text-center text-xs text-ink-3"
+        >
           {t('welcome.emptyRecent')}
         </div>
       ) : (
-        <div className="mt-2 flex flex-col rounded-lg border border-edge bg-panel p-1.5 shadow-card">
+        <div
+          data-glass-level="card"
+          data-glass-radius="1"
+          className="glass-surface mt-2 flex flex-col rounded-lg border border-edge bg-panel p-1.5 shadow-card"
+        >
           {recent.map((c) => (
             <div
               key={c.id}

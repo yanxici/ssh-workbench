@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Folder, FolderOpen, X } from 'lucide-react'
 import type { LocalShellInfo } from '@shared/types'
+import { Toggle } from '@/components/ui'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useI18n } from '@/i18n'
 import { call } from '@/lib/ipc'
@@ -144,6 +145,15 @@ export function LocalTerminalPrefsSection(): React.JSX.Element {
             <X size={13} className="shrink-0" />
           </button>
         </div>
+      </Row>
+      <Row
+        label={t('term.local.prefs.showShellPicker')}
+        hint={t('term.local.prefs.showShellPickerHint')}
+      >
+        <Toggle
+          checked={terminal.showShellPicker !== false}
+          onChange={(next) => setTerminal({ showShellPicker: next })}
+        />
       </Row>
     </>
   )

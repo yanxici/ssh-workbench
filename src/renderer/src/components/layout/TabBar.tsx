@@ -114,7 +114,7 @@ export function TabBar(): React.JSX.Element {
      * 于是这个 flex 容器只有「内容高度」（≈28px），标签上下各留一条绿边 ——
      * 就是用户说的「连接在标题绿栏里不满格」。之前注释写着「满高」，实际没生效。
      */
-    <div className="drag-region relative flex h-full min-w-0 flex-1 items-stretch gap-px">
+    <div className="glass-tabbar drag-region relative flex h-full min-w-0 flex-1 items-stretch gap-px">
       {/*
        * 滚动容器：`no-drag` 是关键。挂在 drag-region 里时原生滚动条收不到鼠标事件，
        * 引擎把这里的按下动作当成拖窗口 —— 这就是「滚动条无法使用」的直接原因。

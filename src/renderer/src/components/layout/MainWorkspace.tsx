@@ -182,7 +182,7 @@ export function MainWorkspace({
   return (
     <main
       className={cn(
-        'relative min-w-0 flex-1 overflow-hidden bg-app',
+        'workspace-stage relative min-w-0 flex-1 overflow-hidden bg-app',
         // 拖拽命令到终端时的落点提示：用 inset ring 而不是改变布局
         dragOver && 'ring-2 ring-inset ring-accent/50'
       )}
@@ -278,7 +278,7 @@ export function MainWorkspace({
          */
         <div
           className={cn(
-            'absolute inset-0 flex flex-col',
+            'glass-terminal-frame absolute inset-0 flex flex-col',
             showingFileTab && 'hidden'
           )}
         >

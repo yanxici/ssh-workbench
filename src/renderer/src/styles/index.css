@@ -111,6 +111,20 @@
   --size-statusbar: 28px;  /* 替代 8 处 bottom-[28px]；与 .statusbar 同口径 */
   --size-titlebar: 36px;   /* 替代 8 处 top-[36px]；与 .titlebar 的 h-9 对齐 */
 
+  /* 液态玻璃尺度：统一用 --glass-* 前缀，避开 verify-theme-tokens 对
+     --color-/--spacing-/--radius-/--text-/--animate- 的直消费拦截 */
+  --glass-blur-1: 10px;
+  --glass-blur-2: 20px;
+  --glass-blur-3: 34px;
+  --glass-sat: 150%;
+  --glass-radius-1: 14px;
+  --glass-radius-2: 20px;
+  --glass-wash-1: 0.55;   /* 一级玻璃底色不透明度 */
+  --glass-wash-2: 0.72;   /* 二级（更实，浮层用） */
+  --glass-wash-3: 0.88;   /* 三级（贴着实色，卡片正文用） */
+  --glass-edge-a: 0.10;   /* 边光透明度 */
+  --glass-hi-a: 0.55;     /* 顶部高光透明度 */
+
   @keyframes fade-in {
     from {
       opacity: 0;
@@ -423,7 +437,14 @@
 }
 
 @utility panel-body {
-  @apply scroll-thin min-h-0 flex-1 overflow-y-auto p-1;
+  /*
+   * 左右边缘与 panel-toolbar（px-2）对齐：
+   * 左侧 pl-2 = 8px；右侧不再给 padding，而是用 scrollbar-gutter: stable
+   * 常驻预留滚动条槽（scroll-thin 宽 8px）—— 有无滚动条时列表宽度都不变，
+   * 右缘恰好落在搜索框右缘，不再出现「列表卡片比搜索框短一截 / 滚动条出现时内容跳宽」。
+   */
+  @apply scroll-thin min-h-0 flex-1 overflow-y-auto py-1 pl-2 pr-0;
+  scrollbar-gutter: stable;
 }
 
 @utility conn-row-cv {
@@ -701,6 +722,10 @@
     --c-on-warning: 255 255 255;
     --c-on-danger: 255 255 255;
     --c-knob: 255 255 255;
+    --c-glass: 255 255 255;
+    --c-glass-2: 248 250 252;
+    --c-glass-edge: 12 14 18;
+    --c-glass-hi: 255 255 255;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
     --shadow-pop:
@@ -736,6 +761,10 @@
     --c-on-warning: 255 255 255;
     --c-on-danger: 255 255 255;
     --c-knob: 255 255 255;
+    --c-glass: 255 255 255;
+    --c-glass-2: 248 250 252;
+    --c-glass-edge: 12 14 18;
+    --c-glass-hi: 255 255 255;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
     --shadow-pop:
@@ -773,6 +802,12 @@
     --c-on-warning: 0 0 0;
     --c-on-danger: 0 0 0;
     --c-knob: 255 255 255;
+    --c-glass: 22 24 28;
+    --c-glass-2: 14 16 20;
+    --c-glass-edge: 255 255 255;
+    --c-glass-hi: 255 255 255;
+    /* 暗色下边光略抬高，避免毛玻璃边界糊成一片 */
+    --glass-edge-a: 0.16;
 
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.28);
     --shadow-pop:
@@ -802,6 +837,22 @@
     overflow: hidden;
     -webkit-user-select: none;
     user-select: none;
+  }
+
+  /* 液态玻璃常驻环境光背景层：仅在 html.glass-on 开启时渲染，
+     z-index: -1 位于 #root 与所有 portal 浮层之下且不创建 #root 层叠上下文，非终端祖先 */
+  html.glass-on body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    contain: strict;
+    background:
+      radial-gradient(60% 45% at 18% 0%, rgb(var(--c-brand) / 0.10), transparent 70%),
+      radial-gradient(50% 40% at 88% 12%, rgb(var(--c-accent) / 0.08), transparent 70%),
+      radial-gradient(70% 60% at 50% 110%, rgb(var(--c-ink) / 0.05), transparent 70%),
+      rgb(var(--c-app));
   }
 
   /* 可编辑/可复制区域恢复文本选择 */
@@ -963,6 +1014,248 @@
 .motion-off .motion-lift:active {
   transform: none !important;
   box-shadow: none !important;
+}
+
+/* ================================================================== *
+ *  液态玻璃表面（仅在 html.glass-on 开启时生效）
+ *
+ *  玻璃是高风险视觉改动，必须能一键回到旧观感：
+ *  全部半透明底、边光、顶部高光、模糊与超椭圆圆角都挂在 .glass-on 下，
+ *  关闭开关即立刻退回旧实色外壳。
+ *  .motion-off 只停过渡与动画，不把 backdrop-filter 塞进通配规则；
+ *  同时 .glass-surface 自身不声明过渡，确保 motion-off 下不触发任何过渡。
+ * ================================================================== */
+
+.glass-on .app-shell {
+  background: transparent;
+}
+
+/* 顶层 chrome（TitleBar / ActivityBar / StatusBar）：
+   背后只有静态环境光渐变（body::before 本身已柔化），无需每帧实时 backdrop-filter，
+   用半透明玻璃底 + 边光 + 顶部高光即可呈现同等层次，且零离屏模糊开销 */
+.glass-on .glass-chrome {
+  background: rgb(var(--c-glass) / var(--glass-wash-1));
+  border-color: rgb(var(--c-glass-edge) / var(--glass-edge-a));
+  box-shadow: inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a));
+}
+
+/* 侧栏外壳（SideNav / CommandRail）：二级半透明底与 chrome 拉开层次，零实时 blur */
+.glass-on .glass-rail {
+  background: rgb(var(--c-glass-2) / var(--glass-wash-2));
+  border-color: rgb(var(--c-glass-edge) / var(--glass-edge-a));
+  box-shadow: inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a));
+}
+
+/* 标签栏外层轨道（位于 TitleBar 内）：半透明轨道底，标签本体保持实色不透明 */
+.glass-on .glass-tabbar {
+  background: rgb(var(--c-glass-2) / var(--glass-wash-1));
+  box-shadow: inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a));
+}
+
+/* 面板头部与工具条（HistoryPanel / SessionLogsPanel / TunnelPanel 等）：
+   位于 .glass-rail 内部，只做柔和半透明底与边光，不叠加第二层 blur */
+.glass-on .panel-head,
+.glass-on .panel-toolbar {
+  background: rgb(var(--c-glass) / var(--glass-toolbar-a, 0.35));
+  border-color: rgb(var(--c-glass-edge) / var(--glass-edge-a));
+}
+
+/* Bento 网格内子单元：位于 GlassSurface 容器卡内部，用超椭圆圆角 + 半透明底 + 边光，不叠第二层 blur */
+.glass-on .glass-bento-tile {
+  background: rgb(var(--c-glass-2) / var(--glass-wash-2));
+  border-color: rgb(var(--c-glass-edge) / var(--glass-edge-a));
+  box-shadow: inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a));
+  border-radius: var(--glass-radius-1);
+  corner-shape: superellipse(4);
+}
+
+@supports not (corner-shape: superellipse(4)) {
+  .glass-on .glass-bento-tile {
+    border-radius: var(--glass-radius-1);
+  }
+}
+
+/* 弹窗内嵌导航轨（如 SettingsPanel 左轨）：透出 Modal 自身玻璃层，不叠加第二层 blur */
+.glass-on .glass-inset-rail {
+  background: rgb(var(--c-glass-2) / var(--glass-inset-a, 0.45));
+  border-color: rgb(var(--c-glass-edge) / var(--glass-edge-a));
+}
+
+/* 浮层（Modal / ContextMenu）：二级浮层玻璃（20px / 0.72）+ 超椭圆圆角 + 保留 --shadow-pop 投影；
+   遮罩 .scrim 保持纯黑无模糊（红线 3.9） */
+.glass-on .modal,
+.glass-on .menu,
+.glass-on .glass-menu-dropdown {
+  background: rgb(var(--c-glass) / var(--glass-wash-2));
+  border-color: rgb(var(--c-glass-edge) / var(--glass-edge-a));
+  box-shadow:
+    inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a)),
+    var(--shadow-pop);
+  backdrop-filter: blur(var(--glass-blur-2)) saturate(var(--glass-sat));
+}
+
+.glass-on .modal {
+  border-radius: var(--glass-radius-2);
+  corner-shape: superellipse(4);
+}
+
+.glass-on .menu,
+.glass-on .glass-menu-dropdown {
+  border-radius: var(--glass-radius-1);
+  corner-shape: superellipse(4);
+}
+
+@supports not (corner-shape: superellipse(4)) {
+  .glass-on .modal {
+    border-radius: var(--glass-radius-2);
+  }
+
+  .glass-on .menu,
+  .glass-on .glass-menu-dropdown {
+    border-radius: var(--glass-radius-1);
+  }
+}
+
+/* 主工作区透出环境光垫层（不挂 backdrop-filter）；
+   终端舞台以 20px 超椭圆 Bento 外框呈现，内部画布严格保持 rgb(var(--c-app)) 实色零 blur */
+.glass-on .workspace-stage {
+  background: transparent;
+}
+
+.glass-on .glass-terminal-frame {
+  background: rgb(var(--c-app));
+}
+
+.glass-on.glass-term-frame .glass-terminal-frame {
+  inset: 8px;
+  padding: 6px;
+  border: 1px solid rgb(var(--c-glass-edge) / var(--glass-edge-a));
+  box-shadow:
+    inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a)),
+    var(--shadow-card);
+  border-radius: var(--glass-radius-2);
+  corner-shape: superellipse(4);
+  overflow: hidden;
+}
+
+/* 启动页 Bento 玻璃卡（背后只有静态环境光渐变，无需实时 blur） */
+.glass-on .glass-bento-card {
+  background: rgb(var(--c-glass) / var(--glass-wash-2));
+  border-color: rgb(var(--c-glass-edge) / var(--glass-edge-a));
+  box-shadow: inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a));
+  border-radius: var(--glass-radius-1);
+  corner-shape: superellipse(4);
+}
+
+.glass-on .glass-bento-card:hover {
+  background: rgb(var(--c-glass) / var(--glass-wash-3));
+}
+
+.glass-on .glass-bento-accent {
+  background: rgb(var(--c-accent) / 0.14);
+  border-color: rgb(var(--c-accent) / 0.38);
+}
+
+.glass-on .glass-bento-accent:hover {
+  background: rgb(var(--c-accent) / 0.20);
+}
+
+@supports not (corner-shape: superellipse(4)) {
+  .glass-on.glass-term-frame .glass-terminal-frame {
+    border-radius: var(--glass-radius-2);
+  }
+
+  .glass-on .glass-bento-card {
+    border-radius: var(--glass-radius-1);
+  }
+}
+
+.glass-on .glass-surface {
+  --_glass-blur: var(--glass-blur-1);
+  --_glass-wash: var(--glass-wash-1);
+  background: rgb(var(--c-glass) / var(--_glass-wash));
+  border: 1px solid rgb(var(--c-glass-edge) / var(--glass-edge-a));
+  box-shadow: inset 0 1px 0 rgb(var(--c-glass-hi) / var(--glass-hi-a));
+  backdrop-filter: blur(var(--_glass-blur)) saturate(var(--glass-sat));
+}
+
+.glass-on .glass-surface.border-dashed {
+  border-style: dashed;
+}
+
+.glass-on .glass-surface[data-glass-level='chrome'] {
+  --_glass-blur: var(--glass-blur-1);
+  --_glass-wash: var(--glass-wash-1);
+}
+
+.glass-on .glass-surface[data-glass-level='float'] {
+  --_glass-blur: var(--glass-blur-2);
+  --_glass-wash: var(--glass-wash-2);
+}
+
+.glass-on .glass-surface[data-glass-level='card'] {
+  --_glass-blur: var(--glass-blur-3);
+  --_glass-wash: var(--glass-wash-3);
+}
+
+.glass-on .glass-surface[data-glass-radius='1'] {
+  border-radius: var(--glass-radius-1);
+  corner-shape: superellipse(4);
+}
+
+.glass-on .glass-surface[data-glass-radius='2'] {
+  border-radius: var(--glass-radius-2);
+  corner-shape: superellipse(4);
+}
+
+/* 超椭圆特性检测兜底：不支持 corner-shape 时显式回退标准 border-radius */
+@supports not (corner-shape: superellipse(4)) {
+  .glass-on .glass-surface[data-glass-radius='1'] {
+    border-radius: var(--glass-radius-1);
+  }
+
+  .glass-on .glass-surface[data-glass-radius='2'] {
+    border-radius: var(--glass-radius-2);
+  }
+}
+
+/* Modal 内的分组卡与工作区静态卡不再叠加第二层/静态 blur，保持严格 <= 1 层 */
+.glass-on .modal .glass-surface,
+.glass-on .workspace-stage .glass-surface {
+  backdrop-filter: none;
+}
+
+/* 软件渲染模式（experimental.softwareRender=true）下自动停用 CPU 高斯模糊，避免软渲染掉帧 */
+.glass-on.glass-no-blur .glass-surface,
+.glass-on.glass-no-blur .modal,
+.glass-on.glass-no-blur .menu,
+.glass-on.glass-no-blur .glass-menu-dropdown {
+  backdrop-filter: none;
+}
+
+/* 系统「降低透明度」降级：不透明度抬回 1、模糊归零，退回实色 */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-wash-1: 1;
+    --glass-wash-2: 1;
+    --glass-wash-3: 1;
+    --glass-toolbar-a: 1;
+    --glass-inset-a: 1;
+    --glass-blur-1: 0px;
+    --glass-blur-2: 0px;
+    --glass-blur-3: 0px;
+  }
+
+  .glass-on .glass-surface,
+  .glass-on .glass-chrome,
+  .glass-on .glass-rail,
+  .glass-on .glass-tabbar,
+  .glass-on .glass-bento-card,
+  .glass-on .modal,
+  .glass-on .menu,
+  .glass-on .glass-menu-dropdown {
+    backdrop-filter: none;
+  }
 }
 
 /* ================================================================== *

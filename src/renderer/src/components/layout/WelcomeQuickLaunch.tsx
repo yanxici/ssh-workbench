@@ -155,7 +155,11 @@ export function WelcomeQuickLaunch({
         </div>
 
         {/* Quick Connect: paste user@host / host:port / ssh command */}
-        <div className="mt-5 flex items-center gap-1.5 rounded-lg border border-edge bg-panel p-1.5 shadow-card">
+        <div
+          data-glass-level="float"
+          data-glass-radius="1"
+          className="glass-surface mt-5 flex items-center gap-1.5 rounded-lg border border-edge bg-panel p-1.5 shadow-card"
+        >
           <Terminal size={14} className="ml-1 shrink-0 text-ink-3" />
           <input
             value={quickInput}
@@ -187,7 +191,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={onNewConnection}
-            className="group flex flex-col items-start rounded-lg border border-accent/35 bg-accent/10 p-3 text-left transition-colors duration-fast hover:border-accent/60 hover:bg-accent/15"
+            className="glass-bento-card glass-bento-accent group flex flex-col items-start rounded-lg border border-accent/35 bg-accent/10 p-3 text-left transition-colors duration-fast hover:border-accent/60 hover:bg-accent/15"
           >
             <div className="flex w-full items-center justify-between gap-1">
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-on-accent">
@@ -206,7 +210,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={() => useSessionStore.getState().openLocal()}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
+            className="glass-bento-card group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
               <SquareTerminal size={14} />
@@ -221,7 +225,7 @@ export function WelcomeQuickLaunch({
             type="button"
             title={t('welcome.newSerial.hint')}
             onClick={() => openConnEditor(null, { kind: 'serial' })}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
+            className="glass-bento-card group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
               <Usb size={14} />
@@ -235,7 +239,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={openDiscovery}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
+            className="glass-bento-card group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
               <Radar size={14} />
@@ -249,7 +253,7 @@ export function WelcomeQuickLaunch({
           <button
             type="button"
             onClick={() => openCommandCenter('')}
-            className="group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
+            className="glass-bento-card group flex flex-col items-start rounded-lg border border-edge bg-panel p-3 text-left shadow-card transition-colors duration-fast hover:border-accent/40 hover:bg-raised"
           >
             <div className="flex w-full items-center justify-between gap-1">
               <span className="flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-app text-ink-2 group-hover:text-accent">
@@ -282,7 +286,11 @@ export function WelcomeQuickLaunch({
             </span>
           </div>
           {snapshots.length > 0 && (
-            <div className="mt-2 flex flex-col rounded-lg border border-edge bg-panel p-1.5 shadow-card">
+            <div
+              data-glass-level="card"
+              data-glass-radius="1"
+              className="glass-surface mt-2 flex flex-col rounded-lg border border-edge bg-panel p-1.5 shadow-card"
+            >
               {snapshots.map((snap) => (
                 <div
                   key={snap.id}

@@ -23,9 +23,9 @@ import { useI18n } from '@/i18n'
 export function LocalShellButton(): React.JSX.Element {
   const { t } = useI18n()
   const openLocal = useSessionStore((s) => s.openLocal)
-  const defaultShell = useSettingsStore((s) =>
-    normalizeDefaultShell(s.settings.terminal.defaultShell)
-  )
+  const terminal = useSettingsStore((s) => s.settings.terminal)
+  const defaultShell = normalizeDefaultShell(terminal.defaultShell)
+  const showPicker = terminal.showShellPicker !== false
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const [shells, setShells] = useState<LocalShellInfo[]>([])
   const [loading, setLoading] = useState(false)
@@ -35,8 +35,10 @@ export function LocalShellButton(): React.JSX.Element {
    * 点击下拉按钮时才去拉列表（避免每次渲染都调 IPC）。
    * 拉到空列表时仍显示下拉：用户可以看到「暂无可用 Shell」提示，
    * 而不是按钮点了没反应。
+   * showPicker 关闭时关闭下拉并阻止打开。
    */
   const toggleDropdown = (): void => {
+    if (!showPicker) return
     if (!dropdownOpen && shells.length === 0) {
       setLoading(true)
       void call(window.api.session.listLocalShells(), {
@@ -48,6 +50,13 @@ export function LocalShellButton(): React.JSX.Element {
     }
     setDropdownOpen((prev) => !prev)
   }
+
+  /*
+   * showPicker 关闭时立刻关闭下拉
+   */
+  useEffect(() => {
+    if (!showPicker && dropdownOpen) setDropdownOpen(false)
+  }, [showPicker, dropdownOpen])
 
   /*
    * settingsStore.update 失败时只是不更新 store、不抛也不提示，
@@ -107,7 +116,10 @@ export function LocalShellButton(): React.JSX.Element {
   return (
     <div ref={dropRef} className="no-drag relative flex shrink-0 items-center gap-px self-center">
       <button
-        className="titlebar-btn h-6 rounded-r-none px-1.5"
+        className={cn(
+          'titlebar-btn h-6 px-1.5',
+          showPicker ? 'rounded-r-none' : 'rounded-md'
+        )}
         title={t('term.local.openDefault')}
         onClick={() => {
           void openLocal()
@@ -116,16 +128,18 @@ export function LocalShellButton(): React.JSX.Element {
         <Terminal size={14} />
       </button>
 
-      <button
-        className="titlebar-btn h-6 w-5 rounded-l-none border-l border-edge/50 px-0"
-        title={t('term.local.selectShell')}
-        onClick={toggleDropdown}
-      >
-        <ChevronDown size={11} />
-      </button>
+      {showPicker && (
+        <button
+          className="titlebar-btn h-6 w-5 rounded-l-none border-l border-edge/50 px-0"
+          title={t('term.local.selectShell')}
+          onClick={toggleDropdown}
+        >
+          <ChevronDown size={11} />
+        </button>
+      )}
 
-      {dropdownOpen && (
-        <div className="absolute left-0 top-[calc(100%+4px)] z-(--z-menu) min-w-[220px] animate-pop-in rounded-lg border border-edge bg-panel shadow-pop">
+      {showPicker && dropdownOpen && (
+        <div className="absolute left-0 top-[calc(100%+4px)] z-(--z-menu) min-w-[220px] animate-pop-in rounded-lg border border-edge bg-panel shadow-pop glass-menu-dropdown">
           {loading ? (
             <div className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-ink-3">
               <Loader2 size={12} className="animate-spin" />

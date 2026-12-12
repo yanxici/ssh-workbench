@@ -36,7 +36,7 @@ export function CommandRail({
     <section
       aria-label={t('common.activity.commandRail')}
       style={{ width }}
-      className="flex min-w-0 shrink-0 flex-col overflow-hidden border-l border-edge bg-panel"
+      className="glass-rail flex min-w-0 shrink-0 flex-col overflow-hidden border-l border-edge bg-panel"
     >
       {/*
         * 复用 CommandPanel 本体，只把「折叠」按钮接到命令栏的开合上 ——

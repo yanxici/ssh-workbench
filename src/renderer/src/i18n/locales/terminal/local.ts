@@ -29,7 +29,9 @@ export const zhTerminalLocal = {
   'term.local.prefs.cwdBrowse': '浏览选择目录',
   'term.local.prefs.cwdBrowseFailed': '无法打开目录选择对话框',
   'term.local.prefs.cwdOpen': '在资源管理器中打开',
-  'term.local.prefs.cwdClear': '清除'
+  'term.local.prefs.cwdClear': '清除',
+  'term.local.prefs.showShellPicker': '标题栏显示「选择 Shell」下拉按钮',
+  'term.local.prefs.showShellPickerHint': '关闭后仅显示快速启动按钮，Shell 类型在设置中选择'
 } as const
 
 export const enTerminalLocal: Record<keyof typeof zhTerminalLocal, string> = {
@@ -61,5 +63,7 @@ export const enTerminalLocal: Record<keyof typeof zhTerminalLocal, string> = {
   'term.local.prefs.cwdBrowse': 'Browse folder',
   'term.local.prefs.cwdBrowseFailed': 'Failed to open folder picker',
   'term.local.prefs.cwdOpen': 'Open in file explorer',
-  'term.local.prefs.cwdClear': 'Clear'
+  'term.local.prefs.cwdClear': 'Clear',
+  'term.local.prefs.showShellPicker': 'Show shell picker dropdown in title bar',
+  'term.local.prefs.showShellPickerHint': 'When off, only the quick launch button is shown; shell type is selected in settings'
 }

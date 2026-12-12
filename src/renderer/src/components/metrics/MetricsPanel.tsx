@@ -4,7 +4,7 @@ import type { MetricsSample } from '@shared/types'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useOverlayEscape } from '@/lib/overlayKeys'
-import { EmptyState, StatusDot, STATUS_TONE } from '@/components/ui'
+import { EmptyState, GlassSurface, StatusDot, STATUS_TONE } from '@/components/ui'
 import { useMetricsStore, type SessionSeries } from '@/stores/metricsStore'
 import { useSessionStore, useSshSessions } from '@/stores/sessionStore'
 
@@ -25,7 +25,7 @@ export function MetricsPanel(): React.JSX.Element | null {
 
   return (
     <div className="panel-shell fixed inset-x-0 z-(--z-panel) flex flex-col bg-app">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-edge bg-panel px-3">
+      <div className="glass-chrome flex h-9 shrink-0 items-center gap-2 border-b border-edge bg-panel px-3">
         <Gauge size={14} className="text-accent" />
         <span className="text-xs font-semibold">{t('panel.metrics.title')}</span>
         <span className="text-2xs text-ink-3">{t('panel.metrics.subtitle')}</span>
@@ -67,7 +67,7 @@ function MonitorTargets(): React.JSX.Element {
   const monitored = useMetricsStore((s) => s.monitored)
 
   return (
-    <div className="flex rail-w shrink-0 flex-col border-r border-edge bg-panel">
+    <div className="glass-rail flex rail-w shrink-0 flex-col border-r border-edge bg-panel">
       <div className="flex shrink-0 items-center gap-1.5 border-b border-edge-soft px-2.5 py-1.5">
         <span className="text-2xs font-semibold text-ink-2">{t('panel.metrics.targets')}</span>
         <span className="text-2xs text-ink-3">
@@ -169,7 +169,7 @@ function SessionCard({ series }: { series?: SessionSeries }): React.JSX.Element 
   const sessionGone = !session || session.status !== 'connected'
 
   return (
-    <div className="rounded-lg border border-edge-soft bg-panel">
+    <GlassSurface level="card" radius={2} className="rounded-lg border border-edge-soft bg-panel">
       <div className="flex items-center gap-2 border-b border-edge-soft px-3 py-2">
         <Wifi size={13} className={cn('shrink-0', sessionGone ? 'text-ink-3' : 'text-success')} />
         <span className="text-xs font-semibold text-ink">{title}</span>
@@ -255,7 +255,7 @@ function SessionCard({ series }: { series?: SessionSeries }): React.JSX.Element 
           hint={t('panel.metrics.loadavgHint')}
         />
       </div>
-    </div>
+    </GlassSurface>
   )
 }
 
@@ -322,7 +322,7 @@ function MetricTile({
   hint?: string
 }): React.JSX.Element {
   return (
-    <div className="rounded-md border border-edge-soft bg-app/40 px-2.5 py-2">
+    <div className="glass-bento-tile rounded-md border border-edge-soft bg-app/40 px-2.5 py-2">
       <div className="flex items-baseline gap-2">
         <span className="text-3xs tracking-wide text-ink-3">{label}</span>
       </div>
