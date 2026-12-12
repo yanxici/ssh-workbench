@@ -232,7 +232,24 @@ export function useTerminalMenu({ session, requestPaste, openSearch }: TerminalM
         })
       }
     },
-    { label: t('term.view.menu.clear'), onClick: () => terminalRegistry.get(sessionId)?.term.clear() }
+    { label: t('term.view.menu.clear'), onClick: () => terminalRegistry.get(sessionId)?.term.clear() },
+    {
+      label: t('term.view.menu.reset'),
+      onClick: () => {
+        const entry = terminalRegistry.get(sessionId)
+        // 本地 xterm 可能残留备用屏 / 滚动区 / 隐藏光标（远端程序被中断时没来得及复原）
+        entry?.term.reset()
+        /*
+         * 远端 TTY 卡在 -echo 时输入不回显、回车不换行，只能让远端自己复原。
+         * 先发 Ctrl+U 清掉看不见的半行输入，免得拼到 stty 前面。
+         * 只对 SSH 发：串口对端可能是 U-Boot / 非 POSIX 环境，本地终端可能是 cmd/pwsh。
+         */
+        if (isSshSession(session) && session.status === 'connected') {
+          void window.api.session.write(sessionId, '\x15stty sane\r')
+        }
+        entry?.term.focus()
+      }
+    }
   ]
 
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>): void => {

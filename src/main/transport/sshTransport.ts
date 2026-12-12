@@ -9,8 +9,29 @@
  * 解码固定 UTF-8：远端 locale 由 SSH 服务端决定，客户端没有可选项。
  */
 import { StringDecoder } from 'node:string_decoder'
-import type { Client, ClientChannel } from 'ssh2'
+import type { Client, ClientChannel, TerminalModes } from 'ssh2'
 import type { Transport, TransportEvents, TransportOpenOptions } from './types'
+
+/**
+ * 标准 POSIX 交互式 PTY 模式。
+ *
+ * ssh2 在未传 modes 时仅发送空的 TTY_OP_END，远端（尤其是嵌入式 Linux 的 Dropbear
+ * 或精简 OpenSSH）可能保留非标准 termios（如 -echo / -onlcr），导致输入无回显或
+ * 回车不换行。显式声明核心回显、行规程与换行映射标志，避免依赖对端默认状态。
+ */
+export const DEFAULT_SSH_PTY_MODES: Readonly<TerminalModes> = {
+  ICRNL: 1,
+  ISIG: 1,
+  ICANON: 1,
+  ECHO: 1,
+  ECHOE: 1,
+  ECHOK: 1,
+  ECHOCTL: 1,
+  ECHOKE: 1,
+  IEXTEN: 1,
+  OPOST: 1,
+  ONLCR: 1
+}
 
 /** 取一个已建立连接的 ssh2 Client；由调用方（sessionManager）提供 */
 export type SshClientProvider = () => Promise<Client>
@@ -81,8 +102,14 @@ export class SshTransport implements Transport {
 
     const initial = this.takePendingSize() ?? opts
     const shell = await new Promise<ClientChannel>((resolve, reject) => {
-      client.shell({ term: this.term, cols: initial.cols, rows: initial.rows }, (err, channel) =>
-        err ? reject(err) : resolve(channel)
+      client.shell(
+        {
+          term: this.term,
+          cols: initial.cols,
+          rows: initial.rows,
+          modes: { ...DEFAULT_SSH_PTY_MODES }
+        },
+        (err, channel) => (err ? reject(err) : resolve(channel))
       )
     })
 
