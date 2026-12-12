@@ -5,6 +5,20 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.2] - 2026-12-12
+
+<!-- release-notes:start -->
+- **连嵌入式 Linux 不再容易出现「敲字看不见、回车不换行」。** 之前连部分开发板或精简 Linux 设备时，终端有时会像输密码一样敲字符不显示，按回车也一直在同一行重复打印提示符。现在建立 SSH 连接时会主动向远端协商标准的输入回显与换行模式，不再完全依赖设备自带的默认终端状态。
+- **终端右键菜单新增「重置终端」一键恢复。** 如果在远端运行交互式程序、输密码或传输文件时按 Ctrl+C 强行中断，把终端画面、光标或远端回显弄乱了，以前只能盲打恢复命令或者干脆重连；现在直接在终端里右键点一下「重置终端」，就会自动清理残留画面并帮 SSH 会话恢复正常的回显与换行，点完就能继续输入。
+- **发版与自动校验更稳更快。** 优化了自动构建流水线的缓存复用与串口校验启动方式，减少打包等待时间和偶发误报。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **SSH 建连显式协商标准 POSIX PTY 模式**：`src/main/transport/sshTransport.ts` 新增 `DEFAULT_SSH_PTY_MODES`（显式开启 `ICRNL`、`ISIG`、`ICANON`、`ECHO`、`ECHOE`、`ECHOK`、`ECHOCTL`、`ECHOKE`、`IEXTEN`、`OPOST`、`ONLCR`），在 `client.shell()` 中下发，避免 `ssh2` 默认只发 `TTY_OP_END` 导致嵌入式 Dropbear / 精简 OpenSSH 保留 `-echo` / `-onlcr`；新增 `tests/unit/sshTransport.test.ts` 覆盖协商参数断言。
+- **终端右键「重置终端」入口**：`src/renderer/src/components/terminal/terminalView/useTerminalMenu.tsx` 在「清屏」下方新增 `term.view.menu.reset` 菜单项，点击后调用 `term.reset()` 清理本地 xterm 残留状态（备用屏 / 滚动区 / 隐藏光标），已连接 SSH 会话自动发送 `\x15stty sane\r`（先以 Ctrl+U 清空不可见行缓存再恢复远端 TTY）并归还焦点；`src/renderer/src/i18n/locales/terminal.ts` 补齐中英文词典。
+- **发版与串口校验流水线优化**：优化 `.github/workflows/release.yml` 缓存命中、去重校验与打包耗时，并修复串口校验在 `pwsh` 下异步启动 Electron 的误报问题。
+
 ## [2.9.1] - 2026-12-11
 
 <!-- release-notes:start -->
