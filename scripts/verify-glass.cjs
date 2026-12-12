@@ -115,7 +115,7 @@ async function main() {
   check('settingsStore 实现 applyGlass 并挂 html.glass-on', store.includes("classList.toggle('glass-on'") && (store.match(/applyGlass\(/g) || []).length >= 3)
   check('设置页 ExperimentalSection 暴露 glass 开关', expSection.includes('settings.experimental?.glass === true'))
   check('CSS 含 prefers-reduced-transparency 降级规则', css.includes('prefers-reduced-transparency: reduce'))
-  check('CSS 含 @supports not (corner-shape: superellipse(4)) 兜底', css.includes('@supports not (corner-shape: superellipse(4))'))
+  check('CSS 含 @supports not (corner-shape: superellipse(2)) 兜底', css.includes('@supports not (corner-shape: superellipse(2))'))
 
   if (!SHARED_PORT) {
     try { fs.rmSync(USERDATA, { recursive: true, force: true }) } catch {}
