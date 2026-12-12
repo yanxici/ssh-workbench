@@ -60,6 +60,27 @@ export function ExperimentalSection(): React.JSX.Element {
           onChange={(on) => void update({ experimental: { ...settings.experimental, motion: on } })}
         />
       </Row>
+      <Row label={t('settings.ext.exp.glass')} hint={t('settings.ext.exp.glassHint')}>
+        <Toggle
+          checked={settings.experimental?.glass === true}
+          onChange={(on) => void update({ experimental: { ...settings.experimental, glass: on } })}
+        />
+      </Row>
+      {settings.experimental?.glass === true && (
+        <Row
+          label={t('settings.ext.exp.glassTerminalFrame')}
+          hint={t('settings.ext.exp.glassTerminalFrameHint')}
+        >
+          <Toggle
+            checked={settings.experimental?.glassTerminalFrame !== false}
+            onChange={(on) =>
+              void update({
+                experimental: { ...settings.experimental, glassTerminalFrame: on }
+              })
+            }
+          />
+        </Row>
+      )}
       <Row label={t('settings.ext.exp.renderer')} hint={t('settings.ext.exp.rendererHint')}>
         <Segmented<TerminalRenderer>
           value={settings.experimental?.terminalRenderer ?? 'dom'}

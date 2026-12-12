@@ -84,6 +84,12 @@ export const zhSettingsExtBehavior = {
   'settings.ext.exp.motion': '界面动效',
   'settings.ext.exp.motionHint':
     '卡片悬停抬升、按钮按下回弹、折叠箭头旋转。关闭后过渡与动画立即停用；系统开启「减少动态效果」时同样会关闭',
+  'settings.ext.exp.glass': '液态玻璃外壳',
+  'settings.ext.exp.glassHint':
+    '为外壳 chrome、卡片与浮层启用半透明毛玻璃与超椭圆圆角（终端与编辑器始终保持实色）；关闭即一键回到旧观感',
+  'settings.ext.exp.glassTerminalFrame': '终端 Bento 浮框',
+  'settings.ext.exp.glassTerminalFrameHint':
+    '开启液态玻璃时，给终端舞台留出柔和边距与超椭圆圆角边框（画布内仍保持实色无模糊）；关闭后终端恢复贴边满屏',
   'settings.ext.exp.renderer': '终端渲染后端',
   'settings.ext.exp.rendererHint':
     'DOM 为默认（字形与旧版一致）。WebGL / 自动更省 CPU，挂载前会自检字形并在不成立时回落 DOM；在 DOM 与 WebGL/自动之间切换需重启应用以启停 GPU 硬件加速',
@@ -182,6 +188,12 @@ export const enSettingsExtBehavior: Record<keyof typeof zhSettingsExtBehavior, s
   'settings.ext.exp.motion': 'UI motion',
   'settings.ext.exp.motionHint':
     'Card lift, button press, chevron rotation. Disabled immediately when off or OS prefers-reduced-motion',
+  'settings.ext.exp.glass': 'Liquid Glass shell',
+  'settings.ext.exp.glassHint':
+    'Translucent glass and squircle corners for chrome, cards and overlays (terminal and editor always stay opaque); turn off to revert immediately',
+  'settings.ext.exp.glassTerminalFrame': 'Terminal Bento frame',
+  'settings.ext.exp.glassTerminalFrameHint':
+    'Frame the terminal stage with soft margin and squircle border when Liquid Glass is on (canvas stays opaque with zero blur); turn off for edge-to-edge terminal',
   'settings.ext.exp.renderer': 'Terminal renderer',
   'settings.ext.exp.rendererHint':
     'DOM is default. WebGL / Auto reduces CPU usage and falls back to DOM if glyph check fails; switching between DOM and WebGL/Auto requires a restart to toggle GPU hardware acceleration',

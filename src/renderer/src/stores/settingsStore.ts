@@ -101,6 +101,22 @@ function applyMotion(enabled: boolean | undefined): void {
   document.documentElement.classList.toggle('motion-off', off)
 }
 
+/**
+ * 液态玻璃总开关 → html 上的 .glass-on，终端浮框开关 → .glass-term-frame，
+ * 软件渲染模式（无 GPU）→ .glass-no-blur 自动停用 CPU 高斯模糊避免卡顿。
+ * 玻璃是高风险视觉改动，必须能一键回到旧观感；关掉即撤掉类退回实色外壳。
+ */
+function applyGlass(
+  enabled: boolean | undefined,
+  terminalFrame: boolean | undefined,
+  softwareRender: boolean | undefined
+): void {
+  const on = enabled === true
+  document.documentElement.classList.toggle('glass-on', on)
+  document.documentElement.classList.toggle('glass-term-frame', on && terminalFrame !== false)
+  document.documentElement.classList.toggle('glass-no-blur', on && softwareRender === true)
+}
+
 let mediaBound = false
 
 interface SettingsState {
@@ -121,6 +137,11 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
     set({ settings, loaded: true })
     applyTheme(settings.theme, settings.colorTheme)
     applyMotion(settings.experimental?.motion)
+    applyGlass(
+      settings.experimental?.glass,
+      settings.experimental?.glassTerminalFrame,
+      settings.experimental?.softwareRender
+    )
     /*
      * 高亮规则在这里落地，而不是等到终端创建时再读：
      * 设置是全局的，规则变化必须对**已存在的**终端也立刻生效 ——
@@ -154,6 +175,11 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
       set({ settings: next })
       applyTheme(next.theme, next.colorTheme)
       applyMotion(next.experimental?.motion)
+      applyGlass(
+        next.experimental?.glass,
+        next.experimental?.glassTerminalFrame,
+        next.experimental?.softwareRender
+      )
       applyHighlightPrefs(next.outputHighlight)
       repaintAllTerminals()
     }

@@ -41,6 +41,8 @@ export interface TerminalPrefs {
    * 留空则走系统家目录（os.homedir()）。
    */
   defaultCwd?: string
+  /** 是否在标题栏显示「选择 Shell」下拉按钮（缺省视为开） */
+  showShellPicker?: boolean
 }
 
 /**
@@ -230,6 +232,19 @@ export interface ExperimentalFlags {
    *   系统级 prefers-reduced-motion 由渲染层折算成同一个开关，不另设 flag。
    */
   motion?: boolean
+  /**
+   * 液态玻璃外壳总开关（默认关闭）。
+   *
+   * 玻璃是高风险视觉改动，必须能一键回到旧观感：
+   * 开启时往 html 挂 `.glass-on`，全部玻璃样式收敛在 `.glass-on` 之下；
+   * 关闭即回到当前纯色实底观感，不留任何模糊残留。
+   */
+  glass?: boolean
+  /**
+   * 终端 Bento 超椭圆浮框（仅在 glass 开启时生效，缺省视为开）。
+   * 关闭后终端恢复贴边满屏，四周顶栏/侧栏/浮层仍保持液态玻璃。
+   */
+  glassTerminalFrame?: boolean
   /**
    * 强制软件渲染（关闭 GPU 加速）。
    *
