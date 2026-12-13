@@ -4,6 +4,7 @@ import { tNow } from '@/i18n/core'
 import { remoteDirname } from '@/lib/utils'
 import { invalidateDir } from '@/lib/dirCache'
 import { useToastStore } from '../toastStore'
+import { readEditorDraft, markEditorDraftSaved } from './draftRegistry'
 import { busyPathKey, fileTabKey } from './constants'
 import type { SftpState } from './types'
 
@@ -22,6 +23,7 @@ export type SftpEditorSaveSlice = Pick<
   | 'confirmPendingEditorOpen'
   | 'cancelPendingEditorOpen'
   | 'saveEditor'
+  | 'saveAllEditors'
   | 'resolveEditorConflict'
 >
 
@@ -63,13 +65,41 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
   confirmPendingEditorOpen: async (expected) => {
     const pending = get().pendingEditorOpen
     if (!pending || pending !== expected) return
+    const prev = get().editing
     /*
      * 只清挂起请求，不预清 editorDirty：新文件读失败时旧文档还留在编辑器里，
-     * 提前清掉会让用户以为修改已经没了。force=true 会绕过脏检查，读成功后
-     * openEditor 自己会把脏标记归零。
+     * 提前清掉会让用户以为修改已经没了。force=true 会绕过脏检查；
+     * 新文件确实切成功后，再把用户明确要求放弃的旧脏文档从标签中移除。
      */
     set({ pendingEditorOpen: null })
     await get().openEditor(pending.sessionId, pending.path, true)
+    const targetKey = fileTabKey(pending.sessionId, pending.path)
+    if (
+      prev &&
+      (prev.sessionId !== pending.sessionId || prev.path !== pending.path) &&
+      get().activeEditorKey === targetKey
+    ) {
+      const prevKey = fileTabKey(prev.sessionId, prev.path)
+      const latestPrev = get().editorsByKey[prevKey]
+      if (latestPrev && latestPrev.rev === prev.rev) {
+        if (latestPrev.streamId) {
+          void call(window.api.sftp.cancelReadText(latestPrev.streamId), { silent: true })
+        }
+        if (typeof window !== 'undefined' && typeof window.api?.editor?.evict === 'function') {
+          void call(window.api.editor.evict(prevKey), { silent: true })
+        }
+        set((s) => {
+          const cur = s.editorsByKey[prevKey]
+          if (!cur || cur.rev !== prev.rev) return s
+          const nextByKey = { ...s.editorsByKey }
+          delete nextByKey[prevKey]
+          const nextTabs = s.editorTabs.filter(
+            (t) => !(t.sessionId === prev.sessionId && t.path === prev.path)
+          )
+          return { editorsByKey: nextByKey, editorTabs: nextTabs }
+        })
+      }
+    }
   },
 
   cancelPendingEditorOpen: () => set({ pendingEditorOpen: null }),
@@ -139,14 +169,17 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
     useToastStore.getState().push({
       kind: 'success',
       title: tNow('files.ui.toast.savedRemote'),
-      detail: tNow('files.ui.toast.savedBackup', { path: editing.path })
+      detail: editing.path
     })
-    if (savedStat && ownsDocument()) {
+    if (ownsDocument()) {
       set((s) => {
         // 以 store 里的最新文档为底，不用开头抓的快照，否则会抹掉保存期间的 dirty 变化
         const latest = s.editorsByKey[editorKey]
         if (!latest || latest.rev !== editing.rev) return s
-        const updated = { ...latest, size: savedStat.size, mtime: savedStat.mtime }
+        // 保存成功后即使 stat 失败也要同步更新基线内容，防止切换重开时回显旧内容
+        const updated = savedStat
+          ? { ...latest, content, size: savedStat.size, mtime: savedStat.mtime }
+          : { ...latest, content }
         return { editorsByKey: { ...s.editorsByKey, [editorKey]: updated } }
       })
     }
@@ -158,7 +191,93 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
     invalidateDir(sessionId, remoteDirname(editing.path))
     get().bumpTree()
     void get().refreshRemote()
+    // 「保存并关闭」期间若有新编辑，返回 false 阻止旧回包关闭文档或清掉新草稿的脏标记
+    if (opts?.close && get().editorEditSeq !== editSeq) return false
     return ownsDocument()
+  },
+
+  saveAllEditors: async () => {
+    const state = get()
+    const seen = new Set<string>()
+    const keys: string[] = []
+    for (const tab of state.editorTabs) {
+      const k = fileTabKey(tab.sessionId, tab.path)
+      if (!seen.has(k)) {
+        seen.add(k)
+        keys.push(k)
+      }
+    }
+    for (const k of Object.keys(state.editorsByKey)) {
+      if (!seen.has(k)) {
+        seen.add(k)
+        keys.push(k)
+      }
+    }
+
+    let allSaved = true
+    let savedAny = false
+    for (const key of keys) {
+      const doc = get().editorsByKey[key]
+      if (!doc || !doc.dirty) continue
+      if (doc.loading) {
+        allSaved = false
+        continue
+      }
+      // 优先从实时读取表拿后台标签的最新文本，读不到就回退 store 里的 content
+      const content = readEditorDraft(key, doc.rev) ?? doc.content
+      const prevWrite = pendingEditorWrites.get(busyPathKey(doc.sessionId, doc.path))
+      if (prevWrite) await prevWrite
+      // 冲突检查：只有文件首次读时带 mtime 的才需要比对
+      if (doc.mtime !== undefined) {
+        const remoteStat = await call(window.api.sftp.stat(doc.sessionId, doc.path), {
+          silent: true
+        })
+        if (!remoteStat) {
+          allSaved = false
+          continue
+        }
+        if (remoteStat.mtime !== doc.mtime || remoteStat.size !== doc.size) {
+          allSaved = false
+          continue
+        }
+      }
+      const writing = call(
+        window.api.sftp.writeText(doc.sessionId, doc.path, content, doc.encoding),
+        { silent: true }
+      )
+      pendingEditorWrites.set(busyPathKey(doc.sessionId, doc.path), writing)
+      try {
+        const written = await writing
+        if (written === null) {
+          allSaved = false
+          continue
+        }
+      } finally {
+        pendingEditorWrites.delete(busyPathKey(doc.sessionId, doc.path))
+      }
+      savedAny = true
+      const savedStat = await call(window.api.sftp.stat(doc.sessionId, doc.path), { silent: true })
+      const liveAfter = readEditorDraft(key, doc.rev)
+      const editedDuringSave = liveAfter !== null && liveAfter !== content
+      if (editedDuringSave) allSaved = false
+      set((s) => {
+        const latest = s.editorsByKey[key]
+        if (!latest || latest.rev !== doc.rev) return s
+        const nextDirty = editedDuringSave
+        const updated = savedStat
+          ? { ...latest, content, size: savedStat.size, mtime: savedStat.mtime, dirty: nextDirty }
+          : { ...latest, content, dirty: nextDirty }
+        return { editorsByKey: { ...s.editorsByKey, [key]: updated } }
+      })
+      // 对齐常挂实例的保存点：写入成功且实例文本与写入内容一致时清掉脏标记
+      markEditorDraftSaved(key, doc.rev, content)
+      invalidateDir(doc.sessionId, remoteDirname(doc.path))
+    }
+    if (savedAny) {
+      get().bumpTree()
+      void get().refreshRemote()
+    }
+    return allSaved
   },
 
   resolveEditorConflict: async (mode, expected) => {

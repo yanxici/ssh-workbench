@@ -177,22 +177,28 @@ export const useTransferStore = create<TransferState>()((set, get) => ({
     }
     if (record.direction === 'upload') {
       /*
-       * 目录上传时记录里的 remotePath 是「目标目录/本地目录名」，所以
-       * 父目录 + keepRoot=true 才能原样重放。用路径尾段是否同名来判断是不是
-       * 目录上传：单文件上传的 remotePath 尾段同样等于文件名，但那时
-       * keepRoot 没有意义（单文件不走目录分支），传 true 也无副作用。
-       * 反过来说，若漏掉这个判断，重传一个目录就会把内容摊平到父目录里。
+       * 优先复用落盘的原始上传参数（remoteDir + keepRoot）：
+       * 例如用户将本地 mydir/ 内容直接铺进 /target（keepRoot=false），重试时必须原样重放到 /target，
+       * 不能按路径尾段猜测成 /target/mydir。仅老记录缺少字段时回退到历史 sameTail 推断。
        */
-      const sameTail =
-        record.localPath.split(/[\\/]/).filter(Boolean).pop() ===
-        record.remotePath.split('/').filter(Boolean).pop()
-      await useSftpStore
-        .getState()
-        .uploadPaths(session.id, [record.localPath], remoteDirname(record.remotePath), sameTail)
+      const hasSavedOpts =
+        record.remoteDir !== undefined || typeof record.keepRoot === 'boolean'
+      const targetDir = hasSavedOpts
+        ? (record.remoteDir ?? remoteDirname(record.remotePath))
+        : remoteDirname(record.remotePath)
+      const keepRoot = hasSavedOpts
+        ? record.keepRoot === true
+        : record.localPath.split(/[\\/]/).filter(Boolean).pop() ===
+          record.remotePath.split('/').filter(Boolean).pop()
+      await useSftpStore.getState().uploadPaths(session.id, [record.localPath], targetDir, keepRoot)
     } else {
+      // 从传输记录手动重试下载时显式允许复用原落点的 .part 断点续传
       await useSftpStore
         .getState()
-        .downloadPaths(session.id, [record.remotePath], localDirname(record.localPath))
+        .downloadPaths(session.id, [record.remotePath], localDirname(record.localPath), {
+          resume: true,
+          resumeLocalPath: record.localPath
+        })
     }
     void get().load()
   },

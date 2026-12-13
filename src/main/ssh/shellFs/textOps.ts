@@ -1,21 +1,9 @@
 import type { Client } from 'ssh2'
 import type { RemoteText } from '@shared/types'
-import {
-  cleanupQuiet,
-  execChannel,
-  SMALL_OP_TIMEOUT_MS,
-  TRANSFER_TIMEOUT_MS
-} from './channelExec'
+import { checkSize } from '../fileIntegrity'
+import { execChannel, SMALL_OP_TIMEOUT_MS, TRANSFER_TIMEOUT_MS } from './channelExec'
+import { commitShellFile, shellSize } from './fileCommit'
 import { shQuote } from './pathSafety'
-
-const REMOTE_EXISTS_TIMEOUT_MS = 10_000
-
-async function remoteExists(client: Client, path: string): Promise<boolean> {
-  const r = await execChannel(client, '[ -e ' + shQuote(path) + ' ]', {
-    timeoutMs: REMOTE_EXISTS_TIMEOUT_MS
-  })
-  return r.code === 0
-}
 
 /**
  * 读远端文本：先取大小、再拉原始字节、最后交给调用方判定编码。
@@ -92,68 +80,20 @@ export async function shellReadRange(
   return res.stdout
 }
 
-/**
- * 写远端文本：存在则先备份，写入失败用备份回滚。
- *
- * 备份命令必须发生在写入命令之前（cp -f 失败就不许再 cat >），
- * 否则设备掉电 / 磁盘满时会把配置文件写成半截。
- */
+/** 保留原文件的权限和链接，正文失败时由独立备份回滚。 */
 export async function shellWriteText(client: Client, path: string, content: Buffer): Promise<void> {
-  const exists = await remoteExists(client, path)
-  const bak = path + '.swb-bak'
-
-  if (exists) {
-    const r = await execChannel(client, 'cp -f -- ' + shQuote(path) + ' ' + shQuote(bak), {
-      timeoutMs: SMALL_OP_TIMEOUT_MS
-    })
-    if (r.code !== 0) {
-      throw new Error('备份远端文件失败：' + (r.stderr || 'exit ' + String(r.code)))
-    }
-  }
-
-  const writeRes = await execChannel(client, 'cat > ' + shQuote(path), {
-    timeoutMs: TRANSFER_TIMEOUT_MS,
-    onStdin: (h) => {
-      /*
-       * 必须处理 write 的返回值。
-       *
-       * onStdin 是同步回调，拿不到 await；但把「写满就 end」交给通道缓冲，
-       * 32 MB 内容会在 ssh2 内部排成一条长队 —— 对端 cat 还没读完，
-       * 内存里的待发字节却已经全部堆起来了。这里在返回 false 时挂 drain 回调，
-       * 攒到通道真的消化完再 end，与上面 feed() 的写法一致。
-       */
-      const pump = (): void => {
-        try {
-          if (content.length === 0) {
-            h.end()
-            return
-          }
-          if (h.write(content)) {
-            h.end()
-            return
-          }
-          void h.waitDrain().then(pump, pump)
-        } catch {
-          /* 写失败交给 close 出来的退出码判定 */
-        }
+  await commitShellFile(client, path, async () => {
+    const result = await execChannel(client, 'cat > ' + shQuote(path), {
+      timeoutMs: TRANSFER_TIMEOUT_MS,
+      onStdin: (h) => {
+        // write 返回 false 也已经接收了整块数据，等待 drain 后只需结束输入。
+        if (!content.length || h.write(content)) h.end()
+        else void h.waitDrain().then(h.end, h.close)
       }
-      pump()
+    })
+    if (result.code !== 0) {
+      throw new Error('写入远端文件失败：' + (result.stderr || 'exit ' + String(result.code)))
     }
+    checkSize(await shellSize(client, path), content.length)
   })
-
-  if (writeRes.code !== 0) {
-    if (exists) {
-      await cleanupQuiet(client, 'cat ' + shQuote(bak) + ' > ' + shQuote(path))
-      /*
-       * 回滚成功就把备份删掉：path 已经恢复成原内容，
-       * 再留一份同尺寸的 .swb-bak 只是让远端磁盘长期多一份看不见的副本。
-       */
-      await cleanupQuiet(client, 'rm -f -- ' + shQuote(bak))
-    }
-    throw new Error('写入远端文件失败：' + (writeRes.stderr || 'exit ' + String(writeRes.code)))
-  }
-
-  if (exists) {
-    await cleanupQuiet(client, 'rm -f -- ' + shQuote(bak))
-  }
 }

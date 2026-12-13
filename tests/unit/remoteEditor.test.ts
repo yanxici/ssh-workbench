@@ -221,7 +221,8 @@ describe('remoteEditor', () => {
       const src = STORE_SRC
       const from = src.indexOf('openEditor: async')
       const body = src.slice(from, src.indexOf('closeEditor:', from))
-      expect(body).toMatch(/editorsByKey:\s*\{\s*\.\.\.s\.editorsByKey,\s*\[key\]:\s*newEditor\s*\}/)
+      expect(body).toMatch(/editorsByKey:\s*(?:\{\s*\.\.\.s\.editorsByKey,\s*\[key\]:\s*newEditor\s*\}|nextByKey)/)
+      expect(body).toMatch(/nextByKey\[key\]\s*=\s*newEditor|\[\s*key\s*\]:\s*newEditor/)
       expect(body).toMatch(/activeEditorKey:\s*key/)
       expect(body).toMatch(/open:\s*false/)
     })

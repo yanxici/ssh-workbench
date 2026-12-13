@@ -55,3 +55,17 @@ export interface TaskNotifyPayload {
   /** 这条不响（逐条覆盖，最终是否出声还看偏好里的 sound） */
   silent?: boolean
 }
+
+/** 主进程向渲染层发起关闭前检查时的载荷（用 token 防并发/过期回应误放行） */
+export interface WinCloseRequestEvent {
+  token: string
+}
+
+/** 渲染层对关闭请求的回应：allow 放行、pending 正在弹窗等待用户选择、cancel 取消关闭 */
+export type WinCloseReplyAction = 'allow' | 'cancel' | 'pending'
+
+/** 渲染层回应窗口关闭请求的入参 */
+export interface WinCloseReplyInput {
+  token: string
+  action: WinCloseReplyAction
+}

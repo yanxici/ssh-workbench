@@ -141,255 +141,10 @@ async function attach(port, want) {
   return { ws, send, evalJs, events, close: () => ws.close() }
 }
 
-/* ---------------- 页面侧 SDK ---------------- */
-const PAGE_SDK = `
-window.__e2e = {
-  props(n){ if(!n) return null; const k = Object.keys(n).find(x => x.startsWith('__reactProps$')); return k ? n[k] : null },
-  ev(){ return { preventDefault(){}, stopPropagation(){}, nativeEvent:{}, clientX:240, clientY:320, button:0, buttons:0, target:null } },
-  find(node, names){
-    let c = node, d = 0
-    while (c && d < 8) { const p = this.props(c); if (p) { for (const n of names) if (typeof p[n] === 'function') return p[n] } c = c.parentElement; d++ }
-    return null
-  },
-  rows(){ return Array.from(document.querySelectorAll('[data-file-path]')) },
-  row(name){ return this.rows().find(r => (r.textContent || '').includes(name)) || null },
-  dblclick(name){ const r = this.row(name); if(!r) return 'no-row'; const f = this.find(r, ['onDoubleClick','onDblClick']); if(!f) return 'no-handler'; f(this.ev()); return 'ok' },
-  ctx(name){ const r = this.row(name); if(!r) return 'no-row'; const f = this.find(r, ['onContextMenu']); if(!f) return 'no-handler'; f(this.ev()); return 'ok' },
-  ctxBlank(){
-    const cands = Array.from(document.querySelectorAll('.overflow-auto, .scroll-thin'))
-    for (const c of cands) { const p = this.props(c); if (p && typeof p.onContextMenu === 'function') { p.onContextMenu(this.ev()); return 'ok' } }
-    return 'no-blank-container'
-  },
-  menu(re){ const rx = new RegExp(re); const els = Array.from(document.querySelectorAll('body *')).filter(e => e.children.length <= 1 && (e.textContent||'').trim().length < 26 && rx.test((e.textContent||'').trim())); for (const el of els) { const f = this.find(el, ['onClick']); if (f) { f(this.ev()); return el.textContent.trim() } } return null },
-  pickDirInModal(name){ const m = document.querySelector('.modal'); if (!m) return 'no-modal'; const els = Array.from(m.querySelectorAll('*')).filter(e => e.children.length <= 1 && (e.textContent||'').trim() === name); for (const el of els) { const f = this.find(el, ['onClick']); if (f) { f(this.ev()); return 'ok' } } return 'no-item' },
-  modalDirValue(){ const i = document.querySelector('.modal input'); return i ? i.value : null },
-  modalTitleHas(s){ const m = document.querySelector('.modal'); return m && (m.textContent||'').includes(s) ? 'ok' : null },
-  btn(re){ const rx = new RegExp(re); const b = Array.from(document.querySelectorAll('button')).find(x => rx.test(x.getAttribute('title') || '')); if(!b) return false; b.click(); return true },
-  setValue(el, v){ const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const d = Object.getOwnPropertyDescriptor(proto, 'value').set; d.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) },
-  modalInput(){ return document.querySelector('.modal input') || null },
-  prompt(v){ const i = this.modalInput(); if(!i) return 'no-input'; this.setValue(i, v); const b = Array.from(document.querySelectorAll('.modal button')).find(x => x.textContent.trim() === '确定'); if(!b) return 'no-confirm'; b.click(); return 'ok' },
-  confirmDanger(){ const bs = Array.from(document.querySelectorAll('.modal button')); const b = bs.find(x => (x.className||'').includes('btn-danger')) || bs.find(x => x.textContent.trim() === '删除'); if(!b) return 'no-btn'; b.click(); return 'ok' },
-  editorRoot(){ return document.querySelector('[data-editor-pane]') },
-  editorContentEl(){ const r = this.editorRoot(); return r ? r.querySelector('.cm-content') : null },
-  editorLayout(){
-    const r = this.editorRoot();
-    if (!r) return null;
-    const scroller = r.querySelector('.cm-scroller');
-    const content = r.querySelector('.cm-content');
-    const gutter = r.querySelector('.cm-gutters');
-    return {
-      bodyH: scroller ? Math.round(scroller.getBoundingClientRect().height) : 0,
-      gutterH: gutter ? Math.round(gutter.getBoundingClientRect().height) : 0,
-      taH: content ? Math.round(content.getBoundingClientRect().height) : 0,
-      editorH: Math.round(r.getBoundingClientRect().height)
-    };
-  },
-  editorContent(){ const el = this.editorContentEl(); return el ? el.innerText : null },
-  editorFindOpen(){
-    const r = this.editorRoot();
-    if (!r) return 'no-editor';
-    const b = Array.from(r.querySelectorAll('button')).find(x => /查找|Find/.test(x.title));
-    if (!b) return 'no-button';
-    b.click();
-    return 'ok';
-  },
-  editorFind(q){
-    const r = this.editorRoot();
-    if (!r) return 'no-editor';
-    const i = r.querySelector('[data-editor-find-input]');
-    if (!i) return 'no-input';
-    this.setValue(i, q);
-    return 'ok';
-  },
-  editorFindStatus(){
-    const r = this.editorRoot();
-    const s = r ? r.querySelector('[data-editor-find-status]') : null;
-    return s ? (s.textContent || '').trim() : null;
-  },
-  editorFindNext(){
-    const r = this.editorRoot();
-    const b = r ? r.querySelector('[data-editor-find-next]') : null;
-    if (!b || b.disabled) return 'no-next';
-    b.click();
-    return 'ok';
-  },
-  editorCloseFind(){
-    const r = this.editorRoot();
-    if (!r) return 'no-editor';
-    const b = Array.from(r.querySelectorAll('button')).find(x => /关闭查找|Close find/.test(x.title));
-    if (!b) return 'no-button';
-    b.click();
-    return 'ok';
-  },
-  editorType(v){
-    const el = this.editorContentEl();
-    if (!el) return 'no-editor';
-    el.focus();
-    const sel = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    sel.removeAllRanges();
-    sel.addRange(range);
-    document.execCommand('insertText', false, v);
-    return 'ok';
-  },
-  editorSave(){
-    const r = this.editorRoot();
-    if (!r) return 'no-editor';
-    const b = Array.from(r.querySelectorAll('button')).find(x => /保存并关闭|保存到远端/.test(x.textContent));
-    if(!b) return 'no-save';
-    b.click();
-    return 'ok';
-  },
-  editorBytes(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-bytes') || 0) : null },
-  editorLines(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-lines') || 0) : null },
-  editorReadMs(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-read-ms') || 0) : null },
-  editorBuildMs(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-build-ms') || 0) : null },
-  editorLoading(){ const r = this.editorRoot(); return r ? r.getAttribute('data-editor-loading') : null },
-  editorReceived(){ const r = this.editorRoot(); return r ? Number(r.getAttribute('data-editor-received') || 0) : null },
-  editorActive(){ const r = this.editorRoot(); return r ? r.getAttribute('data-editor-active') : null },
-  editorDirty(){ const r = this.editorRoot(); return r ? r.getAttribute('data-editor-dirty') : null },
-  editorRenderedLines(){ return document.querySelectorAll('[data-editor-pane] .cm-line').length },
-  /* 精确测「点击到可编辑」：轮询会被 100ms 间隔吃掉，这里用 MutationObserver 等构建完成。 */
-  editorOpenTimed(name){
-    return new Promise((resolve) => {
-      const t0 = performance.now();
-      this.lastEditorOpenAt = t0;
-      let obs = null;
-      let timer = 0;
-      const finish = (value) => { if (obs) obs.disconnect(); clearTimeout(timer); resolve(value) };
-      const done = () => {
-        const r = this.editorRoot();
-        if (!r) return false;
-        const buildMs = Number(r.getAttribute('data-editor-build-ms') || 0);
-        const bytes = Number(r.getAttribute('data-editor-bytes') || 0);
-        if (buildMs <= 0 || bytes <= 0) return false;
-        finish({
-          ms: Math.round(performance.now() - t0),
-          bytes,
-          lines: Number(r.getAttribute('data-editor-lines') || 0),
-          readMs: Number(r.getAttribute('data-editor-read-ms') || 0),
-          buildMs,
-          rendered: document.querySelectorAll('[data-editor-pane] .cm-line').length
-        });
-        return true;
-      };
-      const row = this.row(name);
-      if (!row) return finish({ error: 'no-row' });
-      const handler = this.find(row, ['onDoubleClick','onDblClick']);
-      if (!handler) return finish({ error: 'no-handler' });
-      obs = new MutationObserver(() => { done() });
-      obs.observe(document.body, { childList: true, subtree: true, attributes: true });
-      timer = setTimeout(() => finish({ timeout: true, ms: Math.round(performance.now() - t0) }), 15000);
-      handler(this.ev());
-      done();
-    });
-  },
-  editorWaitLoaded(){
-    const t0 = this.lastEditorOpenAt || performance.now();
-    return new Promise((resolve) => {
-      let obs = null;
-      let timer = 0;
-      const finish = (value) => { if (obs) obs.disconnect(); clearTimeout(timer); resolve(value) };
-      const done = () => {
-        const r = this.editorRoot();
-        if (!r || r.getAttribute('data-editor-loading') !== '0') return false;
-        finish({
-          ms: Math.round(performance.now() - t0),
-          received: Number(r.getAttribute('data-editor-received') || 0),
-          size: Number(r.getAttribute('data-editor-bytes') || 0),
-          lines: Number(r.getAttribute('data-editor-lines') || 0),
-          streamReadMs: Number(r.getAttribute('data-editor-stream-read-ms') || 0),
-          streamAppendMs: Number(r.getAttribute('data-editor-stream-append-ms') || 0),
-          error: r.getAttribute('data-editor-load-error') === '1'
-        });
-        return true;
-      };
-      obs = new MutationObserver(() => { done() });
-      obs.observe(document.body, { childList: true, subtree: true, attributes: true });
-      timer = setTimeout(() => finish({ timeout: true, ms: Math.round(performance.now() - t0) }), 15000);
-      done();
-    });
-  },
-  editorInsertAtCursor(v){
-    const el = this.editorContentEl();
-    if (!el) return null;
-    el.focus();
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount === 0) {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(true);
-      sel.addRange(range);
-    }
-    const t0 = performance.now();
-    const ok = document.execCommand('insertText', false, v);
-    return { ok, ms: Math.round(performance.now() - t0) };
-  },
-  editorClickTab(){
-    const t = document.querySelector('[data-tab-id="__editor__"]');
-    if (!t) return 'no-tab';
-    t.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-    return 'ok';
-  },
-  terminalTabClick(){
-    const t = Array.from(document.querySelectorAll('[data-tab-id]')).find(
-      (x) => x.getAttribute('data-tab-id') !== '__editor__'
-    );
-    if (!t) return 'no-tab';
-    t.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-    return 'ok';
-  },
-  editorCloseTab(){
-    const t = document.querySelector('[data-tab-id="__editor__"]');
-    if (!t) return 'no-tab';
-    const b = t.querySelector('button');
-    if (!b) return 'no-btn';
-    b.click();
-    return 'ok';
-  },
-  editorConfirmCloseVisible(){ return !!document.querySelector('[data-editor-close-confirm]') },
-  editorDiscardClose(){
-    const b = document.querySelector('[data-editor-discard-close]');
-    if (!b) return 'no-btn';
-    b.click();
-    return 'ok';
-  },
-  terminalCount(){ return document.querySelectorAll('.xterm').length },
-  closeModal(){ const b = Array.from(document.querySelectorAll('.modal button')).find(x => /^(取消|关闭)$/.test(x.textContent.trim())); if(!b) return 'no-close'; b.click(); return 'ok' },
-  modalOpen(){ return !!document.querySelector('.modal') },
-  toastTexts(){ return Array.from(document.querySelectorAll('body *')).filter(e => e.children.length === 0 && e.closest('[data-toast], .toast')).map(e => e.textContent.trim()).slice(0, 6) },
-  currentDir(){
-    const els = Array.from(document.querySelectorAll('span[title]')).filter(e => (e.getAttribute('title') || '').startsWith('/'))
-    /* 侧栏底部那一行显示的是当前目录，取最后一个（面板顺序靠后） */
-    return els.length ? els[els.length - 1].getAttribute('title') : null
-  },
-  sidebarOpen(){ return Array.from(document.querySelectorAll('button')).some(b => /^上传文件/.test(b.getAttribute('title') || '')) },
-  openSidebar(){ if (this.sidebarOpen()) return 'already'; const b = Array.from(document.querySelectorAll('button')).find(x => x.getAttribute('title') === '文件'); if(!b) return 'no-btn'; b.click(); return 'clicked' },
-  sessionReady(){ return document.querySelectorAll('.xterm').length > 0 },
-  openSession(){ const r = document.querySelector('[data-conn-id]'); if(!r) return 'no-conn'; const f = this.find(r, ['onDoubleClick','onDblClick']); if(!f) return 'no-handler'; f(this.ev()); return 'ok' },
-  /* 刷新按钮的在途态可能只存在一两帧，用 MutationObserver 蹲它，别靠事后采样 */
-  watchRefresh(){
-    this.refreshSeen = { busy: false, disabled: false, spin: false }
-    const look = () => {
-      const b = Array.from(document.querySelectorAll('button')).find(x => (x.getAttribute('title') || '') === '正在刷新…')
-      if (!b) return
-      this.refreshSeen.busy = true
-      if (b.disabled) this.refreshSeen.disabled = true
-      if (b.querySelector('.animate-spin')) this.refreshSeen.spin = true
-    }
-    look()
-    this.refreshObs = new MutationObserver(look)
-    this.refreshObs.observe(document.body, { attributes: true, childList: true, subtree: true, attributeFilter: ['title', 'disabled', 'class'] })
-    return 'watching'
-  },
-  refreshBusy(){ return this.refreshSeen || null },
-  unwatchRefresh(){ if (this.refreshObs) { this.refreshObs.disconnect(); this.refreshObs = null } return 'stopped' },
-  zmodemAccept(){ const b = Array.from(document.querySelectorAll('.modal button.btn-primary')).find(x => (x.textContent || '').trim() === '接收'); if (!b) return 'no-btn'; b.click(); return 'ok' },
-  zmodemPanel(){ const els = Array.from(document.querySelectorAll('div')).filter(e => /(接收中|传输完成|传输失败|%$)/.test((e.textContent || '').trim()) && e.children.length <= 3); const t = els.length ? (els[els.length - 1].textContent || '').trim() : ''; return t.slice(0, 120) }
-}
-'sdk-ready'
-`
+const PAGE_SDK = require('../tests/unit/fixtures/sftp/pageSdk.cjs')
+const fileActions = require('../tests/unit/fixtures/sftp/fileActions.cjs')
+const largeTransfers = require('../tests/unit/fixtures/sftp/largeTransfers.cjs')
+const { backupPreserved } = require('./verify-files-refresh.cjs')
 
 /* ---------------- 主流程 ---------------- */
 async function main() {
@@ -614,451 +369,75 @@ async function main() {
     await sleep(1200)
   }
 
-  /* S3 新建目录（空白处右键 → 新建文件夹 → 输入 → 确定） */
-  const ctxBlank = await page.evalJs(`window.__e2e.ctxBlank()`)
-  await sleep(600)
-  const mk = await page.evalJs(`window.__e2e.menu('^新建文件夹$')`)
-  await sleep(500)
-  const mkPrompt = await page.evalJs(`window.__e2e.prompt('e2e')`)
-  const mkOk = await waitFor(() => remoteExists('/e2e'), 8000)
-  await refresh()
-  check('空白处右键 → 新建文件夹', ctxBlank === 'ok' && mk === '新建文件夹' && mkPrompt === 'ok' && mkOk, `ctx=${ctxBlank} menu=${mk} prompt=${mkPrompt}`)
-
-  /* S4 进入 /e2e */
-  const enter = await page.evalJs(`window.__e2e.dblclick('e2e')`)
-  const entered = await waitFor(async () => (await dirNow()) === '/e2e', 8000)
-  check('双击进入目录', enter === 'ok' && entered, `dir=${await dirNow()}`)
-
-  /* S5 上传单文件 */
-  await setDialog('files', [srcFile])
-  await page.evalJs(`window.__e2e.btn('^上传文件到')`)
-  await sleep(1200)
-  const upConfirm = await page.evalJs(`window.__e2e.menu('^选择文件并上传$') || 'no-confirm'`)
-  const upOk = await waitFor(() => remoteExists('/e2e/one.txt'), 20000)
-  const upMd5 = upOk && md5Local(path.join(LAB_ROOT, 'e2e', 'one.txt')) === md5Local(srcFile)
-  await refresh()
-  check('上传单文件（工具栏 → 目标目录 → 选文件）', upOk && upMd5, `confirm=${upConfirm} md5=${upMd5}`)
-
-  /* S6 上传文件夹（保留目录名） */
-  await setDialog('dirs', [srcFolder])
-  await page.evalJs(`window.__e2e.btn('^上传文件夹到')`)
-  /* 新行为：先弹「上传文件夹到远端目录」，确认落点后才选本地文件夹 */
-  const folderDlgTitle = await page.evalJs(`window.__e2e.modalTitleHas('上传文件夹到远端目录')`)
-  const folderConfirm = await page.evalJs(`window.__e2e.menu('^选择文件夹并上传$') || 'no-confirm'`)
-  const upDirOk = await waitFor(
-    () =>
-      remoteExists('/e2e/folderA/a.txt') &&
-      remoteExists('/e2e/folderA/nested/deep.bin') &&
-      remoteExists('/e2e/folderA/emptySub/emptyLeaf'),
-    30000
-  )
-  const srcTree = treeFiles(srcFolder)
-  const upTree = treeFiles(path.join(LAB_ROOT, 'e2e', 'folderA'))
-  const upDirSame = JSON.stringify(srcTree) === JSON.stringify(upTree)
-  const junctionLeaked = junctionMade && remoteExists('/e2e/folderA/junctionLoop')
-  await refresh()
-  check(
-    '上传文件夹（保留同名目录 + 空目录 + 跳过链接）',
-    upDirOk && upDirSame && folderDlgTitle === 'ok' && folderConfirm === '选择文件夹并上传' && !junctionLeaked,
-    `目标目录弹窗=${folderDlgTitle} confirm=${folderConfirm} 结构一致=${upDirSame} 空目录=${remoteExists('/e2e/folderA/emptySub/emptyLeaf')} 链接泄漏=${junctionLeaked}`
-  )
-
-  /* S6b 上传文件夹 → 自选下级目标目录（用户明确抱怨过的场景） */
-  fs.mkdirSync(path.join(LAB_ROOT, 'e2e', 'sub-target'), { recursive: true })
-  await refresh()
-  await setDialog('dirs', [srcFolderB])
-  await page.evalJs(`window.__e2e.btn('^上传文件夹到')`)
-  /* 目录列表是异步拉的，等它出现再点，避免测成「弹窗还没加载」 */
-  const subListed = await waitFor(
-    async () => (await page.evalJs(`window.__e2e.pickDirInModal('sub-target')`)) === 'ok',
-    10000,
-    300
-  )
-  const pickSub = subListed ? 'ok' : 'no-item'
-  await sleep(400)
-  const subDirValue = await page.evalJs(`window.__e2e.modalDirValue()`)
-  const subConfirm = await page.evalJs(`window.__e2e.menu('^选择文件夹并上传$') || 'no-confirm'`)
-  const subOk = await waitFor(
-    () => remoteExists('/e2e/sub-target/folderB/b.txt') && remoteExists('/e2e/sub-target/folderB/onlyEmpty/leaf'),
-    30000
-  )
-  const subTreeSame =
-    JSON.stringify(treeFiles(srcFolderB)) ===
-    JSON.stringify(treeFiles(path.join(LAB_ROOT, 'e2e', 'sub-target', 'folderB')))
-  await refresh()
-  check(
-    '上传文件夹到所选下级目录（弹窗内逐级选择）',
-    pickSub === 'ok' && String(subDirValue).endsWith('/sub-target') && subOk && subTreeSame,
-    `pick=${pickSub} 目录=${subDirValue} confirm=${subConfirm} 落盘=${subOk} 结构一致=${subTreeSame}`
-  )
-
-  /* S7 双击编辑远端文件并保存 */
-  const edOpen = await page.evalJs(`window.__e2e.dblclick('one.txt')`)
-  const edLoaded = await waitFor(async () => (await page.evalJs('window.__e2e.editorContent()')) !== null, 10000)
-  const edContent = await page.evalJs('window.__e2e.editorContent()')
-  /*
-   * CodeMirror 的 .cm-content 是逐行 DOM，innerText 不保证把文件末尾的
-   * 最后一个换行也回显出来；这里只比较可见文本，忽略末尾换行差异。
-   */
-  const normalizeEditorText = (v) => String(v ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '\n')
-  const edExpected = fs.readFileSync(srcFile, 'utf8')
-  const edSame = normalizeEditorText(edContent) === normalizeEditorText(edExpected)
-  const edLayoutShort = await page.evalJs('window.__e2e.editorLayout()')
-  const edPayload = 'e2e payload v2 (edited in UI)\n' + Array.from({ length: 60 }, (_, i) => `line ${i + 2}`).join('\n') + '\n'
-  const findOpen = await page.evalJs('window.__e2e.editorFindOpen()')
-  const findReady = await waitFor(
-    async () => (await page.evalJs('window.__e2e.editorFindStatus()')) !== null,
-    5000
-  )
-  const findTyped = await page.evalJs(`window.__e2e.editorFind('payload')`)
-  const findMatched = await waitFor(async () => {
-    const s = await page.evalJs('window.__e2e.editorFindStatus()')
-    return s && /(?:共\s*1\s*处|1\s+matches?|1\/1)/.test(s) && !/搜索中|Searching/.test(s) ? s : null
-  }, 10000)
-  const findNext = findMatched ? await page.evalJs('window.__e2e.editorFindNext()') : 'skip'
-  const findJumped = findNext === 'ok'
-    ? await waitFor(async () => (await page.evalJs('window.__e2e.editorFindStatus()')) === '1/1', 3000)
-    : false
-  const findStatus = findJumped ? await page.evalJs('window.__e2e.editorFindStatus()') : null
-  const findClosed = await page.evalJs('window.__e2e.editorCloseFind()')
-  await page.evalJs(`window.__e2e.editorType(${JSON.stringify(edPayload)})`)
-  await sleep(120)
-  const edLayoutLong = await page.evalJs('window.__e2e.editorLayout()')
-  const layoutOk = (l) =>
-    !!l && l.editorH >= 200 && l.bodyH >= 200 && l.taH > 0 && l.gutterH > 0
-  await page.evalJs(`window.__e2e.editorSave()`)
-  const edSaved = await waitFor(() => {
-    try {
-      return fs.readFileSync(path.join(LAB_ROOT, 'e2e', 'one.txt'), 'utf8').startsWith('e2e payload v2')
-    } catch {
-      return false
-    }
-  }, 15000)
-  const bakGone = await waitFor(() => !remoteExists('/e2e/one.txt.bak'), 8000)
-  check(
-    '双击打开远端文件 → 读到原文',
-    edOpen === 'ok' && edLoaded && edSame,
-    `同内容=${edSame} actual=${JSON.stringify(edContent)} expected=${JSON.stringify(edExpected)}`
-  )
-  check(
-    '编辑器查找可命中远端原文（20MB 走 Worker，短文件走同一套匹配）',
-    findOpen === 'ok' && findReady && findTyped === 'ok' && findMatched && findStatus === '1/1' && findClosed === 'ok',
-    `open=${findOpen} ready=${findReady} typed=${findTyped} matched=${findMatched} status=${findStatus} close=${findClosed}`
-  )
-  check(
-    '编辑器布局：短文件与长文件下 CodeMirror 均撑满编辑区并与行号栏等高',
-    layoutOk(edLayoutShort) && layoutOk(edLayoutLong),
-    `short=${JSON.stringify(edLayoutShort)} long=${JSON.stringify(edLayoutLong)}`
-  )
-  check('编辑器保存 → 远端更新 + 清理临时备份', edSaved && bakGone, `saved=${edSaved} bakGone=${bakGone}`)
-  /* S8 右键下载文件 */
-  fs.rmSync(DL_DIR, { recursive: true, force: true })
-  fs.mkdirSync(DL_DIR, { recursive: true })
-  await setDialog('dirs', [DL_DIR])
-  await page.evalJs(`window.__e2e.ctx('one.txt')`)
-  await sleep(700)
-  const dlItem = await page.evalJs(`window.__e2e.menu('^下载$')`)
-  const dlOk = await waitFor(() => fs.existsSync(path.join(DL_DIR, 'one.txt')), 20000)
-  const dlSame = dlOk && md5Local(path.join(DL_DIR, 'one.txt')) === md5Local(path.join(LAB_ROOT, 'e2e', 'one.txt'))
-  check('右键下载文件', dlItem === '下载' && dlOk && dlSame, `item=${dlItem} md5=${dlSame}`)
-
-  /* S9 右键下载目录 */
-  const dlFolderDir = path.join(DL_DIR, 'folder-out')
-  fs.mkdirSync(dlFolderDir, { recursive: true })
-  await setDialog('dirs', [dlFolderDir])
-  await page.evalJs(`window.__e2e.ctx('folderA')`)
-  await sleep(700)
-  const dlDirItem = await page.evalJs(`window.__e2e.menu('^下载此目录$')`)
-  const dlDirOk = await waitFor(
-    () => fs.existsSync(path.join(dlFolderDir, 'folderA', 'nested', 'deep.bin')),
-    30000
-  )
-  const dlDirSame = dlDirOk && JSON.stringify(treeFiles(path.join(dlFolderDir, 'folderA'))) === JSON.stringify(treeFiles(path.join(LAB_ROOT, 'e2e', 'folderA')))
-  check('右键下载目录（递归）', dlDirItem === '下载此目录' && dlDirOk && dlDirSame, `item=${dlDirItem} 结构一致=${dlDirSame}`)
-
-  /* S10 下载到默认「下载」文件夹 */
-  const beforeCalls = await dialogCalls()
-  await page.evalJs(`window.__e2e.ctx('folderA')`)
-  await sleep(700)
-  const dlDefItem = await page.evalJs(`window.__e2e.menu('^下载到')`)
-  const afterCalls = await dialogCalls()
-  check('下载到默认目录（不弹系统对话框）', dlDefItem !== null && afterCalls === beforeCalls, `item=${dlDefItem} 对话框调用 ${beforeCalls}→${afterCalls}`)
-
-  /* S11 重命名 */
-  await refresh()
-  await page.evalJs(`window.__e2e.ctx('one.txt')`)
-  await sleep(700)
-  const rnItem = await page.evalJs(`window.__e2e.menu('^重命名$')`)
-  await sleep(500)
-  const rnDone = await page.evalJs(`window.__e2e.prompt('two.txt')`)
-  const rnOk = await waitFor(() => remoteExists('/e2e/two.txt') && !remoteExists('/e2e/one.txt'), 10000)
-  await refresh()
-  check('右键重命名', rnItem === '重命名' && rnDone === 'ok' && rnOk, `item=${rnItem}`)
-
-  /* S12 删除 */
-  await page.evalJs(`window.__e2e.ctx('two.txt')`)
-  await sleep(700)
-  const delItem = await page.evalJs(`window.__e2e.menu('^(删除|删除目录)$')`)
-  await sleep(600)
-  const delConfirm = await page.evalJs('window.__e2e.confirmDanger()')
-  const delOk = await waitFor(() => !remoteExists('/e2e/two.txt'), 10000)
-  await refresh()
-  check('右键删除（含确认框）', delItem === '删除' && delConfirm === 'ok' && delOk, `item=${delItem}`)
-
-  /* S13 删除目录 */
-  await page.evalJs(`window.__e2e.ctx('folderA')`)
-  await sleep(700)
-  const delDirItem = await page.evalJs(`window.__e2e.menu('^删除目录$')`)
-  await sleep(600)
-  await page.evalJs('window.__e2e.confirmDanger()')
-  const delDirOk = await waitFor(() => !remoteExists('/e2e/folderA'), 15000)
-  await refresh()
-  check('右键删除目录（递归）', delDirItem === '删除目录' && delDirOk, `item=${delDirItem}`)
-
-  /* S14 刷新：远端新增文件后点刷新，必须真的重拉一次（而不是吃 30 秒目录缓存），
-     并且点击瞬间按钮要进入「正在刷新…」的在途态 —— 之前按钮既不发请求也没有任何反馈，
-     用户看到的就只是「按不下去」。 */
-  const probeFile = path.join(LAB_ROOT, 'e2e', 'fresh-probe.txt')
-  fs.writeFileSync(probeFile, 'fresh\n')
-  const probeBefore = await page.evalJs("!!window.__e2e.row('fresh-probe.txt')")
-  await page.evalJs('window.__e2e.watchRefresh()')
-  const refreshClicked = await page.evalJs("window.__e2e.btn('^刷新当前目录$')")
-  const probeUp = await waitFor(() => page.evalJs("!!window.__e2e.row('fresh-probe.txt')"), 15000, 200)
-  await sleep(400)
-  const refreshBusy = await page.evalJs('window.__e2e.refreshBusy()')
-  await page.evalJs('window.__e2e.unwatchRefresh()')
-  const rowCount = await rows()
-  check(
-    '刷新真的重拉目录（远端新文件立刻出现）',
-    refreshClicked === true && probeBefore === false && probeUp,
-    '点中=' + refreshClicked + ' 刷新前可见=' + probeBefore + ' 刷新后可见=' + probeUp + ' 行数=' + rowCount
-  )
-  check(
-    '刷新期间按钮进入在途态（disabled + 转圈）',
-    !!refreshBusy && refreshBusy.busy && refreshBusy.disabled && refreshBusy.spin,
-    JSON.stringify(refreshBusy)
-  )
-
-  /* S14b 20MB 真实日志：性能回归必须走完整 UI 链路（读盘 → IPC → CodeMirror），
-     不能只在渲染层里塞一个字符串自欺欺人。 */
-  if (process.env.E2E_EDITOR_20MB === '1') {
-    await refresh()
-    const bigRow = await waitFor(() => page.evalJs("!!window.__e2e.row('big.log')"), 15000)
-    const bigMetrics = await page.evalJs("window.__e2e.editorOpenTimed('big.log')")
-    const bigReady = !!bigMetrics && !bigMetrics.error && !bigMetrics.timeout
-    check(
-      '20MB 日志首屏可编辑（不等整份文件读完）',
-      bigRow && bigReady && bigMetrics.ms < 800 && bigMetrics.rendered > 0,
-      `首屏 ${bigMetrics.ms}ms = 首包 ${bigMetrics.readMs}ms + 构建 ${bigMetrics.buildMs}ms, ` +
-        `bytes=${bigMetrics.bytes} firstChunkLines=${bigMetrics.lines} rendered=${bigMetrics.rendered}`
-    )
-
-    const bigLoaded = await page.evalJs('window.__e2e.editorWaitLoaded()')
-    check(
-      '20MB 日志后台完整载入（字节数与行数对齐）',
-      bigLoaded && !bigLoaded.timeout && !bigLoaded.error &&
-        bigLoaded.received === bigLoaded.size &&
-        bigLoaded.lines === bigLogLines &&
-        bigLoaded.ms < 5000,
-      JSON.stringify(bigLoaded)
-    )
-
-    const bigFindOpen = await page.evalJs('window.__e2e.editorFindOpen()')
-    await waitFor(
+  const editFile = async () => {
+    /* S7 双击编辑远端文件并保存 */
+    const file = path.join(LAB_ROOT, 'e2e', 'one.txt')
+    const userBackup = Buffer.from('original user backup\n')
+    fs.writeFileSync(file + '.bak', userBackup)
+    const edOpen = await page.evalJs(`window.__e2e.dblclick('one.txt')`)
+    const edLoaded = await waitFor(async () => (await page.evalJs('window.__e2e.editorContent()')) !== null, 10000)
+    const edContent = await page.evalJs('window.__e2e.editorContent()')
+    /*
+     * CodeMirror 的 .cm-content 是逐行 DOM，innerText 不保证把文件末尾的
+     * 最后一个换行也回显出来；这里只比较可见文本，忽略末尾换行差异。
+     */
+    const normalizeEditorText = (v) => String(v ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '\n')
+    const edExpected = fs.readFileSync(srcFile, 'utf8')
+    const edSame = normalizeEditorText(edContent) === normalizeEditorText(edExpected)
+    const edLayoutShort = await page.evalJs('window.__e2e.editorLayout()')
+    const edPayload = 'e2e payload v2 (edited in UI)\n' + Array.from({ length: 60 }, (_, i) => `line ${i + 2}`).join('\n') + '\n'
+    const findOpen = await page.evalJs('window.__e2e.editorFindOpen()')
+    const findReady = await waitFor(
       async () => (await page.evalJs('window.__e2e.editorFindStatus()')) !== null,
       5000
     )
-    const bigFindStarted = Date.now()
-    const bigFindTyped = await page.evalJs(
-      `window.__e2e.editorFind(${JSON.stringify(bigLogNeedle)})`
-    )
-    const bigFindMatched = await waitFor(async () => {
+    const findTyped = await page.evalJs(`window.__e2e.editorFind('payload')`)
+    const findMatched = await waitFor(async () => {
       const s = await page.evalJs('window.__e2e.editorFindStatus()')
-      return s && /(?:共\s*1\s*处|1\s+matches?|1\/1)/.test(s) && !/搜索中|Searching/.test(s)
+      return s && /(?:共\s*1\s*处|1\s+matches?|1\/1)/.test(s) && !/搜索中|Searching/.test(s) ? s : null
     }, 10000)
-    const bigFindMs = Date.now() - bigFindStarted
-    if (bigFindMatched) await page.evalJs('window.__e2e.editorFindNext()')
-    const bigFindJumped = bigFindMatched
+    const findNext = findMatched ? await page.evalJs('window.__e2e.editorFindNext()') : 'skip'
+    const findJumped = findNext === 'ok'
       ? await waitFor(async () => (await page.evalJs('window.__e2e.editorFindStatus()')) === '1/1', 3000)
       : false
-    const bigFindStatus = bigFindJumped ? await page.evalJs('window.__e2e.editorFindStatus()') : null
-    const bigFindClosed = await page.evalJs('window.__e2e.editorCloseFind()')
+    const findStatus = findJumped ? await page.evalJs('window.__e2e.editorFindStatus()') : null
+    const findClosed = await page.evalJs('window.__e2e.editorCloseFind()')
+    await page.evalJs(`window.__e2e.editorType(${JSON.stringify(edPayload)})`)
+    await sleep(120)
+    const edLayoutLong = await page.evalJs('window.__e2e.editorLayout()')
+    const layoutOk = (l) =>
+      !!l && l.editorH >= 200 && l.bodyH >= 200 && l.taH > 0 && l.gutterH > 0
+    await page.evalJs(`window.__e2e.editorSave()`)
+    const edSaved = await waitFor(() => {
+      try {
+        return normalizeEditorText(fs.readFileSync(file, 'utf8')) === normalizeEditorText(edPayload)
+      } catch {
+        return false
+      }
+    }, 15000)
+    const intact = await waitFor(() => backupPreserved(file, userBackup), 8000)
     check(
-      '20MB 日志查找走 Worker（不阻塞输入，命中末尾行）',
-      bigFindOpen === 'ok' && bigFindTyped === 'ok' && bigFindMatched &&
-        bigFindStatus === '1/1' && bigFindClosed === 'ok' && bigFindMs < 2000,
-      `open=${bigFindOpen} ms=${bigFindMs} status=${bigFindStatus} close=${bigFindClosed}`
-    )
-
-    const away = await page.evalJs('window.__e2e.terminalTabClick()')
-    const hidden = await waitFor(
-      () => page.evalJs("window.__e2e.editorActive() === '0'"),
-      3000,
-      50
-    )
-    const xtermAway = await page.evalJs('window.__e2e.terminalCount()')
-    const back = await page.evalJs('window.__e2e.editorClickTab()')
-    const shown = await waitFor(
-      () => page.evalJs("window.__e2e.editorActive() === '1'"),
-      3000,
-      50
-    )
-    check(
-      '编辑器嵌入主工作区：切回终端不卸载 xterm，再切回文件标签仍可用',
-      away === 'ok' && hidden && xtermAway > 0 && back === 'ok' && shown,
-      `away=${away} hidden=${hidden} xterm=${xtermAway} back=${back} shown=${shown}`
-    )
-
-    const inserted = await page.evalJs("window.__e2e.editorInsertAtCursor('X')")
-    const dirty = await waitFor(
-      () => page.evalJs("window.__e2e.editorDirty() === '1'"),
-      3000,
-      50
+      '双击打开远端文件 → 读到原文',
+      edOpen === 'ok' && edLoaded && edSame,
+      `同内容=${edSame} actual=${JSON.stringify(edContent)} expected=${JSON.stringify(edExpected)}`
     )
     check(
-      '20MB 日志单字符输入进入脏状态（输入路径不遍历全文）',
-      inserted && inserted.ok && dirty,
-      JSON.stringify(inserted)
+      '编辑器查找可命中远端原文（20MB 走 Worker，短文件走同一套匹配）',
+      findOpen === 'ok' && findReady && findTyped === 'ok' && findMatched && findStatus === '1/1' && findClosed === 'ok',
+      `open=${findOpen} ready=${findReady} typed=${findTyped} matched=${findMatched} status=${findStatus} close=${findClosed}`
     )
-
-    const closeClicked = await page.evalJs('window.__e2e.editorCloseTab()')
-    const confirmShown = await waitFor(
-      () => page.evalJs('window.__e2e.editorConfirmCloseVisible()'),
-      3000,
-      50
-    )
-    const discard = await page.evalJs('window.__e2e.editorDiscardClose()')
-    const closed = await waitFor(
-      () => page.evalJs('window.__e2e.editorRoot() === null'),
-      5000,
-      50
-    )
-    const xtermAfter = await page.evalJs('window.__e2e.terminalCount()')
     check(
-      '关闭 20MB 文件标签走未保存确认，关闭后终端仍在',
-      closeClicked === 'ok' && confirmShown && discard === 'ok' && closed && xtermAfter > 0,
-      `close=${closeClicked} confirm=${confirmShown} discard=${discard} closed=${closed} xterm=${xtermAfter}`
+      '编辑器布局：短文件与长文件下 CodeMirror 均撑满编辑区并与行号栏等高',
+      layoutOk(edLayoutShort) && layoutOk(edLayoutLong),
+      `short=${JSON.stringify(edLayoutShort)} long=${JSON.stringify(edLayoutLong)}`
     )
+    check('编辑器保存 → 原文更新、用户备份完好、临时备份已清理', edSaved && intact, `saved=${edSaved} intact=${intact}`)
   }
-
-  /* S15 sz 接收：远端 sz 发 1MB，本地必须完整落盘（md5 一致）。
-     走的是 lab 里新加的 @@SZ: 钩子 —— 它是按真 sz 的行为写的发送端：发 ZRQINIT、
-     每帧 ZCRCW 等 ZACK、收到 ZRPOS 会回退到该偏移续发。 */
-  const szSize = 1024 * 1024
-  fs.rmSync(DL_DIR, { recursive: true, force: true })
-  fs.mkdirSync(DL_DIR, { recursive: true })
-  await setDialog('dirs', [DL_DIR])
-  const sessionId = await page.evalJs(
-    "window.api.session.list().then(r => (r && r.ok && r.data && r.data[0] ? r.data[0].id : null))"
-  )
-  const szSrc = path.join(LAB_ROOT, 'big.bin')
-  fs.rmSync(szSrc, { force: true })
-  const szCmd = '@@SZ:big.bin:' + szSize + ':16384@@'
-  const szWrote = await page.evalJs(
-    'window.api.session.write(' + JSON.stringify(sessionId) + ', ' + JSON.stringify(szCmd) + ').then(r => !!(r && r.ok))'
-  )
-  const szPrompt = await waitFor(
-    () => page.evalJs("window.__e2e.modalTitleHas('接收远端文件')"),
-    25000,
-    200
-  )
-  const szAccept = await page.evalJs('window.__e2e.zmodemAccept()')
-  const szPath = path.join(DL_DIR, 'big.bin')
-  const szTrace = []
-  const szDone = await waitFor(
-    async () => {
-      const panel = await page.evalJs('window.__e2e.zmodemPanel()').catch(() => '')
-      const size = fs.existsSync(szPath) ? fs.statSync(szPath).size : -1
-      szTrace.push((Date.now() % 1000000) + ' size=' + size + ' ' + String(panel).slice(0, 60))
-      return size === szSize
-    },
-    90000,
-    1000
-  )
-  const szMd5Ok = szDone && md5Local(szPath) === md5Local(szSrc)
-  const szPanel = await page.evalJs('window.__e2e.zmodemPanel()')
-  if (!szDone) console.log('[sz-trace]\n' + szTrace.slice(0, 60).join('\n'))
-  check(
-    'sz 接收大文件（1MB，md5 一致）',
-    szWrote && !!szPrompt && szAccept === 'ok' && szDone && szMd5Ok,
-    'write=' + szWrote + ' 确认弹窗=' + szPrompt + ' 接收=' + szAccept + ' 落盘=' + szDone + ' md5=' + szMd5Ok + ' 面板=' + String(szPanel).slice(0, 60)
-  )
-
-  /* ---------------- 压测 ---------------- */
-  if (STRESS) {
-    const bigDir = path.join(LOCAL_SRC, 'stress')
-    fs.rmSync(bigDir, { recursive: true, force: true })
-    fs.mkdirSync(bigDir, { recursive: true })
-    const N = 320
-    let totalBytes = 0
-    for (let i = 0; i < N; i++) {
-      const buf = crypto.randomBytes(2 * 1024)
-      fs.writeFileSync(path.join(bigDir, `f${String(i).padStart(3, '0')}.bin`), buf)
-      totalBytes += buf.length
-    }
-    for (let i = 0; i < 2; i++) {
-      const buf = crypto.randomBytes(5 * 1024 * 1024)
-      fs.writeFileSync(path.join(bigDir, `big${i}.bin`), buf)
-      totalBytes += buf.length
-    }
-    fs.mkdirSync(path.join(LAB_ROOT, 'e2e'), { recursive: true })
-    await setDialog('dirs', [bigDir])
-    const tUp = Date.now()
-    await page.evalJs(`window.__e2e.btn('^上传文件夹到')`)
-    await sleep(600)
-    const stressConfirm = await page.evalJs(`window.__e2e.menu('^选择文件夹并上传$') || 'no-confirm'`)
-    if (!/选择文件夹并上传/.test(stressConfirm || ''))
-      throw new Error('压测：目标目录确认按钮没点到 ' + stressConfirm)
-    const expect = N + 2
-    const allUp = await waitFor(() => {
-      const dst = path.join(LAB_ROOT, 'e2e', 'stress')
-      if (!fs.existsSync(dst)) return false
-      return fs.readdirSync(dst).length >= expect
-    }, 180000, 500)
-    const upSec = ((Date.now() - tUp) / 1000).toFixed(1)
-    await sleep(3000)
-    const dst = path.join(LAB_ROOT, 'e2e', 'stress')
-    const srcTreeBig = treeFiles(bigDir)
-    const dstTreeBig = treeFiles(dst)
-    const sameKeys = Object.keys(srcTreeBig).length === Object.keys(dstTreeBig).length
-    const bad = Object.keys(srcTreeBig).filter((k) => srcTreeBig[k] !== dstTreeBig[k])
-    check(
-      `压测上传 ${expect} 个文件（${(totalBytes / 1024 / 1024).toFixed(1)} MB）`,
-      allUp && sameKeys && bad.length === 0,
-      `${upSec}s, 结构一致=${sameKeys}, md5 不符=${bad.length}${bad.length ? ' → ' + bad.slice(0, 3).join(',') : ''}`
-    )
-
-    /* 回读下载校验：右键 stress 目录 → 下载此目录（按 md5 多重集比对，不依赖本地落盘路径） */
-    const dlStress = path.join(DL_DIR, 'stress-back')
-    fs.rmSync(dlStress, { recursive: true, force: true })
-    fs.mkdirSync(dlStress, { recursive: true })
-    await setDialog('dirs', [dlStress])
-    await refresh()
-    await page.evalJs(`window.__e2e.ctx('stress')`)
-    await sleep(800)
-    const dlItem2 = await page.evalJs(`window.__e2e.menu('^下载此目录$')`)
-    const tDl = Date.now()
-    const want = Object.values(fileOnly(srcTreeBig)).sort()
-    const backOk = await waitFor(() => {
-      const got = Object.values(fileOnly(treeFiles(dlStress))).sort()
-      return got.length >= want.length && got.join() === want.join()
-    }, 180000, 500)
-    const dlSec = ((Date.now() - tDl) / 1000).toFixed(1)
-    const backTree = fileOnly(treeFiles(dlStress))
-    const gotList = Object.values(backTree).sort()
-    const dlBad = want.filter((h, i) => gotList[i] !== h)
-    check(
-      `压测下载回读 ${expect} 个文件`,
-      backOk && dlBad.length === 0 && gotList.length === want.length,
-      `item=${dlItem2} ${dlSec}s, 回读=${gotList.length}/${want.length}, md5 不符=${dlBad.length}`
-    )
-
-    check(
-      '压测吞吐',
-      true,
-      `上传 ${(totalBytes / 1024 / 1024 / (Number(upSec) || 1)).toFixed(1)} MB/s，下载 ${(totalBytes / 1024 / 1024 / (Number(dlSec) || 1)).toFixed(1)} MB/s`
-    )
-  }
+  const common = { page, sleep, waitFor, refresh, check, setDialog, md5Local, LAB_ROOT, treeFiles, DL_DIR }
+  await fileActions({
+    ...common, remoteExists, dirNow, srcFile, srcFolder, junctionMade, srcFolderB, dialogCalls, rows, editFile
+  })
+  await largeTransfers({ ...common, bigLogLines, bigLogNeedle, STRESS, LOCAL_SRC, fileOnly })
 
   /* ---------------- 渲染层错误 ---------------- */
   collectErrors(page)

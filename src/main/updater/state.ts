@@ -1,4 +1,6 @@
-import { app, session, shell } from 'electron'
+import { app, autoUpdater, session, shell } from 'electron'
+import { approveForceClose } from '../window/closeGuard'
+import { getMainWindow } from '../windowRef'
 import type { CancellationToken } from 'electron-updater'
 import type { UpdatePhase, UpdateStatus } from '@shared/types'
 import { recordError } from '../store/errorLog'
@@ -280,6 +282,10 @@ export function dismiss(): UpdateStatus {
   return getUpdateStatus()
 }
 
+function approveInstallQuit(): void {
+  approveForceClose(getMainWindow())
+}
+
 /**
  * 退出并安装。
  *
@@ -297,8 +303,12 @@ export function quitAndInstall(): void {
   // 有正在跑的 SSH 会话时也照常退出：用户点的就是这个按钮，
   // 预期明确。会话日志已落盘，重连由应用重新打开时处理。
   try {
+    // 安装器可能拒绝启动。只有它实际请求重启时才放行，避免后续普通关闭绕过保存。
+    autoUpdater.removeListener('before-quit-for-update', approveInstallQuit)
+    autoUpdater.once('before-quit-for-update', approveInstallQuit)
     getAutoUpdater().quitAndInstall(false, true)
   } catch (err) {
+    autoUpdater.removeListener('before-quit-for-update', approveInstallQuit)
     fail(err)
   }
 }

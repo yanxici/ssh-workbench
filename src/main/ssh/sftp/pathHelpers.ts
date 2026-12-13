@@ -1,11 +1,24 @@
 import type { Stats } from 'ssh2'
-import { existsSync } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { existsSync, lstatSync } from 'node:fs'
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
 import type { RemoteFile } from '@shared/types'
+import { safeRelativeSegments } from '../shellFs/pathSafety'
 
 /** 半成品临时文件路径：<文件名>.part（同目录，保证 rename 是原子同卷移动） */
 export function partPathOf(target: string): string {
   return `${target}.part`
+}
+
+/** 单文件下载的原始落点只能是本次下载目录的直接子文件。 */
+export function resumeFileName(dir: string, path: string): string {
+  if (typeof path !== 'string' || !isAbsolute(path) || path.split(/[\\/]/).includes('..')) {
+    throw new Error('续传路径无效')
+  }
+  const name = basename(path)
+  if (relative(dir, dirname(path)) !== '' || !name || safeRelativeSegments(name)[0] !== name) {
+    throw new Error('续传目标必须是下载目录内的文件')
+  }
+  return name
 }
 
 /**
@@ -26,36 +39,59 @@ export function uniqueLocalPath(
    * 这里每次按当前 allocated 实时生成折叠视图，避免长生命周期 Set 删除条目后
    * 与旁路 WeakMap 缓存永久失步。
    */
-  allocated?: Set<string>
+  allocated?: Set<string>,
+  resume = false
 ): string {
-  /*
-   * Windows 文件系统大小写不敏感：A.txt 与 a.txt 是同一个文件，而 existsSync
-   * 与 Set 都按字面比较。批量下载里两个只差大小写的远端文件会算出同一个候选
-   * 路径，双双往同一个 .part 里写。归一成小写再比对（POSIX 上保持原样）。
-   */
-  const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p)
-  const takenLower = allocated ? new Set([...allocated].map(fold)) : null
-  /*
-   * 没传 allocated 时只看磁盘。另外必须连 .part 一起看：并发下载写的是
-   * <目标>.part，两个任务算出同一目标就等于两个句柄写同一个半成品。
-   */
-  const taken = (p: string): boolean =>
-    existsSync(p) || existsSync(partPathOf(p)) || (takenLower?.has(fold(p)) ?? false)
-  const candidate = join(dir, name)
-  if (!taken(candidate)) {
-    allocated?.add(candidate)
-    return candidate
-  }
+  // 在途集合由队列按真实路径释放，每次重新折叠以同步已结束的任务。
+  const reserved = new Set<string>()
+  for (const path of allocated ?? []) reserve(reserved, path)
+  const target = allocate(dir, name, reserved, resume)
+  allocated?.add(target)
+  return target
+}
+
+function reserve(reserved: Set<string>, path: string): void {
+  reserved.add(path.toLowerCase())
+  reserved.add(partPathOf(path).toLowerCase())
+}
+
+function allocate(dir: string, name: string, reserved: Set<string>, resume = false): string {
   const ext = extname(name)
   const stem = name.slice(0, name.length - ext.length) || 'download'
-  let i = 1
-  for (;;) {
-    const next = join(dir, `${stem} (${i})${ext}`)
-    if (!taken(next)) {
-      allocated?.add(next)
-      return next
+  for (let i = 0; ; i += 1) {
+    const target = join(dir, i === 0 ? name : `${stem} (${i})${ext}`)
+    const part = partPathOf(target)
+    if (reserved.has(target.toLowerCase()) || reserved.has(part.toLowerCase())) continue
+    if (existsSync(target)) continue
+    // 只有原候选名可复用断点，避让得到的编号可能属于另一次下载。
+    if (resume && i === 0) {
+      const partial = lstatSync(part, { throwIfNoEntry: false })
+      if (partial && (!partial.isFile() || partial.nlink !== 1)) continue
+    } else if (existsSync(part)) continue
+    reserve(reserved, target)
+    return target
+  }
+}
+
+/** 按原始 POSIX 目录前缀记住分配结果，子文件始终复用自己父目录的实际落点。 */
+export function createDownloadAllocator(root: string): (relative: string) => string {
+  const reserved = new Set<string>()
+  const targets = new Map<string, string>()
+  return (relative) => {
+    let parent = root
+    let prefix = ''
+    for (const segment of relative.split('/')) {
+      prefix += '/' + segment
+      let target = targets.get(prefix)
+      if (!target) {
+        // POSIX 文件名中的反斜杠属于该文件名，不能变成本地子目录。
+        const name = safeRelativeSegments(segment).join('_') || '_'
+        target = allocate(parent, name, reserved)
+        targets.set(prefix, target)
+      }
+      parent = target
     }
-    i += 1
+    return parent
   }
 }
 

@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron'
+import { approveForceClose } from './window/closeGuard'
 import { collectIconProbe, createSmokeContext, reportSmoke } from './smoke/context'
 import { runCommandCenterProbes } from './smoke/commandCenter'
 import { runShellTabsProbes } from './smoke/shellTabs'
@@ -19,6 +20,7 @@ export function runSmoke(win: BrowserWindow): void {
     if (finished) return
     finished = true
     fn()
+    approveForceClose(win)
     app.quit()
   }
 

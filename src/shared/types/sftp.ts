@@ -160,6 +160,10 @@ export interface TransferProgressEvent {
    * 「这 300 个失败是不是全都是 Permission denied」。
    */
   failures?: Array<{ path: string; message: string }>
+  /** 上传时的原始目标目录（重试目录上传时原样重放，避免从 remotePath 反推错层） */
+  remoteDir?: string
+  /** 上传目录时是否保留本地根目录名（false 表示把内容直接上传到 remoteDir） */
+  keepRoot?: boolean
 }
 
 /* ------------------------------------------------------------------ *
@@ -205,6 +209,10 @@ export interface TransferRecord {
   localPath: string
   /** 远端路径（上传目标；下载时是远端源；ZMODEM 发送拿不到远端路径） */
   remotePath: string
+  /** 本次上传的原始目标目录（目录上传重试优先复用，向后兼容旧记录） */
+  remoteDir?: string
+  /** 本次目录上传是否保留本地根目录名（重试时原样透传，避免靠尾段猜测） */
+  keepRoot?: boolean
   /** 列表里显示的名字（不带目录） */
   fileName: string
   /** 总字节数；unit=files 时是总文件数 */

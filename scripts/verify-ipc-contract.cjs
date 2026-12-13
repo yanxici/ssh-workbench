@@ -2,9 +2,9 @@
  * IPC 契约门禁：通道覆盖、注册覆盖、标题覆盖、高危通道校验。
  *
  * 检查的是「三份清单是否同源」：
- *   src/shared/ipc.ts          常量（209 = 189 invoke + 20 event）
+ *   src/shared/ipc.ts          常量（211 = 190 invoke + 21 event）
  *   src/shared/ipcContract.ts  每个通道的 args/result
- *   src/main/ipc/handle.ts     189 个中文错误标题
+ *   src/main/ipc/handle.ts     190 个中文错误标题
  *   src/main/ipc/*.ts          实际注册的 handle(IPC.X) / ipcMain.handle(IPC.X)
  *
  * 另外把 validators.ts 打包后真跑几组坏参数，确认高危守卫不是「只写了个名字」。
@@ -43,9 +43,9 @@ const invokeValues = new Set(
 const eventValues = new Set(
   [...constants].filter(([key]) => key.startsWith('EVT_')).map(([, value]) => value)
 )
-check('ipc.ts 常量总数为 209', constants.size === 209, String(constants.size))
-check('invoke 通道 189 个', invokeValues.size === 189, String(invokeValues.size))
-check('event 通道 20 个', eventValues.size === 20, String(eventValues.size))
+check('ipc.ts 常量总数为 211', constants.size === 211, String(constants.size))
+check('invoke 通道 190 个', invokeValues.size === 190, String(invokeValues.size))
+check('event 通道 21 个', eventValues.size === 21, String(eventValues.size))
 
 /* ---------- 2. ipcContract.ts 覆盖 ---------- */
 // ipcContract.ts 拆为 ipcContract/*.ts 后，按接口继承链递归合并主体，避免漏收或误收无关接口
@@ -78,8 +78,8 @@ const eventBody = interfaceBody('IpcEventContract')
 const contractInvoke = new Set([...invokeBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 const contractEvent = new Set([...eventBody.matchAll(/^\s{2}'([^']+)':/gm)].map((m) => m[1]))
 
-check('IpcInvokeContract 恰好 189 条', contractInvoke.size === 189, String(contractInvoke.size))
-check('IpcEventContract 恰好 20 条', contractEvent.size === 20, String(contractEvent.size))
+check('IpcInvokeContract 恰好 190 条', contractInvoke.size === 190, String(contractInvoke.size))
+check('IpcEventContract 恰好 21 条', contractEvent.size === 21, String(contractEvent.size))
 const missingInvoke = [...invokeValues].filter((channel) => !contractInvoke.has(channel))
 const extraInvoke = [...contractInvoke].filter((channel) => !invokeValues.has(channel))
 check('每个 invoke 常量都有契约', missingInvoke.length === 0, missingInvoke.join(','))

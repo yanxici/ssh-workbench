@@ -210,6 +210,7 @@ const CHANNEL_TITLES: Record<IpcInvokeChannel, string> = {
   'win:minimize': '最小化窗口失败',
   'win:toggle-max': '切换窗口最大化失败',
   'win:close': '关闭窗口失败',
+  'win:close-reply': '回应窗口关闭请求失败',
   'win:focus': '激活窗口失败',
   'win:is-focused': '读取窗口焦点状态失败',
   'notify:show': '弹出系统通知失败',

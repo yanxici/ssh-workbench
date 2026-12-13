@@ -15,6 +15,7 @@ import type {
   TrzszTransferState,
   TunnelRuntimeInfo,
   UpdateStatus,
+  WinCloseRequestEvent,
   ZmodemConfirmEvent,
   ZmodemStateEvent
 } from '../types'
@@ -43,4 +44,5 @@ export interface IpcEventContract {
   'evt:trzsz-state': { sessionId: string } & TrzszTransferState
   'evt:transfer-record-changed': void
   'evt:sftp-mode': SftpModeEvent
+  'evt:win-close-request': WinCloseRequestEvent
 }

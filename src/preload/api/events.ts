@@ -16,6 +16,7 @@ import type {
   TrzszTransferState,
   TunnelRuntimeInfo,
   UpdateStatus,
+  WinCloseRequestEvent,
   ZmodemConfirmEvent,
   ZmodemStateEvent
 } from '@shared/types'
@@ -72,6 +73,9 @@ export const eventsApi = {
    */
   recordChanged: (cb: () => void): (() => void) => subscribe(IPC.EVT_TRANSFER_RECORD_CHANGED, cb),
   /** 文件通道后端切换（SFTP 子系统缺失 → shell 兼容通道），一次会话只推一次 */
-  sftpMode: (cb: (e: SftpModeEvent) => void): (() => void) => subscribe(IPC.EVT_SFTP_MODE, cb)
+  sftpMode: (cb: (e: SftpModeEvent) => void): (() => void) => subscribe(IPC.EVT_SFTP_MODE, cb),
+  /** 主进程请求关闭窗口前的未保存检查事件 */
+  winCloseRequest: (cb: (e: WinCloseRequestEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_WIN_CLOSE_REQUEST, cb)
 }
 

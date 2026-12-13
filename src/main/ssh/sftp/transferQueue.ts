@@ -2,13 +2,14 @@ import type { SFTPWrapper } from 'ssh2'
 import type { TransferProgressEvent } from '@shared/types'
 import { recordFromEvent } from '../../store/transferRecord'
 import { MAX_CONCURRENT_TRANSFERS } from './constants'
-import {
-  TransferAbortedError,
-  TransferCancelledError,
-  TransferPartialError
-} from './errors'
+import { TransferCancelledError, TransferPartialError } from './errors'
 import { checkpoint, eventOf, wake } from './transferHelpers'
 import type { ProgressHandler, ResumeHooks, SftpSessionManager, TransferControl } from './types'
+
+interface QueuedTransfer extends TransferControl {
+  settled: boolean
+  identity: Parameters<typeof recordFromEvent>[1]
+}
 
 /**
  * 传输调度队列：管理并发闸门、任务控制块、暂停/继续/取消、下载目标跨批次占位与事件落盘。
@@ -18,7 +19,7 @@ export class TransferQueue {
   readonly activeDownloadTargets = new Set<string>()
   private onProgress: ProgressHandler | null = null
   /** 在途/排队中的传输控制块：暂停、继续、取消都从这里找 */
-  private controls = new Map<string, TransferControl>()
+  private controls = new Map<string, QueuedTransfer>()
   /** 传输并发度（暂停中的任务不占位） */
   private running = 0
   private waiters: Array<() => void> = []
@@ -33,54 +34,44 @@ export class TransferQueue {
   }
 
   emit(event: TransferProgressEvent): void {
+    const ctl = this.controls.get(event.taskId)
+    if (!ctl || ctl.settled) return
+    const { status } = event
+    if (ctl.cancelled && status !== 'canceled') return
+    if (status === 'done' || status === 'error' || status === 'canceled') {
+      // 进度回调可能同步调用 cancelTransfer，先锁定终态再通知。
+      ctl.settled = true
+      event = { ...event, note: event.note ?? ctl.note }
+    }
+    if (status === 'pending' || ctl.settled) void recordFromEvent(event, ctl.identity)
     this.onProgress?.(event)
   }
 
   /** 暂停某个传输任务（排队中的任务也可以先暂停，轮到它时直接停住） */
   pauseTransfer(taskId: string): boolean {
     const ctl = this.controls.get(taskId)
-    if (!ctl || ctl.cancelled) return false
+    if (!ctl || ctl.settled || ctl.committing || ctl.cancelled) return false
     if (ctl.paused) return true
     ctl.paused = true
     ctl.release?.()
-    this.emit({
-      taskId,
-      sessionId: ctl.sessionId,
-      direction: ctl.direction,
-      localPath: ctl.localPath,
-      remotePath: ctl.remotePath,
-      transferred: ctl.transferred,
-      total: ctl.total,
-      status: 'paused',
-      unit: ctl.unit
-    })
+    this.emit(eventOf(ctl, taskId, 'paused'))
     return true
   }
 
   /** 继续被暂停的传输（并发位在 checkpoint 里重新排队拿，这里只管唤醒） */
   resumeTransfer(taskId: string): boolean {
     const ctl = this.controls.get(taskId)
-    if (!ctl || ctl.cancelled || !ctl.paused) return false
+    if (!ctl || ctl.settled || ctl.committing || ctl.cancelled || !ctl.paused) return false
     ctl.paused = false
     wake(ctl)
-    this.emit({
-      taskId,
-      sessionId: ctl.sessionId,
-      direction: ctl.direction,
-      localPath: ctl.localPath,
-      remotePath: ctl.remotePath,
-      transferred: ctl.transferred,
-      total: ctl.total,
-      status: 'running',
-      unit: ctl.unit
-    })
+    this.emit(eventOf(ctl, taskId, 'running'))
     return true
   }
 
   /** 终止传输（排队中的会直接跳过；传输中的在下一个分块边界退出并清理半截文件） */
   cancelTransfer(taskId: string): boolean {
     const ctl = this.controls.get(taskId)
-    if (!ctl || ctl.cancelled) return false
+    if (!ctl || ctl.settled || ctl.committing || ctl.cancelled) return false
     ctl.cancelled = true
     ctl.paused = false
     wake(ctl)
@@ -89,17 +80,7 @@ export class TransferQueue {
     } catch {
       /* 通道可能已关 */
     }
-    this.emit({
-      taskId,
-      sessionId: ctl.sessionId,
-      direction: ctl.direction,
-      localPath: ctl.localPath,
-      remotePath: ctl.remotePath,
-      transferred: ctl.transferred,
-      total: ctl.total,
-      status: 'canceled',
-      unit: ctl.unit
-    })
+    this.emit(eventOf(ctl, taskId, 'canceled'))
     return true
   }
 
@@ -122,9 +103,19 @@ export class TransferQueue {
     localPath: string,
     remotePath: string,
     keepRoot = false,
-    force = false
+    force = false,
+    remoteDir?: string
   ): void {
-    const ctl: TransferControl = {
+    const session = this.sessions.list().find((s) => s.id === sessionId)
+    const ctl: QueuedTransfer = {
+      settled: false,
+      identity: {
+        connectionId: session?.connectionId,
+        connectionName: session?.connectionName,
+        target: session?.target,
+        sessionId
+      },
+      remoteDir,
       sessionId,
       direction,
       localPath,
@@ -150,35 +141,9 @@ export class TransferQueue {
       this.release()
     }
     this.controls.set(taskId, ctl)
-    const session = this.sessions.list().find((s) => s.id === sessionId)
-    const identity = {
-      connectionId: session?.connectionId,
-      connectionName: session?.connectionName,
-      target: session?.target,
-      sessionId
-    }
-    const finish = (event: TransferProgressEvent): void => {
-      if (event.status !== 'done' && event.status !== 'error' && event.status !== 'canceled') {
-        this.emit(event)
-        return
-      }
-      const finalEvent = event.note ? event : { ...event, note: ctl.note }
-      this.emit(finalEvent)
-      void recordFromEvent(finalEvent, identity)
-    }
-    this.emit({ ...this.baseEvent(ctl, taskId), status: 'pending' })
-    void recordFromEvent({ ...this.baseEvent(ctl, taskId), status: 'pending' }, identity)
+    this.emit(eventOf(ctl, taskId, 'pending'))
 
     const run = async (): Promise<void> => {
-      if (ctl.cancelled) {
-        this.controls.delete(taskId)
-        ctl.abortStream = undefined
-        if (ctl.direction === 'download') this.activeDownloadTargets.delete(ctl.localPath)
-        finish({ ...this.baseEvent(ctl, taskId), status: 'canceled' })
-        return
-      }
-      await this.acquire()
-      ctl.holding = true
       const hooks: ResumeHooks = {
         recover: () => this.recoverChannel(sessionId),
         notify: (note) => this.emit(eventOf(ctl, taskId, 'running', { note }))
@@ -186,29 +151,14 @@ export class TransferQueue {
       try {
         await checkpoint(ctl)
         await build(ctl, hooks)
-        finish({ ...this.baseEvent(ctl, taskId), status: 'done' })
+        this.emit(eventOf(ctl, taskId, ctl.cancelled ? 'canceled' : 'done'))
       } catch (err) {
-        if (err instanceof TransferCancelledError) {
-          finish({ ...this.baseEvent(ctl, taskId), status: 'canceled' })
-        } else if (err instanceof TransferAbortedError) {
-          finish({
-            ...this.baseEvent(ctl, taskId),
-            status: 'error',
-            error: '传输已中断'
-          })
-        } else if (err instanceof TransferPartialError) {
-          finish({
-            ...this.baseEvent(ctl, taskId),
-            status: 'error',
-            error: err.message,
-            failures: err.failures
-          })
+        if (ctl.cancelled || err instanceof TransferCancelledError) {
+          this.emit(eventOf(ctl, taskId, 'canceled'))
         } else {
-          finish({
-            ...this.baseEvent(ctl, taskId),
-            status: 'error',
-            error: err instanceof Error ? err.message : String(err)
-          })
+          const error = err instanceof Error ? err.message : String(err)
+          const failures = err instanceof TransferPartialError ? err.failures : undefined
+          this.emit(eventOf(ctl, taskId, 'error', { error, failures }))
         }
       } finally {
         this.controls.delete(taskId)
@@ -238,21 +188,5 @@ export class TransferQueue {
     this.running = Math.max(0, this.running - 1)
     const next = this.waiters.shift()
     if (next) next()
-  }
-
-  private baseEvent(
-    ctl: TransferControl,
-    taskId: string
-  ): Omit<TransferProgressEvent, 'status'> {
-    return {
-      taskId,
-      sessionId: ctl.sessionId,
-      direction: ctl.direction,
-      localPath: ctl.localPath,
-      remotePath: ctl.remotePath,
-      transferred: ctl.transferred,
-      total: ctl.total,
-      unit: ctl.unit
-    }
   }
 }

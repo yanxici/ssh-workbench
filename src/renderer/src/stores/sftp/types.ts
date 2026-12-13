@@ -131,6 +131,12 @@ export interface SftpState {
   editorReadMs: number
   /** 标题栏关闭按钮 -> 编辑器内部的关闭确认；0 为初始值 */
   editorCloseRequest: number
+  /** 编辑器标签数达到上限且全脏时的确认请求 */
+  editorTabsLimitRequest: { pending: EditorTabMeta; token: number } | null
+  /** 确认淘汰最旧脏标签并打开新文件 */
+  confirmEditorTabsLimit: (expected: { pending: EditorTabMeta; token: number }) => void
+  /** 取消打开新文件 */
+  cancelEditorTabsLimit: () => void
   /** 有未保存修改时又点了另一个文件：先挂起，等用户保存/放弃后再加载 */
   pendingEditorOpen: { sessionId: string; path: string } | null
   /**
@@ -245,7 +251,8 @@ export interface SftpState {
   downloadPaths: (
     sessionId: string | null,
     remotePaths: string[],
-    localDir?: string
+    localDir?: string,
+    options?: { resume?: boolean; resumeLocalPath?: string }
   ) => Promise<UploadResult | null>
   /**
    * 下载：给了本地目录就直接入队，没给就弹系统对话框选保存位置。
@@ -268,7 +275,7 @@ export interface SftpState {
   cancelTask: (id: string) => Promise<void>
   clearFinished: () => void
 
-  openEditor: (sessionId: string | null, path: string, force?: boolean) => Promise<void>
+  openEditor: (sessionId: string | null, path: string, force?: boolean | { evictOldest: true }) => Promise<void>
   closeEditor: () => void
   removeEditorTab: (sessionId: string, path: string) => void
   reloadEditor: () => void
@@ -296,6 +303,8 @@ export interface SftpState {
     content: string,
     opts?: { close?: boolean; open?: EditorTabMeta; overwrite?: EditorConflict }
   ) => Promise<boolean>
+  /** 批量保存所有脏标签（关窗确认时用），全部保存成功且无残留脏状态才返回 true */
+  saveAllEditors: () => Promise<boolean>
   resolveEditorConflict: (mode: 'reload' | 'cancel', expected: EditorConflict) => Promise<void>
   /** 兼容：同步当前激活编辑器的 dirty（editorsByKey 与 editorDirty 镜像一起更新） */
   setEditorDirty: (dirty: boolean) => void

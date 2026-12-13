@@ -112,7 +112,12 @@ export const createSftpUploadSlice: StateCreator<SftpState, [], [], SftpUploadSl
 
     rememberUploadDir(sessionId, target)
     const ids = await call(
-      window.api.sftp.upload(sessionId, localPaths, target, keepRoot ? { keepRoot: true } : undefined),
+      window.api.sftp.upload(
+        sessionId,
+        localPaths,
+        target,
+        keepRoot !== undefined ? { keepRoot } : undefined
+      ),
       { errorTitle: tNow('files.ui.err.upload') }
     )
     if (ids) {
@@ -140,10 +145,10 @@ export const createSftpUploadSlice: StateCreator<SftpState, [], [], SftpUploadSl
 
   cancelUploadRequest: () => set({ uploadRequest: null }),
 
-  downloadPaths: async (sessionId, remotePaths, localDir) => {
+  downloadPaths: async (sessionId, remotePaths, localDir, options) => {
     const target = localDir ?? get().localDir
     if (!sessionId || remotePaths.length === 0 || !target) return null
-    const ids = await call(window.api.sftp.download(sessionId, remotePaths, target), {
+    const ids = await call(window.api.sftp.download(sessionId, remotePaths, target, options), {
       errorTitle: tNow('files.ui.err.download')
     })
     if (!ids) return null

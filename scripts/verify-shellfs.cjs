@@ -593,7 +593,11 @@ async function groupReadWrite(mod) {
   const s6 = new FakeShell()
   s6.files.set('/old.txt', Buffer.from('v1', 'utf8'))
   await mod.shellWriteText(s6.client(), '/old.txt', Buffer.from('v2', 'utf8'))
-  check('存在时先 cp -f 备份', s6.cmdLog.some((c) => c === "cp -f -- '/old.txt' '/old.txt.swb-bak'"), s6.cmdLog)
+  check(
+    '存在时先 cp -f 备份（使用独立临时名）',
+    s6.cmdLog.some((c) => /^cp -f -- '\/old\.txt' '\/old\.txt\.portix-bak-[^']+'$/.test(c)),
+    s6.cmdLog
+  )
   check('备份先于写入', s6.cmdLog.findIndex((c) => /^cp -f -- /.test(c)) < s6.cmdLog.findIndex((c) => /^cat > /.test(c)), s6.cmdLog)
   eq('覆写后的内容正确', s6.files.get('/old.txt') && s6.files.get('/old.txt').toString(), 'v2')
 
@@ -622,7 +626,11 @@ async function groupReadWrite(mod) {
     err8 = e
   }
   check('写入失败要报错', !!err8, err8 && err8.message)
-  check('写入失败触发 cat <bak> > <target> 回滚', s8.cmdLog.some((c) => c === "cat '/old.txt.swb-bak' > '/old.txt'"), s8.cmdLog)
+  check(
+    '写入失败触发 cat <bak> > <target> 回滚',
+    s8.cmdLog.some((c) => /^cat '\/old\.txt\.portix-bak-[^']+' > '\/old\.txt'$/.test(c)),
+    s8.cmdLog
+  )
   eq('回滚后内容为旧值', s8.files.get('/old.txt').toString(), 'v1')
 }
 
@@ -664,8 +672,17 @@ async function groupTransfers(mod, tmp) {
   await mod.shellUploadFile(s1.client(), upLocal, '/tmp/up.bin', h1.hooks)
   const got = s1.files.get('/tmp/up.bin')
   check('上传后远端字节完全一致', !!got && got.equals(big), got && got.length)
-  check('上传走 .part + && mv -f 原子替换', s1.cmdLog.some((c) => c.indexOf("cat > '/tmp/up.bin.swb-part' && mv -f -- ") === 0), s1.cmdLog)
-  check('上传后 .part 不残留', !s1.files.has('/tmp/up.bin.swb-part'))
+  check(
+    '上传走独立 .swb-part 写完校验字节再 mv -f 原子替换',
+    s1.cmdLog.some((c) => /^cat > '\/tmp\/up\.bin\.[^']+\.swb-part'$/.test(c)) &&
+      s1.cmdLog.some((c) => /^wc -c < '\/tmp\/up\.bin\.[^']+\.swb-part'$/.test(c)) &&
+      s1.cmdLog.some((c) => /^mv -f -- '\/tmp\/up\.bin\.[^']+\.swb-part' '\/tmp\/up\.bin'$/.test(c)),
+    s1.cmdLog
+  )
+  check(
+    '上传后 .swb-part 不残留',
+    ![...s1.files.keys()].some((k) => k.endsWith('.swb-part'))
+  )
   check('上传进度总量正确', h1.st.total === big.length, h1.st.total)
   check('上传进度收尾等于总量', h1.st.transferred === big.length, h1.st.transferred)
   check('上传背压下多次回调进度', h1.st.calls >= 2, h1.st.calls)

@@ -10,6 +10,9 @@ import { useToastStore } from './toastStore'
  * 备份内容由主进程内联存储（userData/backups/*.json）。
  */
 
+let singleDiffSeq = 0
+let allDiffSeq = 0
+
 interface BackupState {
   panelOpen: boolean
   loading: boolean
@@ -87,7 +90,17 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
   },
 
   select: async (id) => {
-    set({ selectedId: id, detail: null, diff: null, diffPath: null, diffs: {} })
+    singleDiffSeq += 1
+    allDiffSeq += 1
+    set({
+      selectedId: id,
+      detail: null,
+      diff: null,
+      diffPath: null,
+      diffs: {},
+      diffing: false,
+      diffAllRunning: false
+    })
     const detail = await call(window.api.backups.detail(id), {
       errorTitle: tNow('panel.backup.readError')
     })
@@ -100,16 +113,34 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
       errorTitle: tNow('panel.backup.removeError')
     })
     if (ok !== null) {
+      if (get().selectedId === id) {
+        singleDiffSeq += 1
+        allDiffSeq += 1
+      }
       set((s) => ({
         backups: s.backups.filter((b) => b.id !== id),
         selectedId: s.selectedId === id ? null : s.selectedId,
-        detail: s.selectedId === id ? null : s.detail
+        detail: s.selectedId === id ? null : s.detail,
+        diff: s.selectedId === id ? null : s.diff,
+        diffPath: s.selectedId === id ? null : s.diffPath,
+        diffs: s.selectedId === id ? {} : s.diffs,
+        diffing: s.selectedId === id ? false : s.diffing,
+        diffAllRunning: s.selectedId === id ? false : s.diffAllRunning
       }))
     }
   },
 
   setCompareSessionId: (compareSessionId) => {
-    set({ compareSessionId, diff: null, diffPath: null, diffs: {} })
+    singleDiffSeq += 1
+    allDiffSeq += 1
+    set({
+      compareSessionId,
+      diff: null,
+      diffPath: null,
+      diffs: {},
+      diffing: false,
+      diffAllRunning: false
+    })
   },
 
   runDiff: async (path) => {
@@ -118,13 +149,19 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
       useToastStore.getState().push({ kind: 'warning', title: tNow('panel.backup.needCompareSession') })
       return
     }
+    const seq = ++singleDiffSeq
     set({ diffing: true })
     const diff = await call(window.api.backups.diff(selectedId, path, compareSessionId), {
       errorTitle: tNow('panel.backup.diffErrorTitle')
     })
-    const stillSame = get().selectedId === selectedId
+    const cur = get()
+    const stillSame =
+      singleDiffSeq === seq &&
+      cur.selectedId === selectedId &&
+      cur.compareSessionId === compareSessionId
+    if (!stillSame) return
     set({ diffing: false })
-    if (diff && stillSame) {
+    if (diff) {
       set((s) => ({ diff, diffPath: path, diffs: { ...s.diffs, [path]: diff } }))
     }
   },
@@ -137,23 +174,32 @@ export const useBackupStore = create<BackupState>()((set, get) => ({
       }
       return
     }
+    const seq = ++allDiffSeq
+    const isCurrent = (): boolean => {
+      const cur = get()
+      return (
+        allDiffSeq === seq &&
+        cur.selectedId === selectedId &&
+        cur.compareSessionId === compareSessionId
+      )
+    }
     set({ diffAllRunning: true })
     // 小并发拉取：配置数量一般不多，4 路并发兼顾速度与设备负载
     const queue = [...detail.files]
     const worker = async (): Promise<void> => {
       for (;;) {
         const file = queue.shift()
-        if (!file || get().selectedId !== selectedId) return
+        if (!file || !isCurrent()) return
         const diff = await call(window.api.backups.diff(selectedId, file.path, compareSessionId), {
           silent: true
         })
-        if (diff && get().selectedId === selectedId) {
+        if (diff && isCurrent()) {
           set((s) => ({ diffs: { ...s.diffs, [file.path]: diff } }))
         }
       }
     }
     await Promise.all(Array.from({ length: 4 }, worker))
-    set({ diffAllRunning: false })
+    if (isCurrent()) set({ diffAllRunning: false })
   },
 
   restore: async (paths) => {

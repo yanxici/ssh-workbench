@@ -57,7 +57,7 @@ function main() {
    * 而没有超时的那些原语是三条独立用户路径的唯一入口：
    *   pStat   -> removeRecursive 判类型、目录传输逐文件探测、download 判目录
    *   pUnlink -> 删除（文件与递归删除的每一步）
-   *   pRename -> 改名、writeText 的 .bak 备份与回滚
+   *   pRename -> 改名、覆盖上传的临时备份与回滚
    *   pOpen   -> 上传/下载/文本读写的句柄获取
    * 任何一个缺超时，对应路径就表现为「不报错也不结束」。
    */
@@ -82,4 +82,13 @@ function main() {
   console.log('文件面板刷新回归全部通过')
 }
 
-main()
+// 由 UI 保存用例在真实 lab 目录中调用，同时校验用户备份内容和临时文件清理。
+function backupPreserved(file, expected) {
+  const userBackup = file + '.bak'
+  const prefix = path.basename(file) + '.portix-bak-'
+  return fs.existsSync(userBackup) && fs.readFileSync(userBackup).equals(expected) &&
+    !fs.readdirSync(path.dirname(file)).some((name) => name.startsWith(prefix))
+}
+
+module.exports = { backupPreserved }
+if (require.main === module) main()

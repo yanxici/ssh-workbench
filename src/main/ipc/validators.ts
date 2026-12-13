@@ -115,7 +115,7 @@ const RULES: Partial<Record<IpcInvokeChannel, Rule[]>> = {
   'sftp:read-cancel': ['nonEmptyString'],
   'sftp:write': ['nonEmptyString', 'nonEmptyString', 'string', 'string?'],
   'sftp:upload': ['nonEmptyString', 'string[]', 'string', 'object?'],
-  'sftp:download': ['nonEmptyString', 'string[]', 'nonEmptyString'],
+  'sftp:download': ['nonEmptyString', 'string[]', 'nonEmptyString', 'object?'],
   'sftp:upload-dialog': ['nonEmptyString', 'string', 'boolean?'],
   'sftp:upload-folder-dialog': ['nonEmptyString', 'string', 'boolean?', 'boolean?'],
   'sftp:scan-folders': ['string[]'],

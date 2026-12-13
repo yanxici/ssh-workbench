@@ -31,7 +31,8 @@ export interface UploadResult {
 
 export function upsertEditorTab(list: EditorTabMeta[], tab: EditorTabMeta): EditorTabMeta[] {
   const without = list.filter((x) => !(x.sessionId === tab.sessionId && x.path === tab.path))
-  return [...without, tab].slice(-MAX_EDITOR_TABS)
+  // 淘汰逻辑已前移到 openEditor；这里只负责追加（调用方已确保不超上限）
+  return [...without, tab]
 }
 
 /**

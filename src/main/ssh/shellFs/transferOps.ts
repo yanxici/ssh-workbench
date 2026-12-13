@@ -1,18 +1,17 @@
-import { closeSync, createReadStream, openSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, createReadStream, openSync, promises as fs, statSync, unlinkSync, writeSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { TransferCancelledError } from '../sftp/errors'
+import { checkSize } from '../fileIntegrity'
+import { commitShellFile, shellSize } from './fileCommit'
 import type { Client } from 'ssh2'
 import type { ChannelHandle } from './channelExec'
-import {
-  cleanupQuiet,
-  execChannel,
-  SMALL_OP_TIMEOUT_MS,
-  TRANSFER_TIMEOUT_MS
-} from './channelExec'
+import { cleanupQuiet, execChannel, TRANSFER_TIMEOUT_MS } from './channelExec'
 import { shQuote } from './pathSafety'
 
 const UPLOAD_CHUNK_BYTES = 64 * 1024
-const CANCEL_MESSAGE = '传输已取消'
 
 export interface ShellTransferHooks {
+  commit?: (rename: () => Promise<void>) => Promise<void>
   isPaused: () => boolean
   isCancelled: () => boolean
   waitIfPaused: () => Promise<void>
@@ -20,11 +19,14 @@ export interface ShellTransferHooks {
   registerStream?: (ctrl: { pause: () => void; resume: () => void; abort: () => void }) => void
 }
 
-/**
- * 上传：cat > <part> && mv -f -- <part> <target>，边读边写并处理背压。
- *
- * 用 .swb-part 中转，保证远端永远看不到半截文件；取消走 rm -f 清理中转文件。
- */
+async function commitFile(hooks: ShellTransferHooks, rename: () => Promise<void>): Promise<void> {
+  if (hooks.commit) return hooks.commit(rename)
+  if (hooks.isPaused()) await hooks.waitIfPaused()
+  if (hooks.isCancelled()) throw new TransferCancelledError()
+  await rename()
+}
+
+/** 远端收到 EOF 也可能是本地读失败。单独校验临时文件后才允许改名。 */
 export async function shellUploadFile(
   client: Client,
   localPath: string,
@@ -33,10 +35,10 @@ export async function shellUploadFile(
 ): Promise<void> {
   const stat = statSync(localPath)
   const total = stat.size
-  const part = remotePath + '.swb-part'
-  const command =
-    'cat > ' + shQuote(part) + ' && mv -f -- ' + shQuote(part) + ' ' + shQuote(remotePath)
-
+  const part = `${remotePath}.${randomUUID()}.swb-part`
+  const command = 'cat > ' + shQuote(part)
+  let sent = 0
+  hooks.onProgress(sent, total)
   let cancelled = false
   /*
    * 用「盒子」而不是裸 let：feedError 只在下面的闭包里被赋值，TS 在闭包外
@@ -47,7 +49,6 @@ export async function shellUploadFile(
 
   const feed = async (h: ChannelHandle): Promise<void> => {
     const rs = createReadStream(localPath, { highWaterMark: UPLOAD_CHUNK_BYTES })
-    let sent = 0
     try {
       for await (const chunk of rs) {
         if (hooks.isCancelled()) {
@@ -80,51 +81,38 @@ export async function shellUploadFile(
       rs.destroy()
     }
 
-    // 先算成布尔再判断：在这里直接判 feedError !== null 会让 TS 把后续
-    // 分支里的 feedError 收窄成 null，后面报错文案就读不到了。
-    const aborted = cancelled || feedState.error !== null
-    if (aborted) {
+    if (cancelled || feedState.error !== null) {
       h.close()
       return
     }
-    hooks.onProgress(total, total)
     h.end()
   }
 
   let feedDone: Promise<void> = Promise.resolve()
-  const result = await execChannel(client, command, {
-    timeoutMs: TRANSFER_TIMEOUT_MS,
-    // 同下载侧：控制块要在通道一建好就可用，不能等 onStdin 的 setImmediate
-    onChannel: (h) => {
-      hooks.registerStream?.({
-        pause: () => h.pause(),
-        resume: () => h.resume(),
-        abort: () => h.close()
-      })
-    },
-    onStdin: (h) => {
-      feedDone = feed(h)
+  try {
+    const result = await execChannel(client, command, {
+      timeoutMs: TRANSFER_TIMEOUT_MS,
+      onChannel: (h) => {
+        hooks.registerStream?.({ pause: h.pause, resume: h.resume, abort: h.close })
+      },
+      onStdin: (h) => {
+        feedDone = feed(h)
+      }
+    })
+    await feedDone
+    if (cancelled || hooks.isCancelled()) throw new TransferCancelledError()
+    if (result.code !== 0 || feedState.error !== null) {
+      throw new Error('上传失败：' + (result.stderr || feedState.error || 'exit ' + String(result.code)))
     }
-  })
-  await feedDone
-
-  if (cancelled) {
+    checkSize(sent, total)
+    const stored = await shellSize(client, part)
+    hooks.onProgress(stored, total)
+    checkSize(stored, total)
+    if (hooks.isCancelled()) throw new TransferCancelledError()
+    await commitShellFile(client, remotePath, part, (rename) => commitFile(hooks, rename))
+  } catch (error) {
     await cleanupQuiet(client, 'rm -f -- ' + shQuote(part))
-    throw new Error(CANCEL_MESSAGE + '：' + remotePath)
-  }
-  if (feedState.error !== null) {
-    await cleanupQuiet(client, 'rm -f -- ' + shQuote(part))
-    /*
-     * 通道被对端关掉时，真正的死因在 stderr 里（没有权限 / 磁盘满 / 目标目录不存在），
-     * 而 feedState.error 只是一句「远端通道已关闭（对端命令已退出）」的通用文案。
-     * 先报 stderr，用户才知道该改什么。
-     */
-    const detail = result.code !== 0 && result.stderr ? result.stderr : feedState.error
-    throw new Error('上传失败：' + detail)
-  }
-  if (result.code !== 0) {
-    await cleanupQuiet(client, 'rm -f -- ' + shQuote(part))
-    throw new Error('上传失败：' + (result.stderr || 'exit ' + String(result.code)))
+    throw error
   }
 }
 
@@ -139,15 +127,8 @@ export async function shellDownloadFile(
   localPath: string,
   hooks: ShellTransferHooks
 ): Promise<void> {
-  const sizeRes = await execChannel(client, 'wc -c < ' + shQuote(remotePath), {
-    timeoutMs: SMALL_OP_TIMEOUT_MS
-  })
-  if (sizeRes.code !== 0) {
-    throw new Error('读取远端文件大小失败：' + (sizeRes.stderr || 'exit ' + String(sizeRes.code)))
-  }
-  const parsedTotal = Number(sizeRes.stdout.toString('utf8').trim())
-  const total = Number.isFinite(parsedTotal) ? parsedTotal : 0
-
+  const total = await shellSize(client, remotePath)
+  hooks.onProgress(0, total)
   const partPath = localPath + '.part'
   const fd = openSync(partPath, 'w')
   let written = 0
@@ -161,11 +142,7 @@ export async function shellDownloadFile(
   const closeFd = (): void => {
     if (closed) return
     closed = true
-    try {
-      closeSync(fd)
-    } catch {
-      /* 已关闭 */
-    }
+    closeSync(fd)
   }
   /*
    * 写盘失败（磁盘满最常见）：不能在 'data' 回调里抛，那会变成未捕获异常。
@@ -187,14 +164,19 @@ export async function shellDownloadFile(
           return
         }
         try {
-          writeSync(fd, chunk)
+          let offset = 0
+          while (offset < chunk.length) {
+            const count = writeSync(fd, chunk, offset, chunk.length - offset)
+            if (!count) throw new Error('本地文件写入未取得进展')
+            offset += count
+            written += count
+          }
         } catch (e) {
           failState.write = e instanceof Error ? e.message : String(e)
           cancelled = true
           ctrl?.abort()
           return
         }
-        written += chunk.length
         hooks.onProgress(written, total)
         if (hooks.isCancelled()) {
           cancelled = true
@@ -239,49 +221,38 @@ export async function shellDownloadFile(
     })
 
     if (failState.write !== null) {
-      droppedPart(partPath, closeFd)
       throw new Error('下载失败：写入本地文件出错（' + String(failState.write) + '）')
     }
     if (cancelled || hooks.isCancelled()) {
-      droppedPart(partPath, closeFd)
-      throw new Error(CANCEL_MESSAGE + '：' + remotePath)
+      throw new TransferCancelledError()
     }
     if (result.code !== 0) {
-      droppedPart(partPath, closeFd)
       throw new Error('下载失败：' + (result.stderr || 'exit ' + String(result.code)))
     }
 
     closeFd()
     hooks.onProgress(written, total)
-    try {
-      renameSync(partPath, localPath)
-    } catch (e) {
+    checkSize(written, total)
+    await commitFile(hooks, async () => {
       try {
-        unlinkSync(partPath)
-      } catch {
-        /* 忽略 */
+        await fs.rename(partPath, localPath)
+      } catch (e) {
+        throw new Error(
+          '下载失败：无法落盘到 ' + localPath + '（' + (e instanceof Error ? e.message : String(e)) + '）'
+        )
       }
-      throw new Error(
-        '下载失败：无法落盘到 ' + localPath + '（' + (e instanceof Error ? e.message : String(e)) + '）'
-      )
-    }
+    })
   } catch (e) {
-    closeFd()
+    try {
+      closeFd()
+    } catch {
+      /* 保留最先发生的写入错误 */
+    }
     try {
       unlinkSync(partPath)
     } catch {
       /* 可能已删除 */
     }
     throw e
-  }
-}
-
-/** 关闭句柄并删掉半截 .part，供下载失败/取消路径使用。 */
-function droppedPart(partPath: string, close: () => void): void {
-  close()
-  try {
-    unlinkSync(partPath)
-  } catch {
-    /* 忽略 */
   }
 }

@@ -162,6 +162,8 @@ export async function recordFromEvent(
     via,
     localPath: e.localPath,
     remotePath: e.remotePath,
+    remoteDir: e.remoteDir,
+    keepRoot: e.keepRoot,
     fileName,
     size: e.total,
     transferred: e.transferred,

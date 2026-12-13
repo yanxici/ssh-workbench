@@ -18,12 +18,13 @@ import {
   isMissingEntry,
   isRetryable
 } from './errors'
+import { checkSize } from '../fileIntegrity'
 import { formatBytes, partPathOf, sleep, withTimeout } from './pathHelpers'
-import { pClose, pFstat, pOpen, readRemoteRange } from './sftpPrimitives'
+import { pClose, pFstat, pOpen, pStat, readRemoteRange } from './sftpPrimitives'
 import {
   checkpoint,
   closeLocalQuietly,
-  commitPartFile,
+  commitTransfer,
   makeReporter,
   readLocalChunk,
   readRemoteTail,
@@ -35,7 +36,7 @@ import type { ResumeHooks, TransferControl } from './types'
  * 下载单个文件（远端 → 本地），返回实际写入字节数。
  *
  * 先写 <文件名>.part，全部写完再 rename 成最终名；
- * 断线/失败保留 .part 供下次续传，仅用户取消才删除 .part。
+ * 断线/失败保留 .part 供下次续传，取消或确认内容不完整时删除 .part。
  */
 export async function downloadFileChunked(
   sftp: SFTPWrapper,
@@ -50,7 +51,7 @@ export async function downloadFileChunked(
   let conn = sftp
   let handle: Buffer | null = null
   let local: FileHandle | null = null
-  let total = 0
+  let expectedSize = -1
   let pos = 0
   let attempts = 0
   const deadline = Date.now() + RECOVER_DEADLINE_MS
@@ -63,18 +64,20 @@ export async function downloadFileChunked(
           META_TIMEOUT_MS,
           '打开远端文件'
         )
-        const st = await withTimeout(
-          pFstat(conn, handle).catch(() => null),
-          META_TIMEOUT_MS,
-          '读取远端文件状态'
-        )
-        total = st && st.isFile() ? st.size : 0
+        // 首次拿到的大小跨重连保留，源文件中途缩小时仍按原大小校验。
+        if (expectedSize < 0) {
+          const st = await pFstat(conn, handle)
+            .catch(() => pStat(conn, remotePath))
+            .catch(() => null)
+          if (st?.isFile() && st.size >= 0) expectedSize = st.size
+        }
+        const total = Math.max(0, expectedSize)
         let localSize = 0
         if (existsSync(partPath)) {
           const lst = await fs.stat(partPath).catch(() => null)
           localSize = lst && lst.isFile() ? lst.size : 0
         }
-        if (localSize > 0 && (total === 0 || localSize <= total)) {
+        if (localSize > 0 && (expectedSize < 0 || localSize <= expectedSize)) {
           const len = Math.min(FINGERPRINT_BYTES, localSize)
           const remoteAt = Math.max(0, localSize - len)
           const [remoteTail, localTail] = await Promise.all([
@@ -90,12 +93,12 @@ export async function downloadFileChunked(
           pos = 0
           return fs.open(partPath, 'w')
         })
-        if (pos > 0) await local.truncate(pos).catch(() => undefined)
+        if (pos > 0) await local.truncate(pos)
         onBytes(pos, total)
-        while (total === 0 || pos < total) {
+        while (expectedSize < 0 || pos < expectedSize) {
           await checkpoint(ctl)
           const pending: Array<
-            Promise<{ pos: number; expected: number; bytes: number; buf: Buffer }>
+            Promise<{ expected: number; bytes: number; buf: Buffer }>
           > = []
           for (let i = 0; i < CHUNK_INFLIGHT; i += 1) {
             const chunkPos = pos + i * CHUNK_SIZE
@@ -103,7 +106,6 @@ export async function downloadFileChunked(
             const len = total > 0 ? Math.min(CHUNK_SIZE, total - chunkPos) : CHUNK_SIZE
             pending.push(
               readRemoteRange(conn, handle, len, chunkPos).then((buf) => ({
-                pos: chunkPos,
                 expected: len,
                 bytes: buf.length,
                 buf
@@ -118,9 +120,14 @@ export async function downloadFileChunked(
               eof = true
               break
             }
-            await local.write(c.buf, 0, c.bytes, c.pos)
-            pos = c.pos + c.bytes
-            onBytes(pos, total)
+            let offset = 0
+            while (offset < c.bytes) {
+              const { bytesWritten } = await local.write(c.buf, offset, c.bytes - offset, pos)
+              if (!bytesWritten) throw new Error('本地文件写入未取得进展')
+              offset += bytesWritten
+              pos += bytesWritten
+              onBytes(pos, total)
+            }
             if (c.bytes < c.expected) {
               eof = true
               break
@@ -128,9 +135,11 @@ export async function downloadFileChunked(
           }
           if (eof) break
         }
-        await closeLocalQuietly(local)
+        await local.close()
         local = null
-        await commitPartFile(partPath, localPath)
+        if (expectedSize >= 0 && pos !== expectedSize) await silentUnlinkLocal(partPath)
+        checkSize(pos, expectedSize)
+        await commitTransfer(ctl, () => fs.rename(partPath, localPath))
         return pos
       } catch (err) {
         if (local) {
@@ -141,12 +150,7 @@ export async function downloadFileChunked(
           await pClose(conn, handle)
           handle = null
         }
-        if (ctl.cancelled || err instanceof TransferCancelledError) {
-          await silentUnlinkLocal(partPath)
-          throw new TransferCancelledError()
-        }
-        if (err instanceof TransferAbortedError) {
-          await silentUnlinkLocal(partPath)
+        if (ctl.cancelled || err instanceof TransferCancelledError || err instanceof TransferAbortedError) {
           throw err
         }
         attempts += 1
@@ -154,12 +158,20 @@ export async function downloadFileChunked(
           throw err
         }
         hooks.notify(
-          `连接中断，正在重连后续传（第 ${attempts} 次，已完成 ${formatBytes(pos)} / ${formatBytes(total)}）`
+          `连接中断，正在重连后续传（第 ${attempts} 次，已完成 ${formatBytes(pos)} / ${formatBytes(expectedSize)}）`
         )
         conn = await hooks.recover()
         await sleep(RECOVER_POLL_MS)
       }
     }
+  } catch (err) {
+    // 重连失败也会从循环的 catch 直接退出，取消清理必须覆盖这条路径。
+    if (ctl.cancelled || err instanceof TransferCancelledError) {
+      await silentUnlinkLocal(partPath)
+      throw new TransferCancelledError()
+    }
+    if (err instanceof TransferAbortedError) await silentUnlinkLocal(partPath)
+    throw err
   } finally {
     await closeLocalQuietly(local)
     if (handle) await pClose(conn, handle)
@@ -187,6 +199,6 @@ export async function transferDownload(
   }
   const written = await downloadFileChunked(sftp, ctl, ctl.remotePath, ctl.localPath, onBytes, hooks)
   if (!announced) reporter.report(true)
-  ctl.transferred = Math.max(written, ctl.total)
-  ctl.total = ctl.transferred
+  ctl.transferred = written
+  if (!ctl.total) ctl.total = written
 }

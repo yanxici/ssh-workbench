@@ -335,6 +335,8 @@ export const IPC = {
   WIN_MINIMIZE: 'win:minimize',
   WIN_TOGGLE_MAX: 'win:toggle-max',
   WIN_CLOSE: 'win:close',
+  /** 渲染层回应主进程的关闭前未保存检查（allow / pending / cancel） */
+  WIN_CLOSE_REPLY: 'win:close-reply',
   /** 把窗口提到前台并聚焦（点系统通知时用） */
   WIN_FOCUS: 'win:focus',
   /** 查询窗口当前是否聚焦（渲染层据此决定发不发系统通知） */
@@ -415,7 +417,9 @@ export const IPC = {
    * 只在「确认远端没有 sftp 子系统」时发一次；渲染层拿它在文件面板上挂角标，
    * 并关掉依赖 SFTP 语义的能力（如远端权限位、mtime 跳过）。
    */
-  EVT_SFTP_MODE: 'evt:sftp-mode'
+  EVT_SFTP_MODE: 'evt:sftp-mode',
+  /** 主进程拦截到窗口关闭请求，通知渲染层检查未保存编辑器并由用户决策 */
+  EVT_WIN_CLOSE_REQUEST: 'evt:win-close-request'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

@@ -2,10 +2,11 @@ import type { SFTPWrapper } from 'ssh2'
 import { promises as fs } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import type { TransferProgressEvent, TransferTask } from '@shared/types'
+import { backupPath, withFileBackup } from '../fileIntegrity'
 import { META_TIMEOUT_MS, PROGRESS_THROTTLE_MS } from './constants'
 import { TransferAbortedError, TransferCancelledError } from './errors'
 import { sleep, withTimeout } from './pathHelpers'
-import { pRename, pStat, pUnlink, readRemoteRange } from './sftpPrimitives'
+import { pRename, pStat, pUnlink, readRemoteRange, statIfPresent } from './sftpPrimitives'
 import type { ResumeHooks, TransferControl } from './types'
 
 /** 唤醒所有挂在暂停点上的等待者 */
@@ -49,6 +50,7 @@ export function eventOf(
     direction: ctl.direction,
     localPath: ctl.localPath,
     remotePath: ctl.remotePath,
+    ...(ctl.remoteDir !== undefined && { remoteDir: ctl.remoteDir, keepRoot: ctl.keepRoot }),
     transferred: ctl.transferred,
     total: ctl.total,
     unit: ctl.unit,
@@ -68,16 +70,6 @@ export function makeReporter(
   const startedAt = Date.now()
   let lastEmit = 0
   let lastBytes = 0
-  const base = (): Omit<TransferProgressEvent, 'status' | 'speedBps'> => ({
-    taskId,
-    sessionId: ctl.sessionId,
-    direction: ctl.direction,
-    localPath: ctl.localPath,
-    remotePath: ctl.remotePath,
-    transferred: ctl.transferred,
-    total: ctl.total,
-    unit: ctl.unit
-  })
 
   return {
     report: (force?: boolean): void => {
@@ -87,7 +79,7 @@ export function makeReporter(
       const speed = ((ctl.transferred - lastBytes) * 1000) / span
       lastEmit = now
       lastBytes = ctl.transferred
-      emit({ ...base(), status: 'running', speedBps: Math.max(0, Math.round(speed)) })
+      emit(eventOf(ctl, taskId, 'running', { speedBps: Math.max(0, Math.round(speed)) }))
     },
     elapsed: (): number => Date.now() - startedAt
   }
@@ -109,75 +101,47 @@ export async function closeLocalQuietly(fh: FileHandle | null): Promise<void> {
   if (fh) await fh.close().catch(() => undefined)
 }
 
-/**
- * 把写完的 .part 提交成正式文件。
- *
- * 目标名理论上在入队时就已经用 uniqueLocalPath 避开了重名，但排队到真正开写
- * 之间隔着一段时间，用户完全可能在这期间自己放了个同名文件进来。这时候
- * 直接 rename 会失败（Windows 上 EEXIST/EPERM），所以按最小代价退一步：
- * 删掉占位目标再 rename 一次。两次都失败就上抛 —— 此时 .part 还在，数据没丢。
- */
-export async function commitPartFile(partPath: string, target: string): Promise<void> {
+/** 探测目标或备份都可能耗时，必须在实际改名处检查取消。 */
+export async function commitTransfer(
+  ctl: TransferControl,
+  rename: () => Promise<void>
+): Promise<void> {
+  await checkpoint(ctl)
+  if (ctl.cancelled) throw new TransferCancelledError()
+  const finalCommit = ctl.unit === 'bytes' || ctl.transferred + 1 === ctl.total
+  const prevCommitting = ctl.committing
+  // 改名/备份替换临界区不可被取消撕裂；非末文件提交完后恢复原状态以允许目录中后续文件取消
+  ctl.committing = true
   try {
-    await fs.rename(partPath, target)
-    return
-  } catch {
-    // 目标已存在时改名会失败，删掉再试一次（与上传侧 rename 到已存在路径同策）
+    await rename()
+  } finally {
+    if (!finalCommit) ctl.committing = prevCommitting
   }
-  await fs.unlink(target).catch(() => undefined)
-  await fs.rename(partPath, target)
 }
 
-/**
- * 把写完的远端 .part 提交成正式文件，覆盖前先留一份 .bak。
- *
- * 与本地 commitPartFile 同形，但远端多一步备份：SFTP 的 rename 在目标已存在时
- * 行为因服务器而异（OpenSSH 默认覆盖，部分嵌入式 sftp-server 直接失败），
- * 所以先把目标改名成 .bak，再改名 .part → 目标，两步都不成功就回滚并上抛。
- * 覆盖式上传把原文件悄悄吃掉，和「上传」这个动作的直觉正好相反。
- */
 export async function commitRemotePart(
   sftp: SFTPWrapper,
   partPath: string,
-  target: string
+  target: string,
+  ctl: TransferControl
 ): Promise<void> {
-  const bak = `${target}.bak`
-  const existed = await pStat(sftp, target).then(
-    () => true,
-    () => false
-  )
-  let backedUp = false
-  if (existed) {
-    await pUnlink(sftp, bak, false).catch(() => undefined)
-    try {
-      await pRename(sftp, target, bak)
-      backedUp = true
-    } catch {
-      /* 备份失败也继续：下面 rename 失败时会再退一步删掉目标重试 */
-    }
-  }
-  const dropBak = async (): Promise<void> => {
-    if (backedUp) await pUnlink(sftp, bak, false).catch(() => undefined)
-  }
-  try {
-    await pRename(sftp, partPath, target)
-    await dropBak()
+  const existing = await statIfPresent(sftp, target)
+  const commit = (): Promise<void> => pRename(sftp, partPath, target)
+  if (!existing) {
+    await commitTransfer(ctl, commit)
     return
-  } catch (err) {
-    if (!backedUp) {
-      // 目标还占着名字（服务器不接受覆盖式 rename）：删掉再试一次
-      await pUnlink(sftp, target, false).catch(() => undefined)
-      try {
-        await pRename(sftp, partPath, target)
-        await dropBak()
-        return
-      } catch {
-        /* 落到下面的回滚 */
-      }
-    }
-    if (backedUp) await pRename(sftp, bak, target).catch(() => undefined)
-    throw err
   }
+  if (existing.isDirectory()) throw new Error('目标是目录，已中止覆盖')
+  const backup = backupPath(target)
+  await commitTransfer(ctl, () =>
+    withFileBackup(
+      backup,
+      () => pRename(sftp, target, backup),
+      commit,
+      () => pRename(sftp, backup, target),
+      () => silentUnlinkRemote(sftp, backup)
+    )
+  )
 }
 
 /**

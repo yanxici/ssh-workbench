@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type { RecordErrorInput } from '../../src/main/store/errorLog'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 
 describe('safeStorage degradation warning (real vault)', () => {
   let testDir: string
-  let mockRecordErrorCalls: any[]
+  let mockRecordErrorCalls: RecordErrorInput[]
 
   beforeEach(() => {
     testDir = mkdtempSync(join(tmpdir(), 'portix-vault-test-'))
@@ -34,7 +35,7 @@ describe('safeStorage degradation warning (real vault)', () => {
     }))
 
     vi.doMock('../../src/main/store/errorLog', () => ({
-      recordError: (input: any) => {
+      recordError: (input: RecordErrorInput) => {
         mockRecordErrorCalls.push(input)
         return Promise.resolve({ id: 'test-error', at: Date.now(), count: 1, ...input })
       }
@@ -110,4 +111,3 @@ describe('safeStorage degradation warning (real vault)', () => {
     expect(retrievedB.password).toBe('pwd-b')
   })
 })
-

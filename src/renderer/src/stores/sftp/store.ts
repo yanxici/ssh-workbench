@@ -112,6 +112,15 @@ export const useSftpStore = create<SftpState>()((rawSet, get, api) => {
     editorConflict: null,
     editorReadMs: 0,
     editorCloseRequest: 0,
+    editorTabsLimitRequest: null,
+    confirmEditorTabsLimit: (expected) => {
+      const req = get().editorTabsLimitRequest
+      if (!req || req !== expected) return
+      set({ editorTabsLimitRequest: null })
+      // 提交阶段再原子淘汰最旧脏标签，避免远端读取失败时提前删掉草稿
+      void get().openEditor(req.pending.sessionId, req.pending.path, { evictOldest: true })
+    },
+    cancelEditorTabsLimit: () => set({ editorTabsLimitRequest: null }),
     pendingEditorOpen: null,
     openingEditor: null,
     busyPaths: [],

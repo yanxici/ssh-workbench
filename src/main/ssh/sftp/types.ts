@@ -28,6 +28,9 @@ export interface TransferControl {
   direction: 'upload' | 'download'
   localPath: string
   remotePath: string
+  remoteDir?: string
+  /** 最后一次改名已发出，不能再接受取消或暂停。 */
+  committing?: boolean
   transferred: number
   total: number
   unit: 'bytes' | 'files'

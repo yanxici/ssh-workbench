@@ -19,6 +19,7 @@ import { useGotoLine } from './remoteEditor/useGotoLine'
 import { useEditorView } from './remoteEditor/useEditorView'
 import { useEditorHotkeys } from './remoteEditor/useEditorHotkeys'
 import { useSaveLifecycle } from './remoteEditor/useSaveLifecycle'
+import { useDraftRegistration } from './remoteEditor/useDraftRegistration'
 import { EditorToolbar } from './remoteEditor/EditorToolbar'
 import {
   EditorCloseConfirmBar,
@@ -158,6 +159,7 @@ export function RemoteEditor({
   const goto = useGotoLine({ viewRef, cursorLine: cursor.line, setContextMenu: menu.setContextMenu })
 
   const lifecycle = useSaveLifecycle({ dirty, conflict, revision, savingRef })
+  useDraftRegistration({ sessionId, path, revision, viewRef, savedDocRef, dirtyRef, setDirty })
 
   const requestClose = (): void => {
     if (lifecycle.isBusy()) return

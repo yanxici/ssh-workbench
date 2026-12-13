@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import { getMainWindow, setMainWindow } from '../windowRef'
+import { bindCloseGuard } from '../window/closeGuard'
 import { pickIconPath } from '../window/icon'
 import { isWebUrl } from '../util/urlGuard'
 import { isInternalPageUrl, registerInternalPageUrl } from '../util/internalPage'
@@ -59,6 +60,8 @@ export function createWindow(startupPrefs: StartupPrefs): BrowserWindow {
   })
 
   setMainWindow(win)
+  const smoke = process.argv.includes('--smoke') || process.env.SSHW_SMOKE === '1'
+  bindCloseGuard(win, smoke)
   win.once('ready-to-show', () => {
     log('window ready-to-show')
     bootLog('window ready-to-show')
@@ -148,7 +151,7 @@ export function createWindow(startupPrefs: StartupPrefs): BrowserWindow {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
-  if (process.argv.includes('--smoke') || process.env.SSHW_SMOKE === '1') {
+  if (smoke) {
     void import('../smoke').then((m) => m.runSmoke(win))
   }
   return win

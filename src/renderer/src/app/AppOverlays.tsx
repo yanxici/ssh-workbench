@@ -1,12 +1,17 @@
 import type * as React from 'react'
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Command } from '@shared/types'
 import { useLayoutStore } from '@/stores/layoutStore'
 import { useUiStore } from '@/stores/uiStore'
+import { useSftpStore } from '@/stores/sftpStore'
 import { useExecutionStore } from '@/stores/executionStore'
+import { useToastStore } from '@/stores/toastStore'
 // 纯类型导入：编译期擦除，不会把弹窗模块拉回首包
 import type * as ExecutionDialogsModule from '@/components/execution/ExecutionDialogs'
 import { ToastHost } from '@/components/ui'
+import { UnsavedExitDialog } from '@/components/files/UnsavedExitDialog'
+import { checkDirtyDocuments, handleWinCloseRequest, saveAllAndCheckClean } from './closeWindowGuard'
+import { useI18n } from '@/i18n'
 /**
  * 面板 chunk 的空闲预加载与骨架兜底（阶段 2）。
  *
@@ -17,7 +22,6 @@ import { ToastHost } from '@/components/ui'
 import { PanelSkeleton } from '@/components/panels/PanelSkeleton'
 import { panelIdFor } from '@/lib/panelPrefetch'
 import { PANEL_BY_ID, PANELS, usePanelOpenState } from '@/lib/panelRegistry'
-import { useI18n } from '@/i18n'
 
 /**
  * 重量级功能面板改为按需加载。
@@ -95,6 +99,68 @@ export function AppOverlays({
 
   const varPending = useExecutionStore((s) => Boolean(s.pending))
   const dangerPending = useExecutionStore((s) => Boolean(s.danger))
+
+  const [pendingCloseToken, setPendingCloseToken] = useState<string | null>(null)
+  const pendingCloseTokenRef = useRef<string | null>(null)
+
+  /*
+   * 订阅主进程关窗请求事件
+   */
+  useEffect(() => {
+    const unsubscribe = window.api.on.winCloseRequest(({ token }) => {
+      handleWinCloseRequest(
+        token,
+        useSftpStore.getState,
+        window.api.win.replyClose,
+        (nextToken) => {
+          pendingCloseTokenRef.current = nextToken
+          setPendingCloseToken(nextToken)
+        }
+      )
+    })
+    return unsubscribe
+  }, [])
+
+  const handleSaveAllAndClose = async (): Promise<void> => {
+    const token = pendingCloseTokenRef.current
+    if (token === null) return
+
+    const allClean = await saveAllAndCheckClean(useSftpStore.getState)
+
+    if (allClean) {
+      // 全部保存成功且干净，放行关闭
+      pendingCloseTokenRef.current = null
+      setPendingCloseToken(null)
+      void window.api.win.replyClose({ token, action: 'allow' })
+    } else {
+      // 有文件保存失败/冲突/仍在加载/保存期间又被修改
+      pendingCloseTokenRef.current = null
+      setPendingCloseToken(null)
+      void window.api.win.replyClose({ token, action: 'cancel' })
+      useToastStore.getState().push({
+        kind: 'warning',
+        title: t('editor.saveAllFailedTitle'),
+        detail: t('editor.saveAllFailedDetail')
+      })
+    }
+  }
+
+  const handleDiscardAndClose = (): void => {
+    const token = pendingCloseTokenRef.current
+    if (token === null) return
+    pendingCloseTokenRef.current = null
+    setPendingCloseToken(null)
+    void window.api.win.replyClose({ token, action: 'allow' })
+  }
+
+  const handleCancelClose = (): void => {
+    const token = pendingCloseTokenRef.current
+    if (token === null) return
+    pendingCloseTokenRef.current = null
+    setPendingCloseToken(null)
+    void window.api.win.replyClose({ token, action: 'cancel' })
+  }
+
   /*
    * 启动后空闲时预取弹窗 chunk：用户第一次点带变量/危险命令时弹窗即刻出现，
    * 不会因为现取 chunk 慢半拍。失败静默，真正需要时 lazy() 会再试。
@@ -165,6 +231,15 @@ export function AppOverlays({
         <Suspense fallback={null}>
           <DangerConfirmDialog />
         </Suspense>
+      )}
+      {pendingCloseToken !== null && (
+        <UnsavedExitDialog
+          open={pendingCloseToken !== null}
+          dirtyTabs={checkDirtyDocuments(useSftpStore.getState()).dirtyTabs}
+          onSaveAll={handleSaveAllAndClose}
+          onDiscardAll={handleDiscardAndClose}
+          onCancel={handleCancelClose}
+        />
       )}
       <ToastHost />
     </>

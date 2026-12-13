@@ -6,6 +6,7 @@ import { sessionManager } from '../ssh/sessionManager'
 import { recorder } from '../ssh/recorder'
 import { JsonStore } from '../store/jsonStore'
 import { getSerialWatcher } from '../transport/serialWatcherHolder'
+import { needsCloseApproval } from '../window/closeGuard'
 import { getMainWindow } from '../windowRef'
 import { closeAllCastLogs } from '../store/castLogStore'
 import { bootLog } from './logging'
@@ -96,11 +97,21 @@ export function registerQuitLifecycle(): void {
    */
   type QuitPhase = 'idle' | 'flushing' | 'ready'
   let quitPhase: QuitPhase = 'idle'
+  let quitRequested = false
+  const cancelQuit = (): void => {
+    quitRequested = false
+  }
   app.on('before-quit', (event) => {
     bootLog('before-quit fired')
     if (quitPhase === 'ready') return
     event.preventDefault()
     if (quitPhase === 'flushing') return
+    const win = getMainWindow()
+    if (win && needsCloseApproval(win, cancelQuit)) {
+      quitRequested = true
+      win.close()
+      return
+    }
     quitPhase = 'flushing'
 
     // 先起录屏收尾：stopAllAndFlush 内部要等 stream 的 close，不能排在超时之后
@@ -131,6 +142,6 @@ export function registerQuitLifecycle(): void {
 
   app.on('window-all-closed', () => {
     bootLog('window-all-closed fired')
-    if (process.platform !== 'darwin') app.quit()
+    if (quitRequested || process.platform !== 'darwin') app.quit()
   })
 }

@@ -24,7 +24,8 @@ import type {
   TunnelConfig,
   TunnelInput,
   TunnelRuntimeInfo,
-  UpdateStatus
+  UpdateStatus,
+  WinCloseReplyInput
 } from '../types'
 import type {
   TunnelQuickStartInput,
@@ -107,6 +108,7 @@ export interface IpcInvokeOpsContract {
   'win:minimize': { args: []; result: void }
   'win:toggle-max': { args: []; result: void }
   'win:close': { args: []; result: void }
+  'win:close-reply': { args: [WinCloseReplyInput]; result: void }
   'win:focus': { args: []; result: void }
   'win:is-focused': { args: []; result: boolean }
   'notify:show': { args: [TaskNotifyPayload]; result: boolean }

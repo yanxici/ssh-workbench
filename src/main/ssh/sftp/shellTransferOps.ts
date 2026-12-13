@@ -1,10 +1,9 @@
 import type { Client } from 'ssh2'
 import { promises as fs } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import type { TransferProgressEvent } from '@shared/types'
 import { execCollect } from '../exec'
 import {
-  safeRelativeSegments,
   shQuote,
   shellDownloadFile,
   shellMkdir,
@@ -20,8 +19,8 @@ import {
   isRetryable
 } from './errors'
 import { walkLocalTree } from './folderTransferOps'
-import { joinRemote } from './pathHelpers'
-import { checkpoint, eventOf, makeReporter } from './transferHelpers'
+import { createDownloadAllocator, joinRemote, remoteDirname } from './pathHelpers'
+import { checkpoint, commitTransfer, eventOf, makeReporter } from './transferHelpers'
 import type { TransferControl } from './types'
 
 /** 探远端路径类型：shell 通道没有 lstat，只能用 test 内建询问 */
@@ -54,6 +53,7 @@ export function bridgeShellHooks(
   const reporter = makeReporter(ctl, taskId, emit)
   let announced = false
   return {
+    commit: (rename) => commitTransfer(ctl, rename),
     isPaused: () => ctl.paused,
     isCancelled: () => ctl.cancelled,
     waitIfPaused: async () => {
@@ -105,7 +105,6 @@ export async function transferUploadShell(
     throw err
   }
   if (ctl.total <= 0) ctl.total = ctl.transferred
-  ctl.transferred = Math.max(ctl.transferred, ctl.total)
 }
 
 /** 单文件下载（shell 后端） */
@@ -131,7 +130,6 @@ export async function transferDownloadShell(
     throw err
   }
   if (ctl.total <= 0) ctl.total = ctl.transferred
-  ctl.transferred = Math.max(ctl.transferred, ctl.total)
 }
 
 /** 上传目录（shell 后端）：进度按「已完成文件数 / 总文件数」 */
@@ -144,9 +142,10 @@ export async function transferUploadShellDir(
   const localDir = ctl.localPath
   const remoteDir = ctl.keepRoot
     ? ctl.remotePath
-    : ctl.remotePath.slice(0, ctl.remotePath.lastIndexOf('/')) || '/'
+    : ctl.remoteDir ?? remoteDirname(ctl.remotePath)
   const { files, dirs, links, truncated } = await walkLocalTree(localDir, UPLOAD_FILE_LIMIT)
 
+  await checkpoint(ctl)
   if (ctl.keepRoot || (files.length === 0 && dirs.length === 0)) {
     await shellMkdir(client, remoteDir, true)
   }
@@ -217,6 +216,7 @@ export async function transferDownloadShellDir(
 ): Promise<void> {
   const remoteDir = ctl.remotePath
   const localDir = ctl.localPath
+  const allocate = createDownloadAllocator(localDir)
   const entries = await shellWalkRemote(client, remoteDir, DOWNLOAD_FILE_LIMIT, MAX_WALK_DEPTH)
   const dirs = entries.filter((e) => e.isDir)
   const files = entries.filter((e) => !e.isDir)
@@ -231,14 +231,14 @@ export async function transferDownloadShellDir(
   await fs.mkdir(localDir, { recursive: true })
   for (const d of dirs) {
     await checkpoint(ctl)
-    await fs.mkdir(join(localDir, ...safeRelativeSegments(d.relPath)), { recursive: true })
+    await fs.mkdir(allocate(d.relPath), { recursive: true })
   }
 
   let done = 0
   const failed: Array<{ path: string; message: string }> = []
   for (const f of files) {
     await checkpoint(ctl)
-    const target = join(localDir, ...safeRelativeSegments(f.relPath))
+    const target = allocate(f.relPath)
     await fs.mkdir(dirname(target), { recursive: true })
     try {
       await shellDownloadFile(

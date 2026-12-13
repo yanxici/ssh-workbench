@@ -65,6 +65,13 @@ export interface SftpUploadOptions {
   force?: boolean
 }
 
+export interface SftpDownloadOptions {
+  /** 从传输记录手动重试时置 true：允许复用同目标遗留的 .part 断点续传 */
+  resume?: boolean
+  /** 重试时的原目标本地路径（须位于 localDir 内且正式文件尚不存在） */
+  resumeLocalPath?: string
+}
+
 export interface SftpDialogResult {
   canceled: boolean
   count: number

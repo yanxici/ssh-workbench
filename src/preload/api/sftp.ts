@@ -78,8 +78,10 @@ export const sftpApi = {
   download: (
     sessionId: string,
     remotePaths: string[],
-    localDir: string
-  ): Promise<IpcResult<string[]>> => invoke(IPC.SFTP_DOWNLOAD, sessionId, remotePaths, localDir),
+    localDir: string,
+    options?: { resume?: boolean; resumeLocalPath?: string }
+  ): Promise<IpcResult<string[]>> =>
+    invoke(IPC.SFTP_DOWNLOAD, sessionId, remotePaths, localDir, options),
   /** force=true 表示不做「大小+修改时间一致就跳过」，整份重传 */
   uploadDialog: (
     sessionId: string,

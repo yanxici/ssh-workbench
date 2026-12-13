@@ -65,6 +65,7 @@ export function useEditorStream({
   useEffect(() => {
     if (!streamId || !ready) return
     let cancelled = false
+    let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let readMs = 0
     let appendMs = 0
@@ -91,6 +92,7 @@ export function useEditorStream({
         const readDone = performance.now()
         if (cancelled) return
         if (!chunk) {
+          settled = true
           stream.machine = failStream(stream.machine, streamId, 'read-chunk-failed', false).state
           loadingRef.current = false
           loadErrorRef.current = true
@@ -134,6 +136,7 @@ export function useEditorStream({
         appendMs += appendDone - readDone
         setReceived(stream.machine.receivedBytes)
         if (chunk.done) {
+          settled = true
           stream.machine = finishStream(stream.machine, streamId).state
           /*
            * 最后一次 dispatch 的 lineCount 原本要等 rAF 才更新，而 loading=0
@@ -153,9 +156,11 @@ export function useEditorStream({
     void pull()
     return () => {
       cancelled = true
-      stream.machine = cancelStream(stream.machine, streamId).state
       if (timer) clearTimeout(timer)
-      void call(window.api.sftp.cancelReadText(streamId), { silent: true })
+      if (!settled) {
+        stream.machine = cancelStream(stream.machine, streamId).state
+        void call(window.api.sftp.cancelReadText(streamId), { silent: true })
+      }
     }
   }, [streamId, ready, initialBytes, viewRef, savedDocRef, tRef, setLineCount])
 

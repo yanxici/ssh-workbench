@@ -30,6 +30,17 @@ interface WaitState {
 }
 
 let waitTimer: ReturnType<typeof setInterval> | null = null
+/** 每轮等待上线的单调编号：切设备或停止等待时递增，作废所有在途探针回包 */
+let waitSeq = 0
+
+function clearWaitLoop(): number {
+  if (waitTimer) {
+    clearInterval(waitTimer)
+    waitTimer = null
+  }
+  waitSeq += 1
+  return waitSeq
+}
 
 /**
  * 把命令里的 {{file}} 占位符替换成（已转义的）远端固件路径。
@@ -139,8 +150,18 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
     }
   },
 
-  setSessionId: (sessionId) =>
-    set({ sessionId, verify: null, uploadedPath: null, uploadTaskId: null, file: null }),
+  setSessionId: (sessionId) => {
+    // 切换目标设备时立刻中止旧设备的上线轮询并作废在途探针，避免把旧设备在线状态串写到新设备
+    clearWaitLoop()
+    set({
+      sessionId,
+      verify: null,
+      uploadedPath: null,
+      uploadTaskId: null,
+      file: null,
+      wait: { waiting: false, online: false, attempts: 0 }
+    })
+  },
 
   setRemoteDir: (remoteDir) => set({ remoteDir }),
 
@@ -351,56 +372,59 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
       return
     }
     const host = session.host
-
-    if (waitTimer) clearInterval(waitTimer)
+    const token = clearWaitLoop()
+    const targetSessionId = sessionId
     set({ wait: { waiting: true, online: false, attempts: 0 } })
 
+    let probing = false
+    const isActive = (): boolean =>
+      waitSeq === token && get().sessionId === targetSessionId && get().wait.waiting
+
     const tick = async (): Promise<void> => {
-      const state = get().wait
-      if (!state.waiting) return
-      const res = await call(window.api.firmware.probe(host, get().waitPort, 2500), { silent: true })
-      const current = get().wait
-      if (!current.waiting) return
+      if (probing || !isActive()) return
+      probing = true
+      try {
+        const port = get().waitPort
+        const res = await call(window.api.firmware.probe(host, port, 2500), { silent: true })
+        if (!isActive()) return
+        const current = get().wait
 
-      if (res?.reachable) {
-        if (waitTimer) {
-          clearInterval(waitTimer)
-          waitTimer = null
-        }
-        set({
-          wait: {
-            waiting: false,
-            online: true,
-            attempts: current.attempts + 1,
-            lastLatency: res.latencyMs
-          }
-        })
-        useToastStore.getState().push({
-          kind: 'success',
-          title: tNow('panel.firmware.backOnlineTitle', { title: session.title }),
-          detail: tNow('panel.firmware.backOnlineDetail', {
-            port: get().waitPort,
-            latency: res.latencyMs ?? 0
+        if (res?.reachable) {
+          clearWaitLoop()
+          set({
+            wait: {
+              waiting: false,
+              online: true,
+              attempts: current.attempts + 1,
+              lastLatency: res.latencyMs
+            }
           })
-        })
-        return
-      }
-
-      const attempts = current.attempts + 1
-      if (attempts >= WAIT_MAX_ATTEMPTS) {
-        if (waitTimer) {
-          clearInterval(waitTimer)
-          waitTimer = null
+          useToastStore.getState().push({
+            kind: 'success',
+            title: tNow('panel.firmware.backOnlineTitle', { title: session.title }),
+            detail: tNow('panel.firmware.backOnlineDetail', {
+              port,
+              latency: res.latencyMs ?? 0
+            })
+          })
+          return
         }
-        set({ wait: { waiting: false, online: false, attempts } })
-        useToastStore.getState().push({
-          kind: 'warning',
-          title: tNow('panel.firmware.waitTimeoutTitle'),
-          detail: tNow('panel.firmware.waitTimeoutDetail')
-        })
-        return
+
+        const attempts = current.attempts + 1
+        if (attempts >= WAIT_MAX_ATTEMPTS) {
+          clearWaitLoop()
+          set({ wait: { waiting: false, online: false, attempts } })
+          useToastStore.getState().push({
+            kind: 'warning',
+            title: tNow('panel.firmware.waitTimeoutTitle'),
+            detail: tNow('panel.firmware.waitTimeoutDetail')
+          })
+          return
+        }
+        set({ wait: { ...current, attempts } })
+      } finally {
+        probing = false
       }
-      set({ wait: { ...current, attempts } })
     }
 
     void tick()
@@ -408,10 +432,7 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
   },
 
   stopWaitOnline: () => {
-    if (waitTimer) {
-      clearInterval(waitTimer)
-      waitTimer = null
-    }
+    clearWaitLoop()
     set((s) => ({ wait: { ...s.wait, waiting: false } }))
   },
 

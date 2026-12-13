@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { OpenMode, SFTPWrapper, Stats } from 'ssh2'
 import {
   CHUNK_SIZE,
@@ -8,7 +9,8 @@ import {
   EDIT_WRITE_TIMEOUT_MS,
   META_TIMEOUT_MS
 } from './constants'
-import { sleep, withTimeout } from './pathHelpers'
+import { isMissingEntry, isRetryable } from './errors'
+import { partPathOf, sleep, withTimeout } from './pathHelpers'
 
 /*
  * 元数据原语全部必须带超时。
@@ -26,6 +28,15 @@ export function pStat(sftp: SFTPWrapper, path: string): Promise<Stats> {
     META_TIMEOUT_MS,
     '读取文件属性'
   )
+}
+
+export async function statIfPresent(sftp: SFTPWrapper, path: string): Promise<Stats | null> {
+  try {
+    return await pStat(sftp, path)
+  } catch (error) {
+    if (!isRetryable(error) && isMissingEntry(error)) return null
+    throw error
+  }
 }
 
 /*
@@ -151,7 +162,7 @@ export function pReadFile(sftp: SFTPWrapper, path: string): Promise<Buffer> {
  * 必须带超时兜底：链路断掉之后 ssh2 的请求回调永远不会触发（实测 8s+ 无回调），
  * 而这条路径遍布 catch / finally。挂在这里的后果是「断线后传输彻底停住，不报错
  * 也不续传」—— 用户看到的是进度条定格，比直接失败更难理解。
- * 关句柄失败本身无所谓（通道都死了），所以照旧永不 reject。
+ * 仅供只读句柄或已有主错误的清理使用。
  */
 export function pClose(sftp: SFTPWrapper, handle: Buffer): Promise<void> {
   return Promise.race([
@@ -159,7 +170,18 @@ export function pClose(sftp: SFTPWrapper, handle: Buffer): Promise<void> {
       sftp.close(handle, () => resolve())
     }),
     sleep(CLOSE_TIMEOUT_MS)
-  ])
+  ]).catch(() => undefined)
+}
+
+// 写句柄关闭时服务器才可能报告落盘失败，提交前必须确认成功。
+export function finishRemoteWrite(sftp: SFTPWrapper, handle: Buffer): Promise<void> {
+  return withTimeout(
+    new Promise<void>((resolve, reject) => {
+      sftp.close(handle, (error) => (error ? reject(error) : resolve()))
+    }),
+    META_TIMEOUT_MS,
+    '关闭远端写入文件'
+  )
 }
 
 export function pFstat(sftp: SFTPWrapper, handle: Buffer): Promise<Stats> {
@@ -320,7 +342,7 @@ export async function readRemoteRangePipelined(
  * 顺序 await 而不是并发：SFTP 协议对同一 handle 的并发写不保证顺序，
  * 乱序会直接写坏内容。分块的价值在限制在途量与错误定位，不在提高吞吐。
  */
-export async function writeRemoteChunked(
+export async function writeRemoteInPlace(
   sftp: SFTPWrapper,
   path: string,
   data: Buffer
@@ -331,7 +353,25 @@ export async function writeRemoteChunked(
       const len = Math.min(CHUNK_SIZE, data.length - pos)
       await withTimeout(pWrite(sftp, handle, data, pos, len, pos), CHUNK_TIMEOUT_MS, '写入远端文件')
     }
-  } finally {
+  } catch (error) {
     await pClose(sftp, handle)
+    throw error
+  }
+  await finishRemoteWrite(sftp, handle)
+}
+
+/** 新文件先暂存，服务器确认关闭成功后才发布正式文件。 */
+export async function writeRemoteChunked(
+  sftp: SFTPWrapper,
+  path: string,
+  data: Buffer
+): Promise<void> {
+  const part = partPathOf(`${path}.${randomUUID()}`)
+  try {
+    await writeRemoteInPlace(sftp, part, data)
+    await pRename(sftp, part, path)
+  } catch (error) {
+    await pUnlink(sftp, part, false).catch(() => undefined)
+    throw error
   }
 }

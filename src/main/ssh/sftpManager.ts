@@ -2,6 +2,7 @@ import type { Client, SFTPWrapper } from 'ssh2'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename } from 'node:path'
+import type { SftpDownloadOptions } from '@shared/ipcContract/types'
 import type {
   RemoteFile,
   RemoteText,
@@ -32,7 +33,8 @@ import { downloadFileChunked, transferDownload } from './sftp/downloadOps'
 import { isSftpSubsystemUnavailableError } from './sftp/errors'
 import { transferDownloadDir, transferUploadDir } from './sftp/folderTransferOps'
 import { GzipSessionTracker } from './sftp/gzipTextSession'
-import { joinRemote, shouldKeepUploadRoot, uniqueLocalPath } from './sftp/pathHelpers'
+import { normalizeDisplayDir } from './shellFs/pathSafety'
+import { joinRemote, resumeFileName, shouldKeepUploadRoot, uniqueLocalPath } from './sftp/pathHelpers'
 import { RemoteReadController } from './sftp/remoteReadOps'
 import { writeRemoteText } from './sftp/remoteWriteOps'
 import { pStat } from './sftp/sftpPrimitives'
@@ -216,14 +218,15 @@ export class SftpManager {
     remoteDir: string,
     options: { keepRoot?: boolean; force?: boolean } = {}
   ): string[] {
+    const targetDir = normalizeDisplayDir(remoteDir)
     const keepRoot = options.keepRoot === true
     const force = options.force === true
     const taskIds: string[] = []
     for (const localPath of localPaths) {
       const taskId = randomUUID()
       taskIds.push(taskId)
-      const effectiveKeepRoot = shouldKeepUploadRoot(localPath, remoteDir, keepRoot)
-      const remotePath = joinRemote(remoteDir, basename(localPath))
+      const effectiveKeepRoot = shouldKeepUploadRoot(localPath, targetDir, keepRoot)
+      const remotePath = joinRemote(targetDir, basename(localPath))
       this.transferQueue.enqueue(
         async (ctl, hooks) => {
           if ((await this.resolveBackend(sessionId)) === 'shell') {
@@ -250,7 +253,8 @@ export class SftpManager {
         localPath,
         remotePath,
         effectiveKeepRoot,
-        force
+        force,
+        targetDir
       )
     }
     return taskIds
@@ -262,14 +266,24 @@ export class SftpManager {
     return scanLocalFolders(localPaths)
   }
 
-  download(sessionId: string, remotePaths: string[], localDir: string): string[] {
+  download(
+    sessionId: string,
+    remotePaths: string[],
+    localDir: string,
+    options?: SftpDownloadOptions
+  ): string[] {
+    const resume = options?.resume === true
+    const original = options?.resumeLocalPath === undefined
+      ? undefined
+      : resumeFileName(localDir, options.resumeLocalPath)
     const taskIds: string[] = []
     const allocated = this.transferQueue.activeDownloadTargets
     for (const remotePath of remotePaths) {
       const taskId = randomUUID()
       taskIds.push(taskId)
       const safeName = safeRelativeSegments(basename(remotePath)).pop() || 'download'
-      const localPath = uniqueLocalPath(localDir, safeName, allocated)
+      const name = resume && remotePaths.length === 1 && original ? original : safeName
+      const localPath = uniqueLocalPath(localDir, name, allocated, resume)
       this.transferQueue.enqueue(
         async (ctl, hooks) => {
           if ((await this.resolveBackend(sessionId)) === 'shell') {

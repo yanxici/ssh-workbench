@@ -1,7 +1,13 @@
 import type { StateCreator } from 'zustand'
 import { call } from '@/lib/ipc'
 import { tNow } from '@/i18n/core'
-import { fileTabKey, LARGE_LOG_LIMIT, OPEN_EDITOR_SLOW_MS, upsertEditorTab } from './constants'
+import {
+  fileTabKey,
+  LARGE_LOG_LIMIT,
+  MAX_EDITOR_TABS,
+  OPEN_EDITOR_SLOW_MS,
+  upsertEditorTab
+} from './constants'
 import type { SftpState } from './types'
 
 /*
@@ -61,37 +67,44 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
      * 多标签时：已打开的标签直接激活，不覆盖未保存草稿；
      * 只认仍在 editorTabs 里的文档，被挤出上限的孤儿条目要重新读取。
      */
-    if (!force && current && current.sessionId === sessionId && current.path === path) {
+    const forceOpen =
+      force === true || (typeof force === 'object' && force !== null && force.evictOldest === true)
+    const evictOldest =
+      typeof force === 'object' && force !== null && force.evictOldest === true
+    if (!forceOpen && current && current.sessionId === sessionId && current.path === path) {
       set({ activeEditorKey: key, activeLogKey: null, open: false, pendingEditorOpen: null })
       return
     }
     const listed = get().editorTabs.some((t) => t.sessionId === sessionId && t.path === path)
-    if (!force && listed && get().editorsByKey[key]) {
-      set((s) => {
-        const doc = s.editorsByKey[key]
-        const nextByKey =
-          doc && s.activeEditorKey !== key
-            ? { ...s.editorsByKey, [key]: { ...doc, rev: nextEditorRev() } }
-            : s.editorsByKey
-        return {
-          editorsByKey: nextByKey,
-          activeEditorKey: key,
-          activeLogKey: null,
-          open: false,
-          pendingEditorOpen: null
-        }
-      })
+    if (!forceOpen && listed && get().editorsByKey[key]) {
+      // 已打开的标签只激活，不递增 rev（否则重建编辑器并丢失未保存草稿）
+      set({ activeEditorKey: key, activeLogKey: null, open: false, pendingEditorOpen: null })
       return
     }
     const opening = get().openingEditor
     if (opening && opening.sessionId === sessionId && opening.path === path) return
-    if (!force && get().editorDirty && current) {
+    if (!forceOpen && get().editorDirty && current) {
       set({
         activeLogKey: null,
         open: false,
         pendingEditorOpen: { sessionId, path }
       })
       return
+    }
+    // 预检标签上限：全脏且未获准淘汰最旧草稿时直接弹确认，不浪费远端读取
+    const preTabs = get().editorTabs
+    if (!listed && !evictOldest && preTabs.length >= MAX_EDITOR_TABS) {
+      const hasClean = preTabs.some((t) => {
+        const doc = get().editorsByKey[fileTabKey(t.sessionId, t.path)]
+        return !doc || !doc.dirty
+      })
+      if (!hasClean) {
+        set({
+          open: false,
+          editorTabsLimitRequest: { pending: { sessionId, path }, token: Date.now() }
+        })
+        return
+      }
     }
     const seq = get().openEditorSeq + 1
     clearOpeningEditorTimer()
@@ -136,8 +149,10 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
         return
       }
       if (read !== null) {
-        if (current?.streamId && current.streamId !== read.streamId) {
-          void call(window.api.sftp.cancelReadText(current.streamId), { silent: true })
+        // 只在重新载入同一路径覆盖旧文档时取消它的旧流；绝不中断其他正在后台加载的大文件标签
+        const prevSameDoc = get().editorsByKey[key]
+        if (prevSameDoc?.streamId && prevSameDoc.streamId !== read.streamId) {
+          void call(window.api.sftp.cancelReadText(prevSameDoc.streamId), { silent: true })
         }
         const newEditor = {
           sessionId,
@@ -154,15 +169,57 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
           rev: nextEditorRev(),
           dirty: false
         }
-        set((s) => ({
-          editorsByKey: { ...s.editorsByKey, [key]: newEditor },
-          activeEditorKey: key,
-          activeLogKey: null,
-          editorTabs: upsertEditorTab(s.editorTabs, { sessionId, path }),
-          editorConflict: null,
-          editorReadMs: Math.round(performance.now() - readStartedAt),
-          open: false
-        }))
+        let evictedKey: string | null = null
+        let evictedStreamId: string | undefined
+        let blockedAllDirty = false
+        set((s) => {
+          const alreadyListed = s.editorTabs.some((t) => t.sessionId === sessionId && t.path === path)
+          let baseTabs = s.editorTabs
+          const nextByKey = { ...s.editorsByKey }
+          if (!alreadyListed && baseTabs.length >= MAX_EDITOR_TABS) {
+            const victim =
+              baseTabs.find((t) => {
+                const d = nextByKey[fileTabKey(t.sessionId, t.path)]
+                return !d || !d.dirty
+              }) ?? (evictOldest ? baseTabs[0] : undefined)
+            if (!victim) {
+              blockedAllDirty = true
+              return {
+                open: false,
+                editorTabsLimitRequest: { pending: { sessionId, path }, token: Date.now() }
+              }
+            }
+            evictedKey = fileTabKey(victim.sessionId, victim.path)
+            evictedStreamId = nextByKey[evictedKey]?.streamId ?? undefined
+            delete nextByKey[evictedKey]
+            baseTabs = baseTabs.filter(
+              (t) => !(t.sessionId === victim.sessionId && t.path === victim.path)
+            )
+          }
+          nextByKey[key] = newEditor
+          return {
+            editorsByKey: nextByKey,
+            activeEditorKey: key,
+            activeLogKey: null,
+            editorTabs: upsertEditorTab(baseTabs, { sessionId, path }),
+            editorConflict: null,
+            editorTabsLimitRequest: null,
+            editorReadMs: Math.round(performance.now() - readStartedAt),
+            open: false
+          }
+        })
+        if (blockedAllDirty) {
+          if (read.streamId) {
+            void call(window.api.sftp.cancelReadText(read.streamId), { silent: true })
+          }
+          return
+        }
+        if (evictedStreamId) {
+          void call(window.api.sftp.cancelReadText(evictedStreamId), { silent: true })
+        }
+        if (evictedKey && typeof window !== 'undefined' && typeof window.api?.editor?.evict === 'function') {
+          void call(window.api.editor.evict(evictedKey), { silent: true })
+        }
       }
     } finally {
       if (get().openEditorSeq === seq) {
@@ -217,6 +274,13 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
       return
     }
     const key = fileTabKey(sessionId, path)
+    const removed = get().editorsByKey[key]
+    if (removed?.streamId) {
+      void call(window.api.sftp.cancelReadText(removed.streamId), { silent: true })
+    }
+    if (typeof window !== 'undefined' && typeof window.api?.editor?.evict === 'function') {
+      void call(window.api.editor.evict(key), { silent: true })
+    }
     set((s) => {
       const nextByKey = { ...s.editorsByKey }
       delete nextByKey[key]
@@ -277,6 +341,9 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
     if (!editor) return
     if (editor.streamId) {
       void call(window.api.sftp.cancelReadText(editor.streamId), { silent: true })
+    }
+    if (typeof window !== 'undefined' && typeof window.api?.editor?.evict === 'function') {
+      void call(window.api.editor.evict(key), { silent: true })
     }
     set((s) => {
       const nextByKey = { ...s.editorsByKey }

@@ -2,7 +2,6 @@ import type { SFTPWrapper } from 'ssh2'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import type { TransferProgressEvent } from '@shared/types'
-import { safeRelativeSegments } from '../shellFs'
 import { DOWNLOAD_FILE_LIMIT, MAX_WALK_DEPTH, UPLOAD_FILE_LIMIT } from './constants'
 import { downloadFileChunked } from './downloadOps'
 import {
@@ -13,7 +12,7 @@ import {
   isMissingEntry,
   isRetryable
 } from './errors'
-import { joinRemote } from './pathHelpers'
+import { createDownloadAllocator, joinRemote, remoteDirname } from './pathHelpers'
 import { pMkdir, pReaddir, pStat } from './sftpPrimitives'
 import { checkpoint, eventOf, isUpToDate } from './transferHelpers'
 import type { ResumeHooks, TransferControl } from './types'
@@ -166,7 +165,7 @@ export async function transferUploadDir(
     : undefined
   const remoteDir = ctl.keepRoot
     ? ctl.remotePath
-    : ctl.remotePath.slice(0, ctl.remotePath.lastIndexOf('/')) || '/'
+    : ctl.remoteDir ?? remoteDirname(ctl.remotePath)
   const { files, dirs, links, truncated } = await walkLocalTree(localDir, UPLOAD_FILE_LIMIT)
   await checkpoint(ctl)
 
@@ -262,6 +261,7 @@ export async function transferDownloadDir(
       }
     : undefined
   const localDir = ctl.localPath
+  const allocate = createDownloadAllocator(localDir)
   const { files, dirs, links, truncated } = await walkRemote(
     chan,
     remoteDir,
@@ -277,14 +277,14 @@ export async function transferDownloadDir(
 
   for (const d of dirs) {
     await checkpoint(ctl)
-    await fs.mkdir(join(localDir, ...safeRelativeSegments(d.rel)), { recursive: true })
+    await fs.mkdir(allocate(d.rel), { recursive: true })
   }
 
   let done = 0
   const failed: Array<{ path: string; message: string }> = []
   for (const f of files) {
     await checkpoint(ctl)
-    const target = join(localDir, ...safeRelativeSegments(f.rel))
+    const target = allocate(f.rel)
     try {
       await downloadFileChunked(chan, ctl, f.full, target, () => undefined, dirHooks)
     } catch (err) {

@@ -19,14 +19,11 @@ class MockSshClient extends EventEmitter {
   end(): void {
     this.emit('close')
   }
-  removeListener(event: string, listener: (...args: any[]) => void): this {
-    return super.removeListener(event, listener)
-  }
 }
 
 class MockDuplex extends Duplex {
   _read(): void {}
-  _write(_chunk: any, _encoding: string, callback: (error?: Error | null) => void): void {
+  _write(_chunk: unknown, _encoding: string, callback: (error?: Error | null) => void): void {
     callback()
   }
   destroy(): this {
@@ -211,4 +208,3 @@ describe('Jump-host error transparency and cleanup (real transport)', () => {
     expect(humanizeConnectError('unknown error')).toBe('unknown error')
   })
 })
-

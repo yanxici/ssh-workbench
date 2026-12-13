@@ -23,6 +23,7 @@ import type {
   SftpListManyResult,
   SftpBootstrapResult,
   SftpUploadOptions,
+  SftpDownloadOptions,
   SftpDialogResult,
   DownloadDirResult,
   PickDirOptions,
@@ -46,7 +47,7 @@ export interface IpcInvokeFilesContract {
   'sftp:read-cancel': { args: [string]; result: void }
   'sftp:write': { args: [string, string, string, TextEncoding?]; result: void }
   'sftp:upload': { args: [string, string[], string, SftpUploadOptions?]; result: string[] }
-  'sftp:download': { args: [string, string[], string]; result: string[] }
+  'sftp:download': { args: [string, string[], string, SftpDownloadOptions?]; result: string[] }
   'sftp:upload-dialog': { args: [string, string, boolean?]; result: SftpDialogResult }
   'sftp:upload-folder-dialog': {
     args: [string, string, boolean?, boolean?]

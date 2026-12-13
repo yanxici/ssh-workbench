@@ -10,7 +10,8 @@ import type {
   NativeEditorSearchResult,
   StorePaths,
   TaskNotifyPayload,
-  UpdateStatus
+  UpdateStatus,
+  WinCloseReplyInput
 } from '@shared/types'
 import { invoke, invokeRaw } from './ipc'
 
@@ -79,6 +80,7 @@ export const winApi = {
   minimize: (): Promise<void> => invokeRaw(IPC.WIN_MINIMIZE),
   toggleMax: (): Promise<void> => invokeRaw(IPC.WIN_TOGGLE_MAX),
   close: (): Promise<void> => invokeRaw(IPC.WIN_CLOSE),
+  replyClose: (input: WinCloseReplyInput): Promise<void> => invokeRaw(IPC.WIN_CLOSE_REPLY, input),
   /** 提到前台并聚焦（点系统通知时主进程也会自己调，这里是手动入口） */
   focus: (): Promise<void> => invokeRaw(IPC.WIN_FOCUS),
   /**

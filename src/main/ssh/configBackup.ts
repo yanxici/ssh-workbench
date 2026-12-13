@@ -170,7 +170,7 @@ export async function diffBackup(
   return { status: 'changed', lines, added, removed }
 }
 
-/** 把备份内容写回设备（写入前会把设备上的原文件改名为 .bak） */
+/** 把备份内容写回设备（写入前使用独立临时备份保护原文） */
 export async function restoreBackup(
   id: string,
   sessionId: string,

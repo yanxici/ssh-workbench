@@ -194,3 +194,47 @@ export function EditorCloseConfirmBar({
     </div>
   )
 }
+
+/** 编辑器标签达到上限且全脏时的确认条：取消 / 放弃最旧草稿并打开 */
+export function EditorTabsLimitBar({
+  pending,
+  count,
+  onConfirm,
+  onCancel
+}: {
+  pending: EditorTabMeta
+  count: number
+  onConfirm: () => void
+  onCancel: () => void
+}): React.JSX.Element {
+  const { t } = useI18n()
+  return (
+    <div
+      data-editor-tabs-limit-bar=""
+      className="flex shrink-0 items-center justify-between gap-2 border-b border-edge bg-warning/10 px-3 py-2 text-xs"
+    >
+      <span className="flex min-w-0 items-center gap-1.5 text-ink">
+        <AlertTriangle size={13} className="shrink-0 text-warning" />
+        <span className="min-w-0 truncate">
+          {t('editor.tabsLimitAllDirty', { count, path: pending.path })}
+        </span>
+      </span>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          className="btn h-6 px-2 text-2xs"
+          onClick={onCancel}
+        >
+          {t('editor.tabsLimitCancel')}
+        </button>
+        <button
+          type="button"
+          className="btn btn-danger h-6 px-2 text-2xs"
+          onClick={onConfirm}
+        >
+          {t('editor.tabsLimitConfirm')}
+        </button>
+      </div>
+    </div>
+  )
+}

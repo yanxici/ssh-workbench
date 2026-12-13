@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } fro
 import { basename, isAbsolute, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { IPC } from '@shared/ipc'
+import type { SftpDownloadOptions } from '@shared/ipcContract/types'
 import type { TextEncoding } from '@shared/types'
 import { assertRemotePath } from '@shared/remotePath'
 import { assertSafeReadPaths, assertSafeWriteDir } from '../store/pathGuard'
@@ -123,16 +124,15 @@ export function registerSftpIpc(): void {
     }
   )
 
-  handle(IPC.SFTP_DOWNLOAD, (sessionId: string, remotePaths: string[], localDir: string) =>
-    sftpManager.download(
-      sessionId,
-      // 逐个校验：一批里混进一条相对路径，落盘位置就会变成进程 cwd
-      remotePaths.map((p) => assertRemotePath(p, '下载')),
-      // 落点同样要校验：不校验就是「往任意本地目录写文件」。
-      // 用 assertSafeWriteDir 而不是 assertSafeLocalPath —— 后者是给删除/改名用的
-      // 破坏性守卫，禁掉 homedir 与盘符根会让默认下载目录（homedir）100% 报错。
-      assertSafeWriteDir(localDir, '下载目录')
-    )
+  handle(
+    IPC.SFTP_DOWNLOAD,
+    (sessionId: string, remotePaths: string[], localDir: string, options?: SftpDownloadOptions) =>
+      sftpManager.download(
+        sessionId,
+        remotePaths.map((p) => assertRemotePath(p, '下载')),
+        assertSafeWriteDir(localDir, '下载目录'),
+        options
+      )
   )
 
   handle(IPC.SFTP_OPEN_LOCAL, async (sessionId: string, path: string) => {

@@ -22,6 +22,11 @@ const RemoteEditor = lazy(() =>
 const LargeLogView = lazy(() =>
   import('@/components/files/LargeLogView').then((m) => ({ default: m.LargeLogView }))
 )
+const EditorTabsLimitBar = lazy(() =>
+  import('@/components/files/remoteEditor/EditorBanners').then((m) => ({
+    default: m.EditorTabsLimitBar
+  }))
+)
 
 const noop = (): void => undefined
 
@@ -80,6 +85,9 @@ export function MainWorkspace({
   const resolveEditorConflict = useSftpStore((s) => s.resolveEditorConflict)
   const confirmPendingEditorOpen = useSftpStore((s) => s.confirmPendingEditorOpen)
   const cancelPendingEditorOpen = useSftpStore((s) => s.cancelPendingEditorOpen)
+  const editorTabsLimitRequest = useSftpStore((s) => s.editorTabsLimitRequest)
+  const confirmEditorTabsLimit = useSftpStore((s) => s.confirmEditorTabsLimit)
+  const cancelEditorTabsLimit = useSftpStore((s) => s.cancelEditorTabsLimit)
   const stageRef = useRef<HTMLDivElement | null>(null)
   /*
    * 标签 = 顶层的那些会话。嵌套格不单独成为标签，否则标签栏里会出现
@@ -384,6 +392,29 @@ export function MainWorkspace({
             </button>
           </div>
         </div>
+      )}
+
+      {/*
+        * 编辑器标签达到上限且全脏时的确认浮层（固定 overlay）
+        */}
+      {editorTabsLimitRequest && (
+        <Suspense fallback={null}>
+          <div
+            className={cn(
+              'z-(--z-modal) flex items-center justify-center bg-app/95',
+              sftpPanelOpen ? 'panel-shell fixed inset-x-0' : 'absolute inset-0'
+            )}
+          >
+            <div className="w-full max-w-lg px-4">
+              <EditorTabsLimitBar
+                pending={editorTabsLimitRequest.pending}
+                count={editorTabs.length}
+                onConfirm={() => confirmEditorTabsLimit(editorTabsLimitRequest)}
+                onCancel={cancelEditorTabsLimit}
+              />
+            </div>
+          </div>
+        </Suspense>
       )}
 
       {/*
