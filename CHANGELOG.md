@@ -5,6 +5,23 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.5] - 2026-12-14
+
+<!-- release-notes:start -->
+- **远端编辑器防丢稿全面加固。** 修复了从文件树重新打开已打开文件时未保存修改丢失、打开第六个标签时静默挤掉未保存草稿、以及直接关闭软件窗口时草稿直接消失的问题。现在重新点击已打开文件会原样切回并保留内容；标签达上限时会优先回收已保存的标签，若全部都有未保存内容会先弹窗确认；关闭窗口或退出应用前会统一检查所有未保存文件，提供「保存全部并关闭 / 放弃修改并关闭 / 取消」三个选项。
+- **覆盖上传与远端保存不再误删原文件或备份。** 修复了服务器拒绝改名时覆盖上传可能把远端原文件和你原有的备份文件一起删掉、以及保存远端文本会清理已有备份的风险。现在覆盖和保存只使用独立的临时保护文件，备份失败立即中止、写入失败自动恢复原件，绝不触碰你自己留存的备份文件，保存提示也与实际行为保持一致。
+- **文件传输完整性与目录下载更可靠。** 修复了传输途中源文件提前结束却仍显示 100% 完成并落盘残缺文件、点击取消时最后一个分块仍可能落盘或重复报告完成、以及远端关闭文件报错仍显示上传成功的问题；同时修复了从 Linux 下载目录到 Windows 时大小写不同或含特殊字符的同名文件互相覆盖的问题，遇到冲突会自动重命名保留全部文件。
+- **大文件加载、断点重试与多设备切换不再串状态。** 打开大文件仍在后台加载时再开别的文件不再中断原文件读取；从传输记录手动重试失败的下载会正确复用之前遗留的断点继续传，重试目录上传也会保持原来的目标目录结构不再多出一层目录；配置备份对比和固件升级等待上线在切换目标设备后，旧设备的延迟回包不再串显到新设备上。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **编辑器多标签防丢稿与关窗协商（Bug 1 / 2 / 3 / 9）**：`src/renderer/src/stores/sftp/editorSlice.ts` 重开已存在标签仅激活不轮转 `rev`，打开新文件不再取消其他后台大文件标签的流式读取（仅同路径重载/关闭/淘汰时取消对应流），标签达上限在提交阶段原子优先淘汰干净标签并释放 `editorsByKey` / 读取流 / 原生搜索缓存，全脏时经 `EditorBanners.tsx` 弹确认；`editorSaveSlice.ts` 在单文件与批量保存后同步基线 `content`，`confirmPendingEditorOpen` 真正释放被放弃的旧脏标签。新增主进程关闭守卫 `src/main/window/closeGuard.ts`（UUID 令牌、1500ms 握手超时、重复关闭聚焦、渲染崩溃/冒烟/更新重启放行）与 `IPC.WIN_CLOSE_REPLY` / `IPC.EVT_WIN_CLOSE_REQUEST`，协调 `lifecycle.ts` `before-quit` 在获准前不提前断开会话；渲染层新增 `draftRegistry.ts`、`useDraftRegistration.ts`、`closeWindowGuard.ts`、`UnsavedExitDialog.tsx` 实现跨标签实时草稿读取与关窗三选确认。
+- **远端覆盖上传与保存原子保护（Bug 4 / 5 / 14）**：新增 `src/main/ssh/fileIntegrity.ts` 与 `src/main/ssh/shellFs/fileCommit.ts`，SFTP（`transferHelpers.ts`、`uploadOps.ts`、`remoteWriteOps.ts`、`sftpPrimitives.ts`）与 Shell（`textOps.ts`、`transferOps.ts`）统一改用随机临时名 `.portix-bak-<uuid>`，绝不删除用户已有 `.bak`；备份失败立即中止，提交失败执行回滚并仅在回滚成功后清理临时备份（回滚失败保留副本并报告恢复路径）；全部远端写句柄关闭改经 `finishRemoteWrite` 严格检查关闭错误与超时，移除前端误导性的 `.bak` 保存 Toast 文案。
+- **传输完整性、取消单终态与路径/重试保真（Bug 6 / 7 / 8 / 12 / 13）**：`downloadOps.ts` / `uploadOps.ts` / `shellFs/transferOps.ts` 移除进度补齐逻辑，提交前校验实际传输字节数、续传偏移与暂存大小；`pathHelpers.ts` / `folderTransferOps.ts` / `shellTransferOps.ts` 统一目录下载冲突安全分配器，处理 Windows 大小写折叠、非法字符替换与子目录冲突；`transferQueue.ts` 与 `commitTransfer` 引入单次终态锁与提交/备份临界区，补齐重连取消时的 `.part` 清理；`TransferRecord` / `TransferProgressEvent` 持久化 `remoteDir` 与 `keepRoot` 供 `transferStore.ts` 原样重试目录上传；`sftp:download` 新增可选 `SftpDownloadOptions`（`resume` + 越界校验的 `resumeLocalPath`），手动重试下载复用 `.part` 与 64KB 尾部指纹续传。
+- **多设备异步竞态防护（Bug 10 / 11）**：`backupStore.ts` 为单文件与全部对比引入单调请求序号并同时校验 `selectedId` 与 `compareSessionId`；`firmwareStore.ts` 引入世代令牌 `waitSeq` 与防重入锁，切换设备立刻停轮询并丢弃旧设备在途探针回包。
+- **回归测试与二审加固**：新增 `windowCloseGuard.test.ts`、`sftpBatch1Safety.test.ts`、`sftpBatch2Reliability.test.ts`、`editorBatch1Safety.test.ts`、`batch2Reliability.test.ts`（累计新增 60 项回归用例并完成变异验证），同步更新 `e2e-ui-sftp.cjs`、`verify-shellfs.cjs`、`verify-ipc-contract.cjs`（211 通道）。
+
 ## [2.9.4] - 2026-12-12
 
 <!-- release-notes:start -->
