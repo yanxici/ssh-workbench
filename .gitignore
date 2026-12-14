@@ -86,3 +86,5 @@ conn-before*.txt
 
 # git 拉取时 CRT/凭据助手留在仓库根的提示文件（内容是账号提示，绝不能入库）
 CON
+
+stress-test-results/
