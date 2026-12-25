@@ -326,8 +326,16 @@ describe('11. 数据模型', () => {
 })
 
 describe('12. CSS 变量表与主题定义对得上', () => {
-  const cssSrc = readFileSync(join(ROOT, 'src/renderer/src/styles/index.css'), 'utf8')
-  test.each(REQUIRED_VARS.map((k) => [k]))('index.css 声明了 --c-%s', (key) => {
+  const stylesDir = join(ROOT, 'src/renderer/src/styles')
+  const entry = readFileSync(join(stylesDir, 'index.css'), 'utf8')
+  const cssSrc = [
+    entry,
+    ...[...entry.matchAll(/@import\s+['"](\.\/[^'"]+\.css)['"]/g)]
+      .map((m) => join(stylesDir, m[1]))
+      .filter((p) => existsSync(p))
+      .map((p) => readFileSync(p, 'utf8'))
+  ].join('\n')
+  test.each(REQUIRED_VARS.map((k) => [k]))('styles 模块声明了 --c-%s', (key) => {
     expect(cssSrc).toContain(`--c-${key}:`)
   })
 })

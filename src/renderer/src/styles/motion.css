@@ -1,0 +1,130 @@
+/* ================================================================== *
+ *  动效
+ *
+ *  三条约束（踩过才知道）：
+ *   1. 抬升（位移 + 投影）只给「大片可点区域」：命令墙卡片、命令面板卡片。
+ *      全局按钮只做按压缩放 —— 一屏几十个按钮同时位移，整块界面都在抖。
+ *   2. 活动栏 / 标签栏有既成的几何禁令（见 ActivityBar.tsx、TabBar.tsx 注释），
+ *      那里只走颜色与透明度通道，不碰 transform / box-shadow。
+ *   3. 全部走加性通道（opacity / transform / 颜色）：不改宽高与定位，
+ *      不触发布局回流，也不跟虚拟滚动抢帧。
+ * ================================================================== */
+
+@keyframes wall-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 卡片：悬停轻抬 1px + 小投影；按下回落并微缩（60ms 比抬升快，手感才「脆」） */
+.motion-lift {
+  transition:
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 120ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms linear,
+    border-color 150ms linear;
+}
+
+/* 选中卡不抬升：它已经靠底色 + 描边「贴住」了，再抬会和选中反馈互相抵消 */
+@media (hover: hover) {
+  .motion-lift:hover:not([data-active='true']) {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-lift);
+  }
+}
+
+.motion-lift:active {
+  transform: translateY(0) scale(0.98);
+  box-shadow: none;
+  transition-duration: 60ms;
+}
+
+/* 入场：整墙一次性淡入像「闪一下」，前 12 张错峰 12ms，之后同步收尾 */
+.motion-in {
+  animation: wall-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 工具面板入场：复用 wall-in，跳过 aria-busy 的 PanelSkeleton 避免切换闪烁 */
+.panel-shell:not([aria-busy='true']) {
+  animation: wall-in var(--duration-base) var(--ease-out-expo) both;
+}
+
+@keyframes reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 非虚拟化折叠区展开：轻淡入 + 下落 2px，不触碰高度布局 */
+.motion-reveal {
+  animation: reveal-in var(--duration-fast) var(--ease-out-expo) both;
+}
+
+/* 连接行 hover：左侧 2px 品牌条淡入。伪元素 + 绝对定位，零布局占用 */
+.conn-hint::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: rgb(var(--c-brand));
+  opacity: 0;
+  transition: opacity 120ms linear;
+  pointer-events: none;
+}
+
+.conn-hint:hover::before,
+.conn-hint:focus-visible::before {
+  opacity: 1;
+}
+
+/* chevron：同一个图标旋转，替代两个图标互切 —— 互切没有中间态，看起来是跳变 */
+.chev-rot {
+  transition: rotate 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 活动栏 hover：只淡入底色（组件注释明令不改 box-shadow、不做缩放）。
+   排除激活项：激活项底色是 bg-hover，再叠一层浅底会把它冲淡。 */
+.activity-item:not(.activity-item-active):hover {
+  background-color: rgb(var(--c-hover) / 0.6);
+}
+
+/* 关掉动效只有这一份规则：设置开关把 .motion-off 挂到 html 上，
+   系统「减少动态效果」也由 settingsStore 折算成同一个 class ——
+   两处各写一份 CSS，迟早只改到一边。
+
+   用通配而不是逐个类名：漏一个类就是「关掉之后还有个地方在动」，
+   而这种漏在验收时几乎看不出来（要逐屏逐交互去试）。
+   代价是连颜色过渡也一起停 —— 那正是「完全静止」该有的样子。
+
+   唯一豁免 .xterm-cursor-blink：终端光标闪烁由设置项 terminal.cursorBlink 独立控制；
+   xterm DOM 渲染器靠 CSS @keyframes 实现光标闪烁（WebGL 走 JS 定时器不受这里影响），
+   若一并置为 animation: none，系统开启「减少动态效果」或关闭界面动效时，
+   终端光标会在用户明确开启 cursorBlink 的情况下悄无声息地停闪。 */
+.motion-off *:not(.xterm-cursor-blink),
+.motion-off *::before,
+.motion-off *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* 位移与投影必须显式归零：transition 关掉后，:hover / :active 里的
+   transform 与 box-shadow **仍然会瞬移到位**，等于把动画换成了跳变。 */
+.motion-off .motion-lift,
+.motion-off .motion-lift:hover,
+.motion-off .motion-lift:active {
+  transform: none !important;
+  box-shadow: none !important;
+}

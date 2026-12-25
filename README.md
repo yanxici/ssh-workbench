@@ -18,9 +18,9 @@
 
 Portix 是一个面向嵌入式研发、现场运维与 SRE 的 Windows 桌面 SSH / 串口工作台。它把交互式终端、SFTP / ShellFS 文件树、串口刷机、内置 TFTP、端口转发和一键巡检收进同一个会话里，不依赖外部工具，也不发送遥测。
 
-Portix v2.9.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
+Portix v2.9.6 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
 
-当前版本：**v2.9.5** · [更新日志](./CHANGELOG.md)
+当前版本：**v2.9.6** · [更新日志](./CHANGELOG.md)
 
 > [!NOTE]
 > **品牌与仓库命名。** 自 v2.5.1 起，产品名统一为 **Portix**（窗口标题、图标与 `Portix.exe`）。为保证自动更新链路和历史数据兼容，安装包文件名、仓库标识与本地数据目录仍沿用 `ssh-workbench`。
@@ -57,7 +57,7 @@ Portix v2.9.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 | **现场支持** | 31 项 BusyBox 友好巡检、Markdown / 单文件 HTML 报告、多设备批量执行、客户 / 设备档案、实时资源仪表盘、固件双端 SHA-256 校验、网段扫描 / ARP / mDNS、配置备份与行级 diff |
 | **界面与语言** | 标题栏 + 活动栏 + 可调侧栏 + 命令栏；4 套高对比主题 × 明暗双版；快速启动页、Zen 专注模式；简体中文 / English 实时切换，渲染层硬编码中文基线为 0 |
 | **安全与隐私** | 系统密钥库加密凭据；OpenSSH 兼容的 `SHA256:base64` 主机指纹校验与就地更新；零遥测、零崩溃上报，出站域名由脚本审计 |
-| **下载与更新** | NSIS 安装包、便携 exe、免安装 zip；GitHub 与 Gitee 同源发布；安装版支持 Gitee / GitHub / 加速站多通道回退更新 |
+| **下载与更新** | NSIS 安装包、便携 exe、免安装 zip；GitHub 与 Gitee 同源发布；安装版默认仅在一跳官方源（Gitee / GitHub）间自动回退，加速站需主动选用 |
 
 ## 场景演示
 
@@ -75,22 +75,28 @@ Portix v2.9.5 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 
 ## 下载
 
-[**下载最新版 v2.9.5 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**下载最新版 v2.9.6 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 正式发布只针对 Windows 10/11（x64）。三个包任选一个：
 
 | 方式 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装版（推荐） | `ssh-workbench-Setup-2.9.5.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
-| 便携版 | `ssh-workbench-2.9.5-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
-| 免安装 zip | `ssh-workbench-2.9.5-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
+| 安装版（推荐） | `ssh-workbench-Setup-2.9.6.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
+| 便携版 | `ssh-workbench-2.9.6-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
+| 免安装 zip | `ssh-workbench-2.9.6-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
 
-国内优先使用 Gitee 同源镜像；Gitee 不可达时，可改用 GitHub 官方，或给完整 GitHub 下载地址加 `https://gh-proxy.com/` 前缀（第三方透传，可用性不由本项目保证）。应用内更新默认也走多通道：未配置代理时优先 Gitee，失败后回退 GitHub 与内置加速站；配置了更新代理则优先 GitHub 差量更新。
+国内优先使用 Gitee 同源镜像；Gitee 不可达时，可改用 GitHub 官方，或手动给完整 GitHub 下载地址加 `https://gh-proxy.com/` 前缀（第三方透传，可用性不由本项目保证）。应用内更新默认只在一跳官方源间回退：未配置代理时优先 Gitee，失败后回退 GitHub；配置了更新代理则优先 GitHub 差量更新。第三方加速站仅在用户主动选择预设或填写镜像地址时才会使用。
 
 > [!WARNING]
 > 发布包未做 Authenticode 签名，Windows SmartScreen 会显示“未知发布者”。首次运行请选择 **更多信息 → 仍要运行**。每个产物的 SHA-512 都记录在同版本 `latest.yml` 中；需要核对时，`Get-FileHash -Algorithm SHA512` 的输出要先从十六进制转成 Base64 再比对。
 
 ## 最近更新
+
+### v2.9.6 · 2026-12-25
+
+- **冷启动更快、中文界面更轻盈**：英文界面文案改为按需加载，默认中文启动不再加载整份英文词典；启动时并行读取设置、连接与命令列表，终端组件改到首屏绘制后再空闲预热，冷启动实测提速约 13%。
+- **自动更新默认更透明**：默认「自动」更新模式现在只在官方同源地址（国内镜像与官方仓库）间切换，不再未打招呼就将更新请求转发给第三方加速站；如需加速站可随时在设置中手动选择。
+- **界面稳定性与细节修复**：排查并消除了多处可能读取旧设置或旧标签状态的隐患（如打开命令中心时沿用旧排序、后台编辑标签关闭判断等），同时精简了样式组织与历史更新日志结构。
 
 ### v2.9.5 · 2026-12-14
 

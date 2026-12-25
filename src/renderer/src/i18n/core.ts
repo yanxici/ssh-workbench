@@ -1,11 +1,11 @@
 import type { UiLanguage } from '@shared/types'
-import { enSettings, zhSettings } from './locales/settings'
-import { enCommon, zhCommon } from './locales/common'
-import { enConnections, zhConnections } from './locales/connections'
-import { enTerminal, zhTerminal } from './locales/terminal'
-import { enFiles, zhFiles } from './locales/files'
-import { enCommands, zhCommands } from './locales/commands'
-import { enPanels, zhPanels } from './locales/panels'
+import { zhCommands } from './locales/commands'
+import { zhCommon } from './locales/common'
+import { zhConnections } from './locales/connections'
+import { zhFiles } from './locales/files'
+import { zhPanels } from './locales/panels'
+import { zhSettings } from './locales/settings'
+import { zhTerminal } from './locales/terminal'
 
 export type Lang = UiLanguage
 
@@ -21,19 +21,14 @@ const zh = {
 
 export type I18nKey = keyof typeof zh
 
-const en: Record<I18nKey, string> = {
-  ...enSettings,
-  ...enCommon,
-  ...enConnections,
-  ...enTerminal,
-  ...enFiles,
-  ...enCommands,
-  ...enPanels
-}
-
-const DICTS: Record<Lang, Record<I18nKey, string>> = { 'zh-CN': zh, en }
+/**
+ * 仅同步内置中文底座以保留 I18nKey 类型推导与 tNow() 同步语义；
+ * 英文词典经 ./enBundle.ts 拆进独立异步 chunk，首屏冷启动按需加载。
+ */
+const DICTS: Partial<Record<Lang, Record<I18nKey, string>>> = { 'zh-CN': zh }
 
 let activeLang: Lang = 'zh-CN'
+let enLoadPromise: Promise<void> | null = null
 
 export function setActiveLang(lang: Lang): void {
   activeLang = lang
@@ -41,6 +36,25 @@ export function setActiveLang(lang: Lang): void {
 
 export function getActiveLang(): Lang {
   return activeLang
+}
+
+export function isLangLoaded(lang: Lang): boolean {
+  return lang === 'zh-CN' || DICTS[lang] !== undefined
+}
+
+/** 幂等按需加载目标语言词典；并发共享同一个 Promise，失败后清空以允许重试 */
+export function ensureLangLoaded(lang: Lang): Promise<void> {
+  if (isLangLoaded(lang)) return Promise.resolve()
+  if (enLoadPromise) return enLoadPromise
+  enLoadPromise = import('./enBundle')
+    .then(({ enDict }) => {
+      DICTS.en = enDict
+    })
+    .catch((err) => {
+      enLoadPromise = null
+      throw err
+    })
+  return enLoadPromise
 }
 
 /**

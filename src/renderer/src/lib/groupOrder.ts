@@ -4,6 +4,8 @@
  * 不在数组里的分组（如新建 / 新导入的）排在已排序分组之后，按名称排列。
  */
 
+const zhCollator = new Intl.Collator('zh-CN')
+
 /** 按自定义顺序排列分组名 */
 export function sortGroupNames(names: string[], order: string[]): string[] {
   const rank = new Map(order.map((g, i) => [g, i]))
@@ -13,7 +15,7 @@ export function sortGroupNames(names: string[], order: string[]): string[] {
     if (ra !== undefined && rb !== undefined) return ra - rb
     if (ra !== undefined) return -1
     if (rb !== undefined) return 1
-    return a.localeCompare(b, 'zh-CN')
+    return zhCollator.compare(a, b)
   })
 }
 

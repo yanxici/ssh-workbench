@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { TransferRecord } from '@shared/types'
-import { getActiveLang, setActiveLang, type Lang } from '@/i18n/core'
+import { ensureLangLoaded, getActiveLang, setActiveLang, type Lang } from '@/i18n/core'
 import {
   STATUS_CLASS,
   amountText,
@@ -15,8 +15,9 @@ type Status = TransferRecord['status']
 
 // 文案断言固定走英文词典，不依赖运行环境的默认语言
 let prevLang: Lang
-beforeAll(() => {
+beforeAll(async () => {
   prevLang = getActiveLang()
+  await ensureLangLoaded('en')
   setActiveLang('en')
 })
 afterAll(() => {

@@ -3,7 +3,7 @@ import type { AppSettings, ThemeMode } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { getThemeVariant, type ThemeVars } from '@/theme/colorThemes'
 import { applyHighlightPrefs, repaintViewport } from '@/lib/highlightRuntime'
-import { setActiveLang } from '@/i18n/core'
+import { ensureLangLoaded, isLangLoaded, setActiveLang } from '@/i18n/core'
 /** 只取注册表，不取 hook：这里不在 React 渲染里，不能用 store hook */
 import { terminalRegistry } from './sessionStore'
 
@@ -118,6 +118,24 @@ function applyGlass(
 }
 
 let mediaBound = false
+let langSwitchSeq = 0
+
+async function commitLanguage(lang: AppSettings['language'], seq: number): Promise<boolean> {
+  const target = lang ?? 'zh-CN'
+  if (!isLangLoaded(target)) {
+    try {
+      await ensureLangLoaded(target)
+    } catch (err) {
+      console.warn('[i18n] load locale bundle failed, falling back to zh-CN:', err)
+      if (seq !== langSwitchSeq) return false
+      setActiveLang('zh-CN')
+      return true
+    }
+  }
+  if (seq !== langSwitchSeq) return false
+  setActiveLang(target)
+  return true
+}
 
 interface SettingsState {
   loaded: boolean
@@ -131,9 +149,11 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
   settings: FALLBACK,
 
   load: async () => {
+    const seq = ++langSwitchSeq
     const s = await call(window.api.settings.get(), { silent: true })
     const settings = s ?? FALLBACK
-    setActiveLang(settings.language ?? 'zh-CN')
+    const fresh = await commitLanguage(settings.language, seq)
+    if (!fresh) return
     set({ settings, loaded: true })
     applyTheme(settings.theme, settings.colorTheme)
     applyMotion(settings.experimental?.motion)
@@ -168,10 +188,17 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
   },
 
   update: async (patch) => {
+    const seq = patch.language !== undefined ? ++langSwitchSeq : langSwitchSeq
     const raw = await window.api.settings.set(patch)
     const next = raw.ok ? raw.data : null
     if (next) {
-      setActiveLang(next.language ?? 'zh-CN')
+      const langChanged = patch.language !== undefined
+      if (langChanged || !isLangLoaded(next.language ?? 'zh-CN')) {
+        const fresh = await commitLanguage(next.language, seq)
+        if (!fresh) return
+      } else if (seq === langSwitchSeq) {
+        setActiveLang(next.language ?? 'zh-CN')
+      }
       set({ settings: next })
       applyTheme(next.theme, next.colorTheme)
       applyMotion(next.experimental?.motion)

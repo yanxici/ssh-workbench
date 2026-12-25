@@ -31,7 +31,7 @@ export const GITEE_LATEST_API = `https://gitee.com/api/v5/repos/${GITEE_OWNER}/$
 export const GITEE_DOWNLOAD_BASE = `https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/download`
 
 /**
- * 内置的公共 GitHub 加速站（仅在一跳官方源都不可达，或用户主动选择时使用）。
+ * 内置的公共 GitHub 加速站预设（仅用户主动选择时使用，自动模式绝不静默回退到第三方域名）。
  * 主机名须与 scripts/verify-privacy.cjs 的 ALLOWED_HOSTS 保持一致。
  */
 export const BUILTIN_PROXY_MIRRORS: readonly string[] = [
@@ -116,9 +116,11 @@ export function feedUrlFor(mirror?: string): string {
  * 按当前设置构造待尝试的更新通道队列（按优先级排序）。
  *
  * - 环境变量 `SSHWB_UPDATE_URL` 优先级最高（内网灰度 / E2E 联调专用），只尝试这一个源；
- * - 留空或 `'auto'`：自动多通道回退。未填专用代理时国内优先走 Gitee 同源镜像，
- *   不通再退 GitHub 官方与内置加速站；填了专用代理说明用户具备直连 GitHub 的链路，
- *   优先走 GitHub 官方（支持 .blockmap 差量更新），不通再退 Gitee 与加速站；
+ * - 留空或 `'auto'`：自动双一跳官方源回退。未填专用代理时国内优先走 Gitee 同源镜像，
+ *   不通再退 GitHub 官方；填了专用代理说明用户具备直连 GitHub 的链路，
+ *   优先走 GitHub 官方（支持 .blockmap 差量更新），不通再退 Gitee。
+ *   第三方公共代理（gh-proxy.com / ghfast.top）不会在自动模式下被静默请求，
+ *   仅在用户显式选择预设或自定义镜像地址时才启用。
  * - 显式选 `'gitee'` / `'github'` / 自定义镜像时，严格只走用户指定的那个源。
  */
 export function buildCandidateSpecs(
@@ -156,23 +158,12 @@ export function buildCandidateSpecs(
     isThirdPartyProxy: false
   }
 
-  const builtinMirrors: UpdateCandidateSpec[] = BUILTIN_PROXY_MIRRORS.map((m) => ({
-    kind: 'mirror',
-    id: `mirror:${m}`,
-    label: hostLabel(m),
-    rawUrl: m,
-    isFirstParty: false,
-    isThirdPartyProxy: true
-  }))
-
   const raw = (mirror ?? '').trim()
   const lower = raw.toLowerCase()
 
   if (!raw || lower === 'auto') {
     const hasExplicitProxy = (proxyUrl ?? '').trim().length > 0
-    return hasExplicitProxy
-      ? [githubSpec, giteeSpec, ...builtinMirrors]
-      : [giteeSpec, githubSpec, ...builtinMirrors]
+    return hasExplicitProxy ? [githubSpec, giteeSpec] : [giteeSpec, githubSpec]
   }
 
   if (lower === 'gitee') return [giteeSpec]

@@ -20,6 +20,20 @@ import { tNow } from '@/i18n'
  * 从 App 外壳原样搬出，effect 的注册顺序与依赖保持不变 ——
  * 会话恢复与分屏恢复共用 startupRestoredIds，必须留在同一个 hook 里。
  */
+let startupPrefetched = false
+
+/**
+ * 在 React 挂载前并行发起首屏关键三路 IPC，与首次 render 重叠执行；
+ * 模块级幂等守卫保证即使 useStartupSync 随后挂载也不会重复发请求。
+ */
+export function prefetchStartupData(): void {
+  if (startupPrefetched) return
+  startupPrefetched = true
+  void useSettingsStore.getState().load()
+  void useConnectionStore.getState().load()
+  void useCommandStore.getState().load()
+}
+
 export function useStartupSync(): void {
   // 全局错误上报只需装一次；放在最外层组件的挂载期
   useEffect(() => {
@@ -28,27 +42,21 @@ export function useStartupSync(): void {
   }, [])
 
   const sessions = useSessionStore((s) => s.sessions)
-  const loadSettings = useSettingsStore((s) => s.load)
   const settings = useSettingsStore((s) => s.settings)
-  const loadConnections = useConnectionStore((s) => s.load)
   /*
    * 连接表要**订阅**，不能只在恢复 effect 里 getState()：
    * loadSettings 通常比 loadConnections 先返回，那时连接表还是空的，
    * 拿它去判「有没有可恢复的连接」会得到「没有」，恢复就此永久跳过。
    */
   const connections = useConnectionStore((s) => s.connections)
-  const loadCommands = useCommandStore((s) => s.load)
 
   /* ---------- 启动加载 ---------- */
   useEffect(() => {
     /*
-     * 首帧关键的三路立即发出，settings 排第一：
-     * 主题 / 布局 / 语言都来自它；连接表与命令表直接决定侧栏和命令栏的首屏内容，
-     * 推迟它们会让两栏先空后满（闪烁），所以不动。
+     * 首帧关键三路已由 main.tsx 调用 prefetchStartupData() 并行发出；
+     * 此处仅作幂等兜底（测试环境单独挂载 App 时仍会拉取）。
      */
-    void loadSettings()
-    void loadConnections()
-    void loadCommands()
+    prefetchStartupData()
     /*
      * 非首屏关键的三路推迟到首帧绘制之后，不和上面三路在首帧前抢主线程。
      * 事件订阅（useMainEvents）仍在挂载期立即注册，推迟的只是「主动拉一次」，
@@ -68,7 +76,7 @@ export function useStartupSync(): void {
        */
       void useUpdateStore.getState().sync()
     })
-  }, [loadSettings, loadConnections, loadCommands])
+  }, [])
 
   /* ---------- 会话恢复：启动时自动打开上次退出时的连接 ---------- */
   const restoredRef = useRef(false)

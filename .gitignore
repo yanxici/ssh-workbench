@@ -88,3 +88,7 @@ conn-before*.txt
 CON
 
 stress-test-results/
+
+# Python 字节码缓存
+__pycache__/
+*.pyc

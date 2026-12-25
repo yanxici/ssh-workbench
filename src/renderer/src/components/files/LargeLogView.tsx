@@ -47,24 +47,27 @@ export function LargeLogView(): React.JSX.Element | null {
     return () => window.clearInterval(timer)
   }, [log?.following])
 
+  const logRef = useRef(log)
+  logRef.current = log
+  const logRev = log?.rev
+
   /*
    * 滚动锚定放在 layout 阶段：总高度已按新行数渲染、尚未绘制，
    * 向上加载时按插入行数补偿 scrollTop，阅读位置不跳。
    */
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (!el || !log) return
-    if (log.lastOp === 'up') {
-      el.scrollTop += log.added * ROW_H
-    } else if (log.lastOp === 'head') {
+    const cur = logRef.current
+    if (!el || !cur) return
+    if (cur.lastOp === 'up') {
+      el.scrollTop += cur.added * ROW_H
+    } else if (cur.lastOp === 'head') {
       el.scrollTop = 0
-    } else if (log.lastOp === 'open' || log.lastOp === 'tail' || atBottomRef.current) {
+    } else if (cur.lastOp === 'open' || cur.lastOp === 'tail' || atBottomRef.current) {
       el.scrollTop = el.scrollHeight
       atBottomRef.current = true
     }
-    // 只在内容版本变化时锚定
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [log?.rev])
+  }, [logRev])
 
   if (!log) return null
   const name = log.path.slice(log.path.lastIndexOf('/') + 1) || log.path

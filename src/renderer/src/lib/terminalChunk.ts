@@ -9,6 +9,7 @@
  * 有界 FIFO，TerminalView 完成 registry.set 后统一排空。
  */
 import { lazy } from 'react'
+import { afterFirstPaint } from './afterFirstPaint'
 
 const load = (): Promise<unknown> => import('@/components/terminal/TerminalView')
 
@@ -40,17 +41,29 @@ export const LazyTerminalView = lazy(async () => {
  * 但模块缓存保证会话真正打开时不会重复下载。
  */
 export function prefetchTerminalChunkIdle(): () => void {
-  const ric: (cb: () => void) => number =
-    typeof requestIdleCallback === 'function'
-      ? (cb) => requestIdleCallback(cb, { timeout: 3000 })
-      : (cb) => setTimeout(cb, 1000) as unknown as number
   let cancelled = false
-  const handle = ric(() => {
-    if (!cancelled) void loadTerminalChunk()
-  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let idleId: number | undefined
+  const cancelAfterPaint = afterFirstPaint(() => {
+    // 首帧提交后再等 500ms 才启动空闲预热，避免 330 kB xterm 本体与欢迎页首绘及交互抢主线程
+    timer = setTimeout(() => {
+      if (cancelled) return
+      if (typeof requestIdleCallback === 'function') {
+        idleId = requestIdleCallback(() => {
+          idleId = undefined
+          if (!cancelled) void loadTerminalChunk()
+        }, { timeout: 2000 })
+      } else {
+        void loadTerminalChunk()
+      }
+    }, 500)
+  }, 600)
   return () => {
     cancelled = true
-    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(handle)
-    else clearTimeout(handle)
+    cancelAfterPaint()
+    if (timer !== undefined) clearTimeout(timer)
+    if (idleId !== undefined && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(idleId)
+    }
   }
 }

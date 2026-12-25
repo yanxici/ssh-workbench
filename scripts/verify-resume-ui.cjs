@@ -259,6 +259,15 @@ async function main() {
   )
   await mainCdp.evalJs('(globalThis.__files = ' + JSON.stringify([big.path]) + ', true)', true)
 
+  const apiUp = await waitFor(
+    async () =>
+      Boolean(await page.evalJs('Boolean(window.api && window.api.conn)').catch(() => false)),
+    20000,
+    100
+  )
+  check('渲染层 preload API 就绪', apiUp, '')
+  if (!apiUp) throw new Error('window.api.conn 未就绪')
+
   const conn = await page.evalJs(
     'window.api.conn.save({ name: "resume-ui", host: "127.0.0.1", port: ' +
       LAB_PORT +

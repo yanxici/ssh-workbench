@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eraser, History, Play, Search, Star } from 'lucide-react'
 import type { CommandHistoryEntry } from '@shared/types'
 import { useCommandStore } from '@/stores/commandStore'
@@ -29,7 +29,7 @@ export function HistoryPanel(): React.JSX.Element {
    * 表现为「搜索框写着 abc，列表却是 ab 的结果」，而且不会自己恢复。
    */
   const reqRef = useRef(0)
-  const reload = async (): Promise<void> => {
+  const reload = useCallback(async (): Promise<void> => {
     const seq = ++reqRef.current
     const list = await call(
       window.api.history.list({
@@ -41,12 +41,11 @@ export function HistoryPanel(): React.JSX.Element {
     )
     if (seq !== reqRef.current) return
     setEntries(list ?? [])
-  }
+  }, [keyword, connectionId])
 
   useEffect(() => {
     void reload()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keyword, connectionId])
+  }, [reload])
 
   const rerun = (e: CommandHistoryEntry): void => {
     useExecutionStore.getState().requestRun({

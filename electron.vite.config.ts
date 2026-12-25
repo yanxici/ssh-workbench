@@ -1,6 +1,37 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'node:path'
+import type { Plugin } from 'vite'
+
+/**
+ * 让 `enBundle.ts` 的词典依赖图与中文入口彻底分离（`?i18n-en` 模块 ID）：
+ * 同文件同时导出 `zh*` / `en*` 时，Rollup 不会把同一模块的导出拆进不同 chunk；
+ * 分离模块 ID 后，`index` chunk 里的 `en*` 与 `enBundle` 里的 `zh*` 都会被完整 tree-shake。
+ */
+function splitI18nEnPlugin(): Plugin {
+  const EN_QUERY = '?i18n-en'
+  const LOCALES_SEG = '/src/renderer/src/i18n/locales/'
+  const EN_BUNDLE_SUFFIX = '/src/renderer/src/i18n/enBundle.ts'
+  return {
+    name: 'split-i18n-en',
+    enforce: 'pre',
+    async resolveId(source, importer, options) {
+      if (!importer) return null
+      const normImporter = importer.replace(/\\/g, '/')
+      const fromEnGraph =
+        normImporter.endsWith(EN_BUNDLE_SUFFIX) ||
+        (normImporter.includes(LOCALES_SEG) && normImporter.includes(EN_QUERY))
+      if (!fromEnGraph) return null
+      if (source.includes(EN_QUERY) || !source.startsWith('.')) return null
+      const cleanImporter = importer.split('?')[0]
+      const resolved = await this.resolve(source, cleanImporter, { ...options, skipSelf: true })
+      if (!resolved || resolved.external) return null
+      const cleanId = resolved.id.split('?')[0]
+      if (!cleanId.replace(/\\/g, '/').includes(LOCALES_SEG)) return null
+      return `${cleanId}${EN_QUERY}`
+    }
+  }
+}
 
 export default defineConfig({
   main: {
@@ -59,6 +90,6 @@ export default defineConfig({
     define: {
       __ZM_TEST__: JSON.stringify(process.env.ZM_TEST === '1')
     },
-    plugins: [react()]
+    plugins: [splitI18nEnPlugin(), react()]
   }
 })

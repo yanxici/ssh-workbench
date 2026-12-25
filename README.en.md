@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.9.5 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.9.6 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.9.5** · [Changelog](./CHANGELOG.md)
+Current: **v2.9.6** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -57,7 +57,7 @@ Current: **v2.9.5** · [Changelog](./CHANGELOG.md)
 | **Field support** | 31 BusyBox-friendly checks, Markdown / self-contained HTML reports, multi-device batch execution, customer / device profiles, live resource dashboard, two-sided SHA-256 firmware verification, subnet / ARP / mDNS discovery, config backup and line-level diff |
 | **Interface and language** | Title bar, activity bar, resizable sidebar and command rail; four high-contrast themes with light and dark variants; Quick Launch and Zen mode; live Simplified Chinese / English switching with a zero-hardcoded-Chinese renderer baseline |
 | **Security and privacy** | Credentials in the OS keystore; OpenSSH-compatible `SHA256:base64` host fingerprints with in-place update; zero telemetry and zero crash upload, with outbound hosts audited by script |
-| **Download and updates** | NSIS installer, portable exe, and zip bundle; mirrored on GitHub and Gitee; installer builds support multi-channel fallback across Gitee, GitHub, and acceleration mirrors |
+| **Download and updates** | NSIS installer, portable exe, and zip bundle; mirrored on GitHub and Gitee; auto mode only falls back between first-party sources (Gitee / GitHub), relays are opt-in |
 
 ## Demos
 
@@ -75,22 +75,28 @@ Current: **v2.9.5** · [Changelog](./CHANGELOG.md)
 
 ## Download
 
-[**Download the latest v2.9.5 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**Download the latest v2.9.6 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.9.5.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.9.5-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.9.5-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.9.6.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.9.6-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.9.6-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
-Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater follows the same logic: in auto mode it tries Gitee first without a proxy, then falls back to GitHub and built-in mirrors; with an update proxy configured, GitHub differential updates come first.
+Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or manually prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater stays first-party in auto mode: it tries Gitee first without a proxy and falls back to GitHub; with an update proxy configured, GitHub differential updates come first. Third-party mirrors are used only when explicitly selected.
 
 > [!WARNING]
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.9.6 · 2026-12-25
+
+- **Faster cold startup & lighter Chinese launch:** English UI strings are now loaded on demand instead of blocking default Chinese launches; settings, connections, and commands are fetched in parallel during startup, and the terminal module waits until after first paint before idle prefetching (~13% faster cold startup).
+- **More transparent auto-updates:** Auto update mode now only falls back between first-party sources (Gitee mirror and GitHub official) and never relays update checks through third-party proxies silently; third-party mirrors remain available when explicitly selected in Settings.
+- **State-freshness fixes & cleaner codebase:** resolved stale-closure risks across command center sorting, editors, diagnostics, and history views, split the stylesheet into focused modules, and archived older changelog entries.
 
 ### v2.9.5 · 2026-12-14
 

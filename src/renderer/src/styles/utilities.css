@@ -1,0 +1,298 @@
+/* ================================================================== *
+ *  工具类
+ * ================================================================== */
+
+@utility drag-region {
+  -webkit-app-region: drag;
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@utility tabs-scroll {
+  /*
+   * 标签条横向滚动容器：隐藏原生滚动条，改用自绘的 .tabs-scrollbar。
+   * 隐藏的原因不是审美 —— 原生横向条在 44px 标题栏里要吃掉 8px 高度，
+   * 标签就撑不满（满高约定会破）。自绘条用 absolute 悬浮，不占布局。
+   * 必须保留 overflow-x:auto：滚动能力本身要靠它，只是把「条」藏起来。
+   */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+}
+
+@utility tabs-scrollbar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 5px;
+  background: transparent;
+  cursor: default;
+  z-index: 5;
+}
+
+@utility tabs-scrollbar-thumb {
+  /*
+   * 标签条已从品牌绿底搬到中性面板底，滑轨不能再跟 on-brand 走 ——
+   * on-brand 是「品牌色上的字色」，脱离品牌底之后它在暗色主题下会变成
+   * 深色半透明（几乎看不见）。统一用 ink-3：任何主题下它都在 panel 上
+   * 有足够对比度，并且语义就是「次要的界面元素」。
+   */
+  position: absolute;
+  top: 0;
+  height: 5px;
+  border-radius: 3px;
+  background: rgb(var(--c-ink-3) / 0.45);
+  cursor: grab;
+
+  &:hover {
+    background: rgb(var(--c-ink-3) / 0.7);
+  }
+
+  &:active {
+    background: rgb(var(--c-ink-3) / 0.85);
+    cursor: grabbing;
+  }
+}
+
+@utility dark {
+  /* 暗色主题里 ink-3 与 panel 的明度差更小，滑轨要压得更实一点才看得见 */
+  & .tabs-scrollbar-thumb {
+    background: rgb(var(--c-ink-3) / 0.55);
+  }
+
+  & .tabs-scrollbar-thumb:hover {
+    background: rgb(var(--c-ink-3) / 0.8);
+  }
+}
+
+@utility scroll-thin {
+  /* 细滚动条 */
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--c-edge)) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background: rgb(var(--c-edge));
+    background-clip: content-box;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--c-ink-3));
+    background-clip: content-box;
+  }
+}
+
+@layer utilities {
+  /* ================================================================== *
+ *  主题变量 —— 兜底值。
+ *  实际值由 settingsStore 从 theme/colorThemes.ts 写入 html 的内联样式
+ *  （优先级更高），这里只保证「样式表加载完成 → 主题写入前」这一瞬间
+ *  不闪白/不闪黑，同时作为 SSR / 无 JS 场景的降级。
+ *
+ *  默认外观 = VS Code 浅色（用户规范）。
+ *  颜色全部以「R G B」三通道书写，配合 tailwind 的 <alpha-value>。
+ * ================================================================== */
+
+  :root {
+    --c-chrome: 252 252 252;
+    --c-app: 255 255 255;
+    --c-panel: 255 255 255;
+    --c-raised: 255 255 255;
+    --c-hover: 242 250 246;
+    --c-edge: 226 226 226;
+    --c-edge-soft: 240 240 240;
+    --c-ink: 0 0 0;
+    --c-ink-2: 24 24 24;
+    --c-ink-3: 92 92 92;
+    --c-brand: 4 120 87;
+    --c-on-brand: 255 255 255;
+    --c-select: 236 253 245;
+    --c-accent: 4 120 87;
+    --c-on-accent: 255 255 255;
+    --c-success: 5 150 105;
+    --c-warning: 180 83 9;
+    --c-danger: 220 38 38;
+    --c-on-warning: 255 255 255;
+    --c-on-danger: 255 255 255;
+    --c-knob: 255 255 255;
+    --c-glass: 255 255 255;
+    --c-glass-2: 248 250 252;
+    --c-glass-edge: 12 14 18;
+    --c-glass-hi: 255 255 255;
+
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+    --shadow-pop:
+      0 8px 24px -8px rgb(0 0 0 / 0.14), 0 2px 6px -2px rgb(0 0 0 / 0.08);
+    --shadow-pop-lg:
+      0 16px 48px -12px rgb(0 0 0 / 0.18),
+      0 4px 10px -4px rgb(0 0 0 / 0.1);
+    --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -8px rgb(0 0 0 / 0.1);
+
+    color-scheme: light;
+  }
+
+  /* 亮色：显式带 .light 时等同默认 */
+  .light {
+    --c-chrome: 252 252 252;
+    --c-app: 255 255 255;
+    --c-panel: 255 255 255;
+    --c-raised: 255 255 255;
+    --c-hover: 242 250 246;
+    --c-edge: 226 226 226;
+    --c-edge-soft: 240 240 240;
+    --c-ink: 0 0 0;
+    --c-ink-2: 24 24 24;
+    --c-ink-3: 92 92 92;
+    --c-brand: 4 120 87;
+    --c-on-brand: 255 255 255;
+    --c-select: 236 253 245;
+    --c-accent: 4 120 87;
+    --c-on-accent: 255 255 255;
+    --c-success: 5 150 105;
+    --c-warning: 180 83 9;
+    --c-danger: 220 38 38;
+    --c-on-warning: 255 255 255;
+    --c-on-danger: 255 255 255;
+    --c-knob: 255 255 255;
+    --c-glass: 255 255 255;
+    --c-glass-2: 248 250 252;
+    --c-glass-edge: 12 14 18;
+    --c-glass-hi: 255 255 255;
+
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04);
+    --shadow-pop:
+      0 8px 24px -8px rgb(0 0 0 / 0.14), 0 2px 6px -2px rgb(0 0 0 / 0.08);
+    --shadow-pop-lg:
+      0 16px 48px -12px rgb(0 0 0 / 0.18),
+      0 4px 10px -4px rgb(0 0 0 / 0.1);
+    --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -8px rgb(0 0 0 / 0.1);
+
+    color-scheme: light;
+  }
+
+  /* 暗色兜底：settingsStore 会同时给 html 挂 .dark，
+   这样「暗色」在样式表层面也是自洽的，不必依赖内联变量先落地。 */
+  .dark {
+    --c-chrome: 6 6 6;
+    --c-app: 0 0 0;
+    --c-panel: 0 0 0;
+    --c-raised: 10 10 10;
+    --c-hover: 16 28 22;
+    --c-edge: 34 34 34;
+    --c-edge-soft: 24 24 24;
+    --c-ink: 255 255 255;
+    --c-ink-2: 224 224 224;
+    --c-ink-3: 148 148 148;
+    --c-brand: 46 211 154;
+    --c-on-brand: 0 0 0;
+    --c-select: 8 42 31;
+    --c-accent: 46 211 154;
+    --c-on-accent: 0 0 0;
+    --c-success: 46 211 154;
+    --c-warning: 250 204 21;
+    --c-danger: 248 113 113;
+    /* 暗色的 warning/danger 是亮黄/亮红，白字读不清，必须换黑字 */
+    --c-on-warning: 0 0 0;
+    --c-on-danger: 0 0 0;
+    --c-knob: 255 255 255;
+    --c-glass: 22 24 28;
+    --c-glass-2: 14 16 20;
+    --c-glass-edge: 255 255 255;
+    --c-glass-hi: 255 255 255;
+    /* 暗色下边光略抬高，避免毛玻璃边界糊成一片 */
+    --glass-edge-a: 0.16;
+
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.28);
+    --shadow-pop:
+      0 10px 38px -10px rgb(0 0 0 / 0.55), 0 10px 20px -15px rgb(0 0 0 / 0.4);
+    --shadow-pop-lg:
+      0 24px 64px -16px rgb(0 0 0 / 0.7), 0 8px 24px -12px rgb(0 0 0 / 0.5);
+    /* 暗色下投影几乎看不见（黑底上叠黑），抬升主要靠更深的边而不是投影 */
+    --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 20px -10px rgb(0 0 0 / 0.6);
+
+    color-scheme: dark;
+  }
+
+  /* ================================================================== *
+ *  基础
+ * ================================================================== */
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-app font-sans text-ink antialiased;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* 液态玻璃常驻环境光背景层：仅在 html.glass-on 开启时渲染，
+     z-index: -1 位于 #root 与所有 portal 浮层之下且不创建 #root 层叠上下文，非终端祖先 */
+  html.glass-on body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    contain: strict;
+    background:
+      radial-gradient(60% 45% at 18% 0%, rgb(var(--c-brand) / 0.10), transparent 70%),
+      radial-gradient(50% 40% at 88% 12%, rgb(var(--c-accent) / 0.08), transparent 70%),
+      radial-gradient(70% 60% at 50% 110%, rgb(var(--c-ink) / 0.05), transparent 70%),
+      rgb(var(--c-app));
+  }
+
+  /* 可编辑/可复制区域恢复文本选择 */
+  input,
+  textarea,
+  .selectable {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  ::selection {
+    background: rgb(var(--c-accent) / 0.35);
+  }
+
+  /* 键盘焦点环。
+   * 原来全局没有任何 focus-visible 样式，纯键盘操作时完全看不到焦点在哪 ——
+   * 侧栏 6 个面板都是自定义按钮，Tab 过去只能靠猜。
+   * 这里只给「键盘」焦点加环（:focus-visible），鼠标点击不会出现难看的框。
+   * 用 outline 而非 box-shadow：不占布局、不触发重绘、也不违反「禁改 box-shadow」的约束。 */
+  :focus-visible {
+    outline: 2px solid rgb(var(--c-accent) / 0.55);
+    outline-offset: -1px;
+  }
+
+  /* 文本类控件用更贴合边框的环，避免和输入框自身的 focus ring 叠成双层 */
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
+  }
+}

@@ -49,20 +49,23 @@ function eq(actual, expected, label) {
   const list = U.buildCandidateSpecs('', '')
   eq(
     list.map((c) => c.id),
-    ['gitee', 'github', 'mirror:https://gh-proxy.com', 'mirror:https://ghfast.top'],
-    'A1: 自动模式无代理应优先 Gitee → GitHub → 内置加速站'
+    ['gitee', 'github'],
+    'A1: 自动模式无代理应仅走一跳官方源 Gitee → GitHub，不静默回退第三方代理'
   )
   ok(list[0].isFirstParty && !list[0].isThirdPartyProxy, 'A2: Gitee 为一跳官方同源')
   ok(list[1].isFirstParty && !list[1].isThirdPartyProxy, 'A3: GitHub 为一跳官方源')
-  ok(!list[2].isFirstParty && list[2].isThirdPartyProxy, 'A4: gh-proxy.com 标记为第三方代理')
+  ok(
+    list.every((c) => !c.isThirdPartyProxy),
+    'A4: 自动模式默认候选队列不得包含任何第三方代理'
+  )
 }
 
 {
   const list = U.buildCandidateSpecs('auto', 'http://127.0.0.1:7897')
   eq(
     list.map((c) => c.id),
-    ['github', 'gitee', 'mirror:https://gh-proxy.com', 'mirror:https://ghfast.top'],
-    'A5: 自动模式填了代理应优先 GitHub → Gitee → 内置加速站'
+    ['github', 'gitee'],
+    'A5: 自动模式填了代理应仅走一跳官方源 GitHub → Gitee，不静默回退第三方代理'
   )
 }
 

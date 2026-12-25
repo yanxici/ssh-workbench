@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import { useEffect, useState } from 'react'
 import type { DiagSection, DiagSectionInput } from '@shared/types'
-import { useI18n } from '@/i18n'
+import { tNow, useI18n } from '@/i18n'
 import { Combobox, Field, Modal } from '@/components/ui'
 import { useDiagStore } from '@/stores/diagStore'
 
@@ -56,10 +56,9 @@ export function DiagSectionEditor({
 
   useEffect(() => {
     if (!open) return
-    setForm(initial ? fromSection(initial) : emptyForm(t('panel.diagEditor.defaultGroup')))
+    setForm(initial ? fromSection(initial) : emptyForm(tNow('panel.diagEditor.defaultGroup')))
     setError(null)
     setSaving(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initial])
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]): void => {

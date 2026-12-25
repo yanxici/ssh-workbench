@@ -8,6 +8,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { collectModuleFiles } = require('./lib/read-module.cjs')
+const { readAllStyles } = require('./lib/read-styles.cjs')
 
 const ROOT = path.join(__dirname, '..')
 let failed = 0
@@ -27,6 +28,18 @@ const EXTRA_DIRS = {
 }
 
 function check(file, needle, label) {
+  if (file.endsWith('.css')) {
+    const text = readAllStyles(ROOT, file)
+    const index = text.indexOf(needle)
+    if (index >= 0) {
+      const line = text.slice(0, index).split('\n').length
+      console.log(`  ok  ${label} (${file}:${line})`)
+      return
+    }
+    failed++
+    console.error(`  FAIL ${label} — 缺少 ${JSON.stringify(needle)} (${file})`)
+    return
+  }
   for (const rel of collectModuleFiles(ROOT, file, EXTRA_DIRS[file])) {
     const text = fs.readFileSync(path.join(ROOT, rel), 'utf8')
     const index = text.indexOf(needle)

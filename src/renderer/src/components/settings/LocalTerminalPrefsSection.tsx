@@ -4,7 +4,7 @@ import { Folder, FolderOpen, X } from 'lucide-react'
 import type { LocalShellInfo } from '@shared/types'
 import { Toggle } from '@/components/ui'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useI18n } from '@/i18n'
+import { tNow, useI18n } from '@/i18n'
 import { call } from '@/lib/ipc'
 import { isImeComposing } from '@/lib/ime'
 import { buildShellOptions, normalizeDefaultShell } from '@/lib/localShellPrefs'
@@ -25,15 +25,13 @@ export function LocalTerminalPrefsSection(): React.JSX.Element {
   useEffect(() => {
     let alive = true
     void call(window.api.session.listLocalShells(), {
-      errorTitle: t('term.local.listFailed')
+      errorTitle: tNow('term.local.listFailed')
     }).then((list) => {
       if (alive && list) setShells(list)
     })
     return () => {
       alive = false
     }
-    // 只在挂载时探测一次：t 随语言变化，不该因此重复探测
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const setTerminal = (patch: Partial<typeof terminal>): void => {

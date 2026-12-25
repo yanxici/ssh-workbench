@@ -65,19 +65,20 @@ export function CommandCenter({
   /** 首次挂载时跳过 scrollIntoView（浮层还在做 pop-in 动画，高度不可信） */
   const firstPaint = useRef(true)
   const menu = useContextMenu<Command>()
+  const savedSortRef = useRef(savedSort)
+  savedSortRef.current = savedSort
 
   // 每次打开都重置到「全部 + 空搜索 + 光标归零」，并聚焦输入框
   useEffect(() => {
     if (!open) return
     setQuery(presetQuery)
     setScope({ kind: 'all' })
-    setSort(savedSort)
+    setSort(savedSortRef.current)
     setCursor(0)
     firstPaint.current = true
     // 等浮层挂载完成再聚焦，否则 autofocus 会被动画/重排吃掉
     const t = window.setTimeout(() => inputRef.current?.focus(), 0)
     return () => window.clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, presetQuery])
 
   const { scopes, results, wallMode, wall, displayList, resultIndexById } = useCenterResults({

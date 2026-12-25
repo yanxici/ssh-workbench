@@ -1,5 +1,5 @@
 // 源码文件大小硬门禁：控制单文件体积，防止上下文膨胀与巨型上帝文件。
-// 扫描范围：src 下 .ts/.tsx 与 native/crates 下 .rs（跳过 .d.ts、构建产物与依赖目录）
+// 扫描范围：src 下 .ts/.tsx/.css 与 native/crates 下 .rs（跳过 .d.ts、构建产物与依赖目录）
 // 默认上限：500 行 且 20,480 字节（约 5,000 token）
 // 基线机制：scripts/file-size-baseline.json 登记存量超标文件，只减不增；新文件不得超标。
 //
@@ -35,7 +35,7 @@ function isTrackedSourceFile(relPath) {
   const rel = toPosix(relPath)
   if (hasSkippedDir(rel)) return false
   if (rel.endsWith('.d.ts')) return false
-  return /^src\/.+\.(ts|tsx)$/.test(rel) || /^native\/crates\/.+\.rs$/.test(rel)
+  return /^src\/.+\.(ts|tsx|css)$/.test(rel) || /^native\/crates\/.+\.rs$/.test(rel)
 }
 
 function walkDir(absDir, relPrefix, out) {

@@ -91,6 +91,10 @@ export function RemoteEditor({
   const savedDocRef = useRef<Text | null>(null)
   const savingRef = useRef(false)
   const lastCloseRequestRef = useRef(closeRequest)
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const draftMetaRef = useRef({ sessionId, path, revision })
+  draftMetaRef.current = { sessionId, path, revision }
 
   const [ready, setReady] = useState(false)
   const [dirty, setDirty] = useState(initialDirty)
@@ -128,15 +132,14 @@ export function RemoteEditor({
       const view = viewHolder.current
       if (!view) return
       const store = useSftpStore.getState()
-      const key = fileTabKey(sessionId, path)
+      const meta = draftMetaRef.current
+      const key = fileTabKey(meta.sessionId, meta.path)
       const current = store.editorsByKey[key]
-      if (!current || current.rev !== revision) return
+      if (!current || current.rev !== meta.revision) return
       // 未改动且流式追加已落进 content（长度一致）时无需序列化
       if (!dirtyRef.current && view.state.doc.length === current.content.length) return
       store.updateEditorDraft(key, view.state.sliceDoc(), dirtyRef.current)
     }
-    // 只在卸载时执行一次；sessionId/path/revision 变化都会因 key 变化而整体重建
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const isLarge = initialBytes >= LARGE_FILE_BYTES
@@ -297,8 +300,7 @@ export function RemoteEditor({
   useEffect(() => {
     if (closeRequest === lastCloseRequestRef.current) return
     lastCloseRequestRef.current = closeRequest
-    if (active) requestCloseRef.current()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (activeRef.current) requestCloseRef.current()
   }, [closeRequest])
 
   const { contextMenu, setContextMenu } = menu

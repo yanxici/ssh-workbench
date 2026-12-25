@@ -22,7 +22,7 @@ export const zhSettingsUpdateChannel = {
   'update.channel': '更新通道',
   'update.channel.placeholder': '留空 = 自动（优先 Gitee 国内源，不通自动回退）',
   'update.channel.hint':
-    '默认「自动」免代理优先走 Gitee 国内同源镜像，失败自动切换 GitHub 与公共加速站；也可指定单个通道，或填镜像前缀 / 内网 …/releases/latest/download 目录。',
+    '默认「自动」只在一跳官方源（Gitee 国内源 / GitHub 官方）间回退，不会静默连接第三方加速站；如需加速站请手动点选预设或填镜像前缀 / 内网 …/releases/latest/download 目录。',
   'update.channel.auto': '自动（优先国内）',
   'update.channel.gitee': 'Gitee 国内源',
   'update.channel.github': 'GitHub 官方',
@@ -63,7 +63,7 @@ export const enSettingsUpdateChannel: Record<keyof typeof zhSettingsUpdateChanne
   'update.channel': 'Update channel',
   'update.channel.placeholder': 'Empty = Auto (Gitee first in China, automatic fallback)',
   'update.channel.hint':
-    'Auto tries Gitee first without a proxy and falls back to GitHub / public mirrors; you can also pin one channel or enter a mirror prefix / intranet …/releases/latest/download URL.',
+    'Auto only falls back between first-party sources (Gitee / GitHub) and never relays to third-party mirrors silently; select a preset explicitly or enter a mirror prefix / intranet …/releases/latest/download URL.',
   'update.channel.auto': 'Auto (China first)',
   'update.channel.gitee': 'Gitee mirror',
   'update.channel.github': 'GitHub official',

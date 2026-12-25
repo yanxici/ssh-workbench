@@ -15,6 +15,7 @@
 const { spawn } = require('node:child_process')
 const { ANTI_OCCLUSION_ARGS, waitCdpTarget } = require('./lib/cdp-ready.cjs')
 const { readModuleSource } = require('./lib/read-module.cjs')
+const { readAllStyles } = require('./lib/read-styles.cjs')
 const path = require('node:path')
 const os = require('node:os')
 const fs = require('node:fs')
@@ -107,7 +108,7 @@ function cssBlock(css, selector) {
 }
 
 async function main() {
-  const css = read('src/renderer/src/styles/index.css')
+  const css = readAllStyles(ROOT, 'src/renderer/src/styles/index.css')
   const cmdCenter = read('src/renderer/src/components/commands/CommandCenter.tsx')
   const cmdCard = read('src/renderer/src/components/commands/CommandCard.tsx')
   const tabBar = read('src/renderer/src/components/layout/TabBar.tsx')

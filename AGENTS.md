@@ -1,7 +1,7 @@
 # AGENTS.md — ssh-workbench（主线）
 
 Portix / ssh-workbench 主线仓库：GitHub `yanxici/ssh-workbench`（Gitee 镜像 `w3554334905/ssh-workbench`，发版以 `origin` 与 tag 为准）。
-当前版本 **v2.9.5**，技术栈：**Electron 45 / React 19 / xterm 6 / Tailwind CSS 4（`@theme`）/ Vite 7 / electron-vite 5 / electron-builder 26**，打包目录固定 **`dist-release`**。
+当前版本 **v2.9.6**，技术栈：**Electron 45 / React 19 / xterm 6 / Tailwind CSS 4（`@theme`）/ Vite 7 / electron-vite 5 / electron-builder 26**，打包目录固定 **`dist-release`**。
 
 - `archive/electron-33` 是 v2.8.0 前的冻结归档分支，仅作取证对照，不开发、不回灌。
 - **发版契约**：tag 与 `package.json` `version` 一致；打包目录固定 `dist-release`；Release 只传 Setup / blockmap / `latest.yml`（zip 仅作 artifact）；勿改 `appId` / `productName` / `publish.repo` / `artifactName`（破坏原地升级）。
@@ -43,8 +43,9 @@ npm run verify:prepackage                     # 打包前完整门禁
 - **`sandbox: true` 已启用**：`src/main/bootstrap/window.ts` 不得改回 `sandbox: false`；preload 只允许依赖 `electron`（`contextBridge` / `ipcRenderer` / `webUtils`），禁引 Node 内置或外部模块，由 `scripts/verify-sandbox.cjs` 守卫。
 - **零遥测**：禁统计/崩溃上报 SDK 与 `crashReporter`；`src` 内外联域名须在 `verify-privacy.cjs` 白名单内。
 - **i18n 零硬编码**：`src/renderer` 中文硬编码基线 **0 行**，新文案走 `src/renderer/src/i18n/` 词典键。
-- **视觉铁律**：禁 `backdrop-filter`、禁 `transition-all`、过渡 ≤ 150ms、禁 transform 缩放动画、禁任意 `text-[Npx]`；`<button>` 内纵向 flex 子项配 `w-full min-w-0`。
-- **Tailwind 4**：主题 token 在 `src/renderer/src/styles/index.css` 的 `@theme static` 块，仓库里**没有** `tailwind.config.js`；共享样式仍统一用三通道变量 `rgb(var(--c-*))`，新增 token 要同时给暗色兜底。
+- **视觉铁律**：**终端子树及其所有祖先永久禁 `backdrop-filter`**（液态玻璃浮层走 [DESIGN.md](DESIGN.md) 白名单例外制并由 `scripts/verify-glass.cjs` 守卫）；禁 `transition-all`、过渡 ≤ 150ms、禁 transform 缩放动画、禁任意 `text-[Npx]`；`<button>` 内纵向 flex 子项配 `w-full min-w-0`。
+- **依赖归属约定**：`react` / `zustand` / `lucide-react` / `@xterm/*` 等经 Vite 打进 `out/renderer/` 的库刻意放在 `devDependencies`，避免 `electron-builder` 重复塞进 `app.asar/node_modules`；`zmodem.js` 仅用于测试脚本模拟对端，不得移入 `dependencies`。
+- **Tailwind 4**：主题 token 在 `src/renderer/src/styles/` 模块化样式（`index.css` 为统一 `@import` 入口，含 `@theme static`），仓库里**没有** `tailwind.config.js`；共享样式仍统一用三通道变量 `rgb(var(--c-*))`，新增 token 要同时给暗色兜底。
 - **代码约定**：无分号、单引号、2 空格、LF；注释写「为什么」；IPC 常量只在 `src/shared/ipc.ts`，主进程走 `handle()`，渲染层只经 `window.api`；落盘走 `jsonStore`；路径守卫按语义选 `pathGuard.ts`；丢弃 promise 写 `void call(...)`。
 - **更新说明说人话**：`CHANGELOG.md` 的 `<!-- release-notes:start/end -->` 面向普通用户写直白中文，不堆砌文件名或代码术语；工程细节放下方 `### Changed & Fixed`。
 

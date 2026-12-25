@@ -94,9 +94,9 @@ describe('动效铁律', () => {
     expect(hits, describeHits(hits)).toHaveLength(0)
   })
 
-  test('组件层禁止散写 backdrop-filter / backdrop-blur（仅 styles/index.css 液态玻璃白名单例外）', () => {
+  test('组件层禁止散写 backdrop-filter / backdrop-blur（仅 styles/glass.css 液态玻璃白名单例外）', () => {
     const hits = findClass(/backdrop-(filter|blur)/).filter(
-      (h) => h.file !== 'src/renderer/src/styles/index.css'
+      (h) => h.file !== 'src/renderer/src/styles/glass.css'
     )
     expect(hits, describeHits(hits)).toHaveLength(0)
   })

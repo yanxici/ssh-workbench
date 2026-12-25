@@ -1,7 +1,16 @@
 import { useSettingsStore } from '@/stores/settingsStore'
 import { translate, type I18nKey, type Lang } from './core'
 
-export { getActiveLang, setActiveLang, tNow, translate, type I18nKey, type Lang } from './core'
+export {
+  ensureLangLoaded,
+  getActiveLang,
+  isLangLoaded,
+  setActiveLang,
+  tNow,
+  translate,
+  type I18nKey,
+  type Lang
+} from './core'
 
 /** 组件里用这个：它订阅设置里的 language，切换语言即时重渲染 */
 export function useI18n(): {
