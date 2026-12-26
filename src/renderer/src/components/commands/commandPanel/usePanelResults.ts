@@ -17,6 +17,18 @@ export interface PanelGroup {
   contextMatched?: boolean
 }
 
+/** 按面板折叠与筛选状态计算键盘导航的扁平顺序（与 GroupSection 展开口径一致） */
+export function flattenPanelGroups(
+  groups: readonly PanelGroup[],
+  collapsed: Record<string, boolean>,
+  searching: boolean,
+  scopeKind: Scope['kind']
+): Command[] {
+  return groups.flatMap((g) =>
+    collapsed[g.group] && !searching && scopeKind === 'all' ? [] : g.items
+  )
+}
+
 /** 常用命令面板的派生数据：打分结果、分组归拢、键盘导航顺序与计数 */
 export function usePanelResults({
   commands,
@@ -122,8 +134,8 @@ export function usePanelResults({
 
   /** 扁平化的结果顺序，用于键盘 ↑↓ 导航 */
   const flat = useMemo(
-    () => groups.flatMap((g) => (collapsed[g.group] && !searching ? [] : g.items)),
-    [groups, collapsed, searching]
+    () => flattenPanelGroups(groups, collapsed, searching, scope.kind),
+    [groups, collapsed, searching, scope.kind]
   )
 
   /**

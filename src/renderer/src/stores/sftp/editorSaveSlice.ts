@@ -47,13 +47,16 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
    * 流结束可能发生在用户已切到别的标签之后，所以按 streamId 找文档，
    * 不能只看当前激活的那一个，否则后台标签会永远卡在 loading、无法保存。
    */
-  finishEditorStream: (streamId) =>
+  finishEditorStream: (streamId, failed = false) =>
     set((s) => {
       const key = Object.keys(s.editorsByKey).find((k) => s.editorsByKey[k].streamId === streamId)
       if (!key) return s
       const editor = s.editorsByKey[key]
       return {
-        editorsByKey: { ...s.editorsByKey, [key]: { ...editor, loading: false, streamId: null } }
+        editorsByKey: {
+          ...s.editorsByKey,
+          [key]: { ...editor, loading: false, streamId: null, loadError: failed }
+        }
       }
     }),
 
@@ -120,10 +123,10 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
     const { editing, editorEditSeq: editSeq, editorConflict } = get()
     const sessionId = editing?.sessionId
     if (!sessionId || !editing) return false
-    if (editing.loading) {
+    if (editing.loading || editing.loadError) {
       useToastStore.getState().push({
         kind: 'warning',
-        title: tNow('editor.waitLoad')
+        title: tNow(editing.loadError ? 'editor.partialReadonly' : 'editor.waitLoad')
       })
       return false
     }
@@ -283,7 +286,7 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
     for (const key of keys) {
       const doc = get().editorsByKey[key]
       if (!doc || !doc.dirty) continue
-      if (doc.loading || doc.decodeErrors) {
+      if (doc.loading || doc.loadError || doc.decodeErrors) {
         allSaved = false
         continue
       }

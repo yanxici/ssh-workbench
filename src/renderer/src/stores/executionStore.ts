@@ -14,6 +14,7 @@ import {
 } from '@/lib/commandMacro'
 import { useCommandStore } from './commandStore'
 import { clearTerminalInputBuffer, feedTerminalInput } from './cwdStore'
+import { createMacroDisconnectGuard } from './macroSessionGuard'
 import { terminalRegistry, useSessionStore } from './sessionStore'
 import { useSettingsStore } from './settingsStore'
 import { useToastStore } from './toastStore'
@@ -99,9 +100,14 @@ export function isDangerous(finalText: string, confirmRequired: boolean): boolea
   return patterns.some((p) => p.trim() && lower.includes(p.trim().toLowerCase()))
 }
 
-function isSessionConnected(sessionId: string): boolean {
-  const s = useSessionStore.getState().sessions.find((x) => x.id === sessionId)
-  return Boolean(s && s.status === 'connected')
+function pushMissingRefsToast(missingRefs: readonly string[]): void {
+  useToastStore.getState().push({
+    kind: 'warning',
+    title: tNow('cmd.macro.missingRefWarn'),
+    detail: tNow('cmd.macro.missingRefDetail', {
+      refs: missingRefs.map((r) => `@${r}`).join(tNow('cmd.exec.listSep'))
+    })
+  })
 }
 
 export const useExecutionStore = create<ExecutionState>()((set, get) => {
@@ -193,24 +199,31 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
     const totalSends = actions.filter((a) => a.type === 'send').length
     const sentLines: string[] = []
     let blockedHistory = false
+    const disconnectGuard = createMacroDisconnectGuard(sessionId)
 
-    const result = await executeMacroActions({
-      actions,
-      isConnected: () => isSessionConnected(sessionId),
-      writeLine: async (line) => {
-        const entry = terminalRegistry.get(sessionId)
-        const sensitive = entry ? isTerminalBufferSensitive(entry.term.buffer) : false
-        if (sensitive) blockedHistory = true
-        const written = await call(window.api.session.write(sessionId, `${line}\r`), {
-          errorTitle: tNow('cmd.exec.sendFailed')
-        })
-        if (written === null) return false
-        if (sensitive) clearTerminalInputBuffer(sessionId)
-        else feedTerminalInput(sessionId, `${line}\r`)
-        sentLines.push(line)
-        return true
-      }
-    })
+    let result: Awaited<ReturnType<typeof executeMacroActions>>
+    try {
+      result = await executeMacroActions({
+        actions,
+        isConnected: disconnectGuard.isConnected,
+        sleep: disconnectGuard.sleep,
+        writeLine: async (line) => {
+          const entry = terminalRegistry.get(sessionId)
+          const sensitive = entry ? isTerminalBufferSensitive(entry.term.buffer) : false
+          if (sensitive) blockedHistory = true
+          const written = await call(window.api.session.write(sessionId, `${line}\r`), {
+            errorTitle: tNow('cmd.exec.sendFailed')
+          })
+          if (written === null) return false
+          if (sensitive) clearTerminalInputBuffer(sessionId)
+          else feedTerminalInput(sessionId, `${line}\r`)
+          sentLines.push(line)
+          return true
+        }
+      })
+    } finally {
+      disconnectGuard.dispose()
+    }
 
     if (request.snippetId && result.sentCount > 0) {
       useCommandStore.getState().bumpUseCount(request.snippetId)
@@ -261,6 +274,10 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
         },
         values
       )
+      if (resolved.missingRefs.length > 0) {
+        pushMissingRefsToast(resolved.missingRefs)
+        return
+      }
       if (resolved.cycleDetected || resolved.depthExceeded) {
         useToastStore.getState().push({
           kind: 'warning',
@@ -327,7 +344,12 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
             steps: request.steps,
             variables: request.variables
           })
-        : { templateText: request.template, variables: request.variables }
+        : { templateText: request.template, variables: request.variables, missingRefs: [] }
+
+      if (collected.missingRefs.length > 0) {
+        pushMissingRefsToast(collected.missingRefs)
+        return
+      }
 
       const declared = new Map(collected.variables.map((v) => [v.name, v]))
       const specs = extractVarSpecs(collected.templateText)

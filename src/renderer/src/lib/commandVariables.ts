@@ -57,11 +57,17 @@ export function renderCommandTemplate(
   values: Record<string, string>,
   variables: readonly CommandVariable[] = []
 ): string {
-  const defaults = new Map(variables.map((v) => [v.name, v.defaultValue ?? '']))
+  const defaults = new Map<string, string>()
+  for (const v of variables) {
+    if (v.defaultValue !== undefined) defaults.set(v.name, v.defaultValue)
+  }
   return template.replace(VAR_RE, (_, name: string, inlineDefault?: string) => {
-    const provided = values[name]
-    if (provided !== undefined && provided !== '') return provided
+    if (Object.prototype.hasOwnProperty.call(values, name) && values[name] !== undefined) {
+      return values[name]
+    }
+    const declaredDefault = defaults.get(name)
+    if (declaredDefault !== undefined) return declaredDefault
     if (inlineDefault !== undefined) return inlineDefault.trim()
-    return defaults.get(name) ?? ''
+    return ''
   })
 }

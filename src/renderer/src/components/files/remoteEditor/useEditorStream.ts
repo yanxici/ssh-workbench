@@ -98,7 +98,7 @@ export function useEditorStream({
           loadErrorRef.current = true
           setLoading(false)
           setLoadError(true)
-          useSftpStore.getState().finishEditorStream(streamId)
+          useSftpStore.getState().finishEditorStream(streamId, true)
           useToastStore.getState().push({
             kind: 'error',
             title: tRef.current('editor.loadError')
@@ -148,7 +148,7 @@ export function useEditorStream({
           setLineCount(view.state.doc.lines)
           loadingRef.current = false
           setLoading(false)
-          useSftpStore.getState().finishEditorStream(streamId)
+          useSftpStore.getState().finishEditorStream(streamId, false)
           setReceived(initialBytes)
           setStreamPerf({ readMs: Math.round(readMs), appendMs: Math.round(appendMs) })
           return

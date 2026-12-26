@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Braces, Loader2 } from 'lucide-react'
 import type { Command, CommandInput, CommandVariable, ConnKind } from '@shared/types'
 import { normalizeEnvs } from '@shared/commandEnv'
@@ -16,10 +16,16 @@ import {
   collectMacroTemplatesAndVars,
   encodeStepLine,
   isMacroCommand,
-  nextStepDraftId,
   parseStepDrafts,
   type MacroStepDraft
 } from '@/lib/commandMacro'
+import {
+  cacheVariables,
+  computeModeSwitch,
+  encodeDraftSteps,
+  mergeVariableSeeds,
+  selectPersistedMacroVariables
+} from './commandEditorHelpers'
 import { MacroStepEditor } from './MacroStepEditor'
 
 /**
@@ -56,14 +62,18 @@ export function CommandEditor({
   const [contextMatch, setContextMatch] = useState('')
   const [variables, setVariables] = useState<CommandVariable[]>([])
   const [saving, setSaving] = useState(false)
+  const varCacheRef = useRef<Map<string, CommandVariable>>(new Map())
+  const plainDirtyRef = useRef(false)
+  const overrideVarNamesRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     if (!open) return
+    const allCommands = useCommandStore.getState().commands
     const macroMode = Boolean(initial && isMacroCommand(initial))
     setName(initial?.name ?? '')
     setEditorMode(macroMode ? 'macro' : 'plain')
     setCommand(initial?.command ?? '')
-    setStepDrafts(macroMode ? parseStepDrafts(initial?.steps) : [])
+    setStepDrafts(macroMode ? parseStepDrafts(initial?.steps, allCommands) : [])
     setDescription(initial?.description ?? '')
     setGroup(initial?.group ?? presetGroup ?? DEFAULT_COMMAND_GROUP)
     setIcon(initial?.icon ?? 'Terminal')
@@ -71,59 +81,70 @@ export function CommandEditor({
     setConfirmRequired(initial?.confirmRequired ?? false)
     setEnvs(normalizeEnvs(initial?.envs))
     setContextMatch(initial?.contextMatch ?? '')
-    const initialVarSource = macroMode
-      ? collectMacroTemplatesAndVars(useCommandStore.getState().commands, {
+    plainDirtyRef.current = false
+    varCacheRef.current = new Map()
+    overrideVarNamesRef.current = new Set((initial?.variables ?? []).map((v) => v.name))
+    const initialCollected = macroMode
+      ? collectMacroTemplatesAndVars(allCommands, {
           id: initial?.id,
           command: initial?.command ?? '',
           steps: initial?.steps
-        }).templateText
-      : (initial?.command ?? '')
-    setVariables(syncCommandVariables(initialVarSource, initial?.variables ?? []))
+        })
+      : null
+    const initialVarSource = initialCollected ? initialCollected.templateText : (initial?.command ?? '')
+    const initialRefVars = initialCollected ? initialCollected.variables : []
+    const hydratedSeed = mergeVariableSeeds(initial?.variables ?? [], initialRefVars)
+    cacheVariables(varCacheRef.current, hydratedSeed)
+    setVariables(syncCommandVariables(initialVarSource, mergeVariableSeeds(initial?.variables ?? [], initialRefVars)))
     setSaving(false)
   }, [open, initial, presetGroup])
 
   const syncFromStepDrafts = (drafts: MacroStepDraft[]): void => {
-    const encoded: string[] = []
-    for (const d of drafts) {
-      const res = encodeStepLine(d.kind, d.value, d.unit)
-      if (res.ok && res.line) encoded.push(res.line)
-    }
     const collected = collectMacroTemplatesAndVars(commands, {
       id: initial?.id,
       command: '',
-      steps: encoded
+      steps: encodeDraftSteps(drafts)
     })
-    setVariables((prev) => syncCommandVariables(collected.templateText, prev))
+    setVariables((prev) => {
+      cacheVariables(varCacheRef.current, prev)
+      const nextVars = syncCommandVariables(
+        collected.templateText,
+        mergeVariableSeeds(prev, [...varCacheRef.current.values()], collected.variables)
+      )
+      cacheVariables(varCacheRef.current, nextVars)
+      return nextVars
+    })
   }
 
   const switchMode = (nextMode: 'plain' | 'macro'): void => {
     if (nextMode === editorMode) return
+    const next = computeModeSwitch({
+      nextMode,
+      command,
+      stepDrafts,
+      variables,
+      plainDirty: plainDirtyRef.current,
+      varCache: varCacheRef.current,
+      commands,
+      currentCommandId: initial?.id
+    })
+    plainDirtyRef.current = next.plainDirty
     setEditorMode(nextMode)
-    if (nextMode === 'macro') {
-      const seedDrafts =
-        stepDrafts.length > 0
-          ? stepDrafts
-          : command.trim()
-            ? command
-                .split(/\r?\n/)
-                .map((l) => l.trim())
-                .filter(Boolean)
-                .map((line) => ({
-                  id: nextStepDraftId(),
-                  kind: 'send' as const,
-                  value: line,
-                  unit: 'ms' as const
-                }))
-            : [{ id: nextStepDraftId(), kind: 'send' as const, value: '', unit: 'ms' as const }]
-      setStepDrafts(seedDrafts)
-      syncFromStepDrafts(seedDrafts)
-    } else {
-      setVariables((prev) => syncCommandVariables(command, prev))
-    }
+    setCommand(next.command)
+    setStepDrafts(next.stepDrafts)
+    setVariables(next.variables)
   }
 
   const updateVar = (varName: string, patch: Partial<CommandVariable>): void => {
-    setVariables((prev) => prev.map((v) => (v.name === varName ? { ...v, ...patch } : v)))
+    overrideVarNamesRef.current.add(varName)
+    setVariables((prev) =>
+      prev.map((v) => {
+        if (v.name !== varName) return v
+        const updated = { ...v, ...patch }
+        varCacheRef.current.set(varName, updated)
+        return updated
+      })
+    )
   }
 
   const submit = async (): Promise<void> => {
@@ -164,7 +185,10 @@ export function CommandEditor({
       confirmRequired,
       envs,
       contextMatch: contextMatch.trim() || undefined,
-      variables
+      variables:
+        editorMode === 'macro'
+          ? selectPersistedMacroVariables(encodedSteps ?? [], variables, overrideVarNamesRef.current)
+          : variables
     }
     const saved = await save(input)
     setSaving(false)
@@ -255,8 +279,19 @@ export function CommandEditor({
               value={command}
               onChange={(e) => {
                 const next = e.target.value
+                plainDirtyRef.current = true
                 setCommand(next)
-                setVariables((prev) => syncCommandVariables(next, prev))
+                setVariables((prev) => {
+                  cacheVariables(varCacheRef.current, prev)
+                  const synced = syncCommandVariables(next, prev)
+                  const restored = synced.map((v) =>
+                    prev.some((p) => p.name === v.name)
+                      ? v
+                      : (varCacheRef.current.get(v.name) ?? v)
+                  )
+                  cacheVariables(varCacheRef.current, restored)
+                  return restored
+                })
               }}
               placeholder={t('cmd.editor.cmdPlaceholder')}
               spellCheck={false}

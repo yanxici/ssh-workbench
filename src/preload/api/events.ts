@@ -1,3 +1,4 @@
+import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import { IPC } from '@shared/ipc'
 import type {
   BatchProgressEvent,
@@ -22,6 +23,34 @@ import type {
   ZmodemStateEvent
 } from '@shared/types'
 import { subscribe } from './ipc'
+
+const MAX_PENDING_STORE_NOTICES = 16
+const storeNoticeListeners = new Set<(e: StoreNoticeEvent) => void>()
+const pendingStoreNotices: StoreNoticeEvent[] = []
+let storeNoticeRegistered = false
+
+/**
+ * 启动期主进程在 dom-ready 排空存储提示时，React/useMainEvents 可能尚未挂载。
+ * 这里用单个模块级监听缓冲早到通知（上限 16 条），首个订阅者挂入时立即按序回放。
+ */
+function ensureStoreNoticeListener(): void {
+  if (storeNoticeRegistered) return
+  storeNoticeRegistered = true
+  ipcRenderer.on(IPC.EVT_STORE_NOTICE, (_event: IpcRendererEvent, payload: StoreNoticeEvent) => {
+    if (storeNoticeListeners.size === 0) {
+      if (pendingStoreNotices.length >= MAX_PENDING_STORE_NOTICES) {
+        pendingStoreNotices.shift()
+      }
+      pendingStoreNotices.push(payload)
+      return
+    }
+    for (const listener of [...storeNoticeListeners]) {
+      listener(payload)
+    }
+  })
+}
+
+ensureStoreNoticeListener()
 
 export const eventsApi = {
   sessionData: (cb: (e: SessionDataEvent) => void): (() => void) =>
@@ -78,8 +107,20 @@ export const eventsApi = {
   /** 主进程请求关闭窗口前的未保存检查事件 */
   winCloseRequest: (cb: (e: WinCloseRequestEvent) => void): (() => void) =>
     subscribe(IPC.EVT_WIN_CLOSE_REQUEST, cb),
-  /** 存储降级写盘或从 .portix-recover 自动恢复的非阻塞提示 */
-  storeNotice: (cb: (e: StoreNoticeEvent) => void): (() => void) =>
-    subscribe(IPC.EVT_STORE_NOTICE, cb)
+  /** 存储降级写盘或从 .portix-recover 自动恢复的非阻塞提示（支持缓冲早到事件） */
+  storeNotice: (cb: (e: StoreNoticeEvent) => void): (() => void) => {
+    ensureStoreNoticeListener()
+    storeNoticeListeners.add(cb)
+    if (pendingStoreNotices.length > 0) {
+      const queued = pendingStoreNotices.splice(0, pendingStoreNotices.length)
+      for (const notice of queued) {
+        if (!storeNoticeListeners.has(cb)) break
+        cb(notice)
+      }
+    }
+    return () => {
+      storeNoticeListeners.delete(cb)
+    }
+  }
 }
 

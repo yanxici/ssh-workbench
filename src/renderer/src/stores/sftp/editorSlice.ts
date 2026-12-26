@@ -167,6 +167,7 @@ export const createSftpEditorSlice: StateCreator<SftpState, [], [], SftpEditorSl
           readMode: read.mode,
           fallbackReason: read.fallbackReason,
           decodeErrors: read.decodeErrors === true,
+          loadError: false,
           rev: nextEditorRev(),
           dirty: false
         }

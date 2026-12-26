@@ -96,10 +96,15 @@ export function UpdateBadge(): React.JSX.Element | null {
   }, [panelOpen, status?.phase, status?.percent])
 
   const visible = isUpdateVisible(status)
+  const isDownloaded = status?.phase === 'downloaded'
 
   /* Esc 收起走弹层栈：自己挂 capture 监听会抢在设置面板/确认框之前关掉它；
    * 仅当徽章可见时才占栈位，避免状态切到 error/idle 渲染 null 后留下幽灵条目锁死全局快捷键 */
   useOverlayEscape(panelOpen && visible, () => setPanelOpen(false))
+
+  useEffect(() => {
+    if (confirmInstallOpen && !isDownloaded) setConfirmInstallOpen(false)
+  }, [confirmInstallOpen, isDownloaded])
 
   /* 点面板外收起 */
   useEffect(() => {
@@ -314,7 +319,7 @@ export function UpdateBadge(): React.JSX.Element | null {
       )}
 
       <UpdateInstallConfirmModal
-        open={confirmInstallOpen}
+        open={confirmInstallOpen && isDownloaded}
         version={status.latestVersion}
         onCancel={() => setConfirmInstallOpen(false)}
         onConfirm={() => {

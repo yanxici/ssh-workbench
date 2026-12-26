@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, RefreshCw, RotateCw } from 'lucide-react'
 import type { UpdatePrefs, UpdateStatus } from '@shared/types'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -52,8 +52,13 @@ export function UpdateSection(): React.JSX.Element {
   }
 
   const phase = status?.phase ?? 'idle'
+  const isDownloaded = phase === 'downloaded'
   const busy = phase === 'checking' || phase === 'downloading'
   const remaining = formatRemaining(status?.transferred, status?.total, status?.bytesPerSecond)
+
+  useEffect(() => {
+    if (confirmInstallOpen && !isDownloaded) setConfirmInstallOpen(false)
+  }, [confirmInstallOpen, isDownloaded])
 
   return (
     <div className="space-y-2.5">
@@ -244,7 +249,7 @@ export function UpdateSection(): React.JSX.Element {
       </div>
 
       <UpdateInstallConfirmModal
-        open={confirmInstallOpen}
+        open={confirmInstallOpen && isDownloaded}
         version={status?.latestVersion}
         onCancel={() => setConfirmInstallOpen(false)}
         onConfirm={() => {

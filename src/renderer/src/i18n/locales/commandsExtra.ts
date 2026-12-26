@@ -30,7 +30,9 @@ export const zhCommandsExtra = {
   'cmd.macro.emptySteps': '尚未添加步骤，点击下方按钮添加命令、等待或引用已有命令',
   'cmd.macro.abortedDisconnected': '终端已断开，宏执行已立即中止',
   'cmd.macro.abortedDetail': '已完成 {sent} / {total} 条命令发送，剩余步骤未执行',
-  'cmd.macro.cycleWarn': '检测到循环或超深引用，已自动截断保护'
+  'cmd.macro.cycleWarn': '检测到循环或超深引用，已自动截断保护',
+  'cmd.macro.missingRefWarn': '引用的命令不存在，已中止执行',
+  'cmd.macro.missingRefDetail': '未找到以下引用：{refs}（请检查原命令是否已改名或删除）'
 } as const
 
 export const enCommandsExtra: Record<keyof typeof zhCommandsExtra, string> = {
@@ -66,5 +68,8 @@ export const enCommandsExtra: Record<keyof typeof zhCommandsExtra, string> = {
   'cmd.macro.emptySteps': 'No steps yet — use the buttons below to add a command, wait, or reference',
   'cmd.macro.abortedDisconnected': 'Terminal disconnected — macro execution aborted',
   'cmd.macro.abortedDetail': 'Sent {sent} of {total} command step(s); remaining steps skipped',
-  'cmd.macro.cycleWarn': 'Cycle or max reference depth detected — truncated safely'
+  'cmd.macro.cycleWarn': 'Cycle or max reference depth detected — truncated safely',
+  'cmd.macro.missingRefWarn': 'Referenced command not found — macro aborted',
+  'cmd.macro.missingRefDetail':
+    'Missing reference(s): {refs} (the target may have been renamed or deleted)'
 }

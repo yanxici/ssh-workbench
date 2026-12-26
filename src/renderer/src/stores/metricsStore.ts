@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { MetricsEvent, MetricsSample } from '@shared/types'
 import { tNow } from '@/i18n/core'
 import { call } from '@/lib/ipc'
-import { pickSshSession, useSessionStore } from './sessionStore'
+import { isSshSession, pickSshSession, useSessionStore } from './sessionStore'
 import { useToastStore } from './toastStore'
 
 /**
@@ -103,10 +103,10 @@ export const useMetricsStore = create<MetricsState>()((set, get) => ({
   },
 
   startAllConnected: async () => {
-    // 串口会话没有 /proc 也没有 df，采样只会对着一台设备空转
+    // 仅 SSH 会话支持远端 /proc 与 df 指标采样，跳过串口与本地终端
     const connected = useSessionStore
       .getState()
-      .sessions.filter((s) => s.status === 'connected' && s.kind !== 'serial')
+      .sessions.filter((s) => s.status === 'connected' && isSshSession(s))
     for (const s of connected) {
       if (!get().monitored[s.id]) await get().start(s.id)
     }

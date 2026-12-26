@@ -1,21 +1,12 @@
 import { useEffect } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
-import {
-  applyOsc7,
-  applyOscTitle,
-  clearTerminalInputBuffer,
-  feedTerminalInput
-} from '@/stores/cwdStore'
+import { applyOsc7, applyOscTitle } from '@/stores/cwdStore'
 import { useSplitStore } from '@/stores/splitStore'
 import { forgetSessionData, markSessionReady } from '@/lib/sessionDataBus'
 import { createTerminal } from './createTerminal'
 import { attachInputGuards } from './inputGuards'
-import {
-  isTerminalSensitiveContext,
-  readActiveNormalLine,
-  sendTerminalInput
-} from './terminalInput'
+import { handleTerminalData } from './terminalInput'
 import type { MutableRef, ReadonlyRef, SearchCount } from './types'
 
 interface TerminalInstanceOptions {
@@ -24,6 +15,7 @@ interface TerminalInstanceOptions {
   termRef: MutableRef<Terminal | null>
   webglRef: MutableRef<{ dispose(): void } | null>
   tempFontSizeRef: MutableRef<number | null>
+  suppressInputRecordRef?: MutableRef<boolean>
   requestPaste: (raw: string) => void
   setSearchOpen: (open: boolean) => void
   setSearchCount: (count: SearchCount) => void
@@ -42,6 +34,7 @@ export function useTerminalInstance({
   termRef,
   webglRef,
   tempFontSizeRef,
+  suppressInputRecordRef,
   requestPaste,
   setSearchOpen,
   setSearchCount
@@ -105,23 +98,7 @@ export function useTerminalInstance({
 
     // 输入 -> 主进程
     const dataDisposer = term.onData((data) => {
-      const st = useSessionStore.getState().sessions.find((x) => x.id === sessionId)?.status
-      if (st === 'disconnected' || st === 'error') {
-        // 断开状态下按回车直接重连
-        if (data === '\r') useSessionStore.getState().reconnect(sessionId)
-        return
-      }
-      /*
-       * 终端处于密码/口令提示行或备用屏（vim/less/htop 等全屏程序）时，
-       * 严禁将输入/粘贴内容送入本地行缓冲或历史追踪，并立即清空旧缓冲。
-       */
-      if (isTerminalSensitiveContext(term)) {
-        clearTerminalInputBuffer(sessionId)
-      } else {
-        const activeLine = /[\r\n]/.test(data) ? readActiveNormalLine(term) : null
-        feedTerminalInput(sessionId, data, activeLine)
-      }
-      sendTerminalInput(sessionId, data)
+      handleTerminalData({ sessionId, term, data, suppressInputRecordRef })
     })
 
     /*
@@ -193,6 +170,7 @@ export function useTerminalInstance({
     termRef,
     webglRef,
     tempFontSizeRef,
+    suppressInputRecordRef,
     setSearchOpen,
     setSearchCount
   ])

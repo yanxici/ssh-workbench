@@ -1,31 +1,70 @@
 import type * as React from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, Package, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import type { RuntimeLogSnapshot } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { cn, formatBytes } from '@/lib/utils'
 import { useToastStore } from '@/stores/toastStore'
 import { useI18n } from '@/i18n'
+import { runRuntimeLogClear, runRuntimeLogReload } from './runtimeLogController'
 
 /** 有界脱敏运行日志视图（runtime.log / runtime.prev.log），支持检索、复制、清空与诊断包导出 */
 export function RuntimeLogView(): React.JSX.Element {
   const { t } = useI18n()
   const [snapshot, setSnapshot] = useState<RuntimeLogSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [keyword, setKeyword] = useState('')
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
 
   const reload = useCallback((): void => {
-    setLoading(true)
-    void call(window.api.errors.readRuntimeLog(), { silent: true })
-      .then((res) => {
-        if (res) setSnapshot(res)
-      })
-      .finally(() => setLoading(false))
+    void runRuntimeLogReload({
+      reqSeqRef,
+      mountedRef,
+      read: () => call(window.api.errors.readRuntimeLog(), { silent: true }),
+      setLoading,
+      setLoadFailed,
+      setSnapshot
+    })
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     reload()
+    return () => {
+      mountedRef.current = false
+    }
   }, [reload])
+
+  const clearLog = useCallback((): void => {
+    if (clearing) return
+    void runRuntimeLogClear({
+      reqSeqRef,
+      mountedRef,
+      clear: () =>
+        call(window.api.errors.clearRuntimeLog(), {
+          errorTitle: t('settings.ext.errorLog.clearFailed')
+        }),
+      setLoading,
+      setClearing,
+      setLoadFailed,
+      resetSnapshot: () =>
+        setSnapshot((prev) => ({
+          content: '',
+          activeBytes: 0,
+          prevBytes: 0,
+          maxBytes: prev?.maxBytes ?? 512 * 1024,
+          truncated: false
+        })),
+      onCleared: () => {
+        useToastStore
+          .getState()
+          .push({ kind: 'success', title: t('settings.ext.errorLog.runtimeCleared') })
+      }
+    })
+  }, [clearing, t])
 
   const visibleText = useMemo(() => {
     const raw = snapshot?.content ?? ''
@@ -112,48 +151,43 @@ export function RuntimeLogView(): React.JSX.Element {
         <button
           className="btn-icon h-7 w-7 hover:text-danger"
           title={t('settings.ext.errorLog.runtimeClear')}
-          disabled={!hasContent}
-          onClick={() => {
-            void call(window.api.errors.clearRuntimeLog(), {
-              errorTitle: t('settings.ext.errorLog.clearFailed')
-            }).then((ok) => {
-              if (ok === null) return
-              setSnapshot({
-                content: '',
-                activeBytes: 0,
-                prevBytes: 0,
-                maxBytes: snapshot?.maxBytes ?? 512 * 1024,
-                truncated: false
-              })
-              useToastStore
-                .getState()
-                .push({ kind: 'success', title: t('settings.ext.errorLog.runtimeCleared') })
-            })
-          }}
+          disabled={!hasContent || clearing}
+          onClick={clearLog}
         >
           <Trash2 size={12} />
         </button>
       </div>
 
       <div className="font-mono text-3xs text-ink-3">
-        {snapshot
-          ? `${t('settings.ext.errorLog.runtimeSummary', {
-              active: formatBytes(snapshot.activeBytes),
-              max: formatBytes(snapshot.maxBytes),
-              prev: formatBytes(snapshot.prevBytes)
-            })}${snapshot.truncated ? ` ${t('settings.ext.errorLog.runtimeTruncated')}` : ''}`
-          : t('settings.ext.errorLog.runtimeEmpty')}
+        {loadFailed && !snapshot
+          ? t('settings.ext.errorLog.runtimeLoadFailed')
+          : snapshot
+            ? `${t('settings.ext.errorLog.runtimeSummary', {
+                active: formatBytes(snapshot.activeBytes),
+                max: formatBytes(snapshot.maxBytes),
+                prev: formatBytes(snapshot.prevBytes)
+              })}${snapshot.truncated ? ` ${t('settings.ext.errorLog.runtimeTruncated')}` : ''}`
+            : t('settings.ext.errorLog.runtimeEmpty')}
       </div>
+
+      {loadFailed && (
+        <div
+          data-runtime-log-error=""
+          className="rounded-md border border-danger/40 bg-danger/5 px-2.5 py-2 text-2xs text-danger"
+        >
+          {t('settings.ext.errorLog.runtimeLoadFailed')}
+        </div>
+      )}
 
       {visibleText ? (
         <pre className="selectable scroll-thin max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border border-edge-soft bg-app p-2 font-mono text-3xs leading-relaxed text-ink-2">
           {visibleText}
         </pre>
-      ) : (
+      ) : !loadFailed ? (
         <div className="rounded-md border border-edge-soft bg-panel px-2.5 py-2 text-2xs text-ink-3">
           {t('settings.ext.errorLog.runtimeEmpty')}
         </div>
-      )}
+      ) : null}
     </div>
   )
 }

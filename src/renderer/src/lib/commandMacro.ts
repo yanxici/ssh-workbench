@@ -35,6 +35,7 @@ export interface MacroResolution {
   cycleDetected: boolean
   depthExceeded: boolean
   referencedDanger: boolean
+  missingRefs: string[]
 }
 
 export function nonEmptySteps(steps: readonly string[] | undefined): string[] {
@@ -136,23 +137,65 @@ export function nextStepDraftId(): string {
 }
 
 /** 将持久化的 `steps` 文本行解析为结构化编辑器草稿行 */
-export function parseStepDrafts(steps: readonly string[] | undefined): MacroStepDraft[] {
+export function parseStepDrafts(
+  steps: readonly string[] | undefined,
+  commands?: readonly Command[]
+): MacroStepDraft[] {
   const out: MacroStepDraft[] = []
   for (const raw of steps ?? []) {
     const line = raw.trim()
     if (!line) continue
+    if (line.startsWith('@@')) {
+      out.push({ id: nextStepDraftId(), kind: 'send', value: line.slice(2), unit: 'ms' })
+      continue
+    }
+    if (line.startsWith('@')) {
+      const refName = line.slice(1).trim()
+      if (commands && findReferencedCommand(commands, refName)) {
+        out.push({ id: nextStepDraftId(), kind: 'ref', value: refName, unit: 'ms' })
+        continue
+      }
+      const wait = parseWaitDraft(line)
+      if (wait) {
+        out.push({ id: nextStepDraftId(), kind: 'wait', value: wait.value, unit: wait.unit })
+        continue
+      }
+      out.push({ id: nextStepDraftId(), kind: 'ref', value: refName, unit: 'ms' })
+      continue
+    }
     const wait = parseWaitDraft(line)
     if (wait) {
       out.push({ id: nextStepDraftId(), kind: 'wait', value: wait.value, unit: wait.unit })
-    } else if (line.startsWith('@@')) {
-      out.push({ id: nextStepDraftId(), kind: 'send', value: line.slice(2), unit: 'ms' })
-    } else if (line.startsWith('@')) {
-      out.push({ id: nextStepDraftId(), kind: 'ref', value: line.slice(1).trim(), unit: 'ms' })
     } else {
       out.push({ id: nextStepDraftId(), kind: 'send', value: line, unit: 'ms' })
     }
   }
   return out
+}
+
+/**
+ * 合并变量元数据：优先保留上层显式配置（如宏覆盖的 defaultValue/required），
+ * 同时补齐被引用命令里声明的 select/options/label/placeholder 等元数据，避免被剥离。
+ */
+export function mergeInheritedVariable(
+  existing: CommandVariable,
+  inherited: CommandVariable
+): CommandVariable {
+  const inheritSelect =
+    existing.type === 'text' &&
+    !existing.options &&
+    inherited.type === 'select' &&
+    Boolean(inherited.options?.length)
+  return {
+    ...inherited,
+    ...existing,
+    type: inheritSelect ? 'select' : existing.type,
+    options: existing.options ?? inherited.options,
+    label: existing.label ?? inherited.label,
+    placeholder: existing.placeholder ?? inherited.placeholder,
+    defaultValue: existing.defaultValue ?? inherited.defaultValue,
+    required: existing.required ?? inherited.required
+  }
 }
 
 function findReferencedCommand(commands: readonly Command[], rawRef: string): Command | undefined {
@@ -177,9 +220,10 @@ export type MacroEntryLike = Pick<Command, 'command' | 'steps'> & {
 export function collectMacroTemplatesAndVars(
   commands: readonly Command[],
   entry: MacroEntryLike
-): { templateText: string; variables: CommandVariable[] } {
+): { templateText: string; variables: CommandVariable[]; missingRefs: string[] } {
   const lines: string[] = []
   const varMap = new Map<string, CommandVariable>()
+  const missingRefs: string[] = []
   const stack: string[] = []
 
   const visit = (cur: MacroEntryLike, depth: number): void => {
@@ -187,7 +231,8 @@ export function collectMacroTemplatesAndVars(
     if (cur.id && stack.includes(cur.id)) return
     if (cur.id) stack.push(cur.id)
     for (const v of cur.variables ?? []) {
-      if (!varMap.has(v.name)) varMap.set(v.name, v)
+      const existing = varMap.get(v.name)
+      varMap.set(v.name, existing ? mergeInheritedVariable(existing, v) : v)
     }
 
     const steps = nonEmptySteps(cur.steps)
@@ -195,30 +240,38 @@ export function collectMacroTemplatesAndVars(
       if (cur.command) lines.push(cur.command)
     } else {
       for (const s of steps) {
-        if (parseWaitMs(s) !== null) continue
         if (s.startsWith('@@')) {
           lines.push(s.slice(2))
-        } else if (s.startsWith('@')) {
-          const refRaw = s.slice(1)
-          const target = findReferencedCommand(commands, refRaw)
-          if (target) visit(target, depth + 1)
-          else lines.push(s)
-        } else {
-          lines.push(s)
+          continue
         }
+        if (s.startsWith('@')) {
+          const refRaw = s.slice(1).trim()
+          const target = findReferencedCommand(commands, refRaw)
+          if (target) {
+            visit(target, depth + 1)
+            continue
+          }
+          if (parseWaitMs(s) !== null) continue
+          const missingLabel = refRaw || s
+          if (!missingRefs.includes(missingLabel)) missingRefs.push(missingLabel)
+          continue
+        }
+        if (parseWaitMs(s) !== null) continue
+        lines.push(s)
       }
     }
     if (cur.id) stack.pop()
   }
 
   visit(entry, 0)
-  return { templateText: lines.join('\n'), variables: [...varMap.values()] }
+  return { templateText: lines.join('\n'), variables: [...varMap.values()], missingRefs }
 }
 
 /**
  * 将命令/宏展开为有序的 `send` / `wait` 动作序列：
  * - 普通命令（无 `steps`）：单条 `send`；
- * - 宏命令（有 `steps`）：按顺序展开 `wait`/`sleep`、`@引用`（8 层深度 + 环路保护）并统一替换变量；
+ * - 宏命令（有 `steps`）：按顺序展开 `@引用`（优先于 `@wait`）、`wait`/`sleep`（8 层深度 + 环路保护）并统一替换变量；
+ * - 未解析的单 `@` 引用记入 `missingRefs` 而非当作字面 shell 命令发出；
  * - 标记是否检测到循环引用、超深引用，或引用了标记为危险的命令。
  */
 export function resolveMacroActions(
@@ -228,6 +281,7 @@ export function resolveMacroActions(
 ): MacroResolution {
   const { variables } = collectMacroTemplatesAndVars(commands, entry)
   const actions: MacroAction[] = []
+  const missingRefs: string[] = []
   const stack: string[] = []
   let cycleDetected = false
   let depthExceeded = false
@@ -251,24 +305,30 @@ export function resolveMacroActions(
       if (rendered) actions.push({ type: 'send', text: rendered })
     } else {
       for (const s of steps) {
-        const waitMs = parseWaitMs(s)
-        if (waitMs !== null) {
-          actions.push({ type: 'wait', ms: waitMs })
-          continue
-        }
         if (s.startsWith('@@')) {
           const rendered = renderCommandTemplate(s.slice(2), values, variables).trim()
           if (rendered) actions.push({ type: 'send', text: rendered })
           continue
         }
         if (s.startsWith('@')) {
-          const target = findReferencedCommand(commands, s.slice(1))
+          const refRaw = s.slice(1).trim()
+          const target = findReferencedCommand(commands, refRaw)
           if (target) {
             expand(target, depth + 1)
             continue
           }
-          const rendered = renderCommandTemplate(s, values, variables).trim()
-          if (rendered) actions.push({ type: 'send', text: rendered })
+          const waitMs = parseWaitMs(s)
+          if (waitMs !== null) {
+            actions.push({ type: 'wait', ms: waitMs })
+            continue
+          }
+          const missingLabel = refRaw || s
+          if (!missingRefs.includes(missingLabel)) missingRefs.push(missingLabel)
+          continue
+        }
+        const waitMs = parseWaitMs(s)
+        if (waitMs !== null) {
+          actions.push({ type: 'wait', ms: waitMs })
           continue
         }
         const rendered = renderCommandTemplate(s, values, variables).trim()
@@ -280,7 +340,7 @@ export function resolveMacroActions(
   }
 
   expand(entry, 0)
-  return { actions, cycleDetected, depthExceeded, referencedDanger }
+  return { actions, cycleDetected, depthExceeded, referencedDanger, missingRefs }
 }
 
 /** 将宏动作序列格式化为多行可读预览（变量弹窗与危险确认弹窗共用） */

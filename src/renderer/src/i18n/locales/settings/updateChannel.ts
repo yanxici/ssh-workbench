@@ -12,6 +12,7 @@ export const zhSettingsUpdateChannel = {
   'settings.ext.errorLog.runtimeSummary': 'runtime.log {active} / 上限 {max}（滚动备份 {prev}）',
   'settings.ext.errorLog.runtimeTruncated': '· 仅展示末尾 128 KB',
   'settings.ext.errorLog.runtimeEmpty': '运行日志为空（异常与关键诊断事件会自动脱敏写入 runtime.log）',
+  'settings.ext.errorLog.runtimeLoadFailed': '读取运行日志失败，请点击刷新重试',
   'settings.ext.errorLog.runtimeCopy': '复制运行日志',
   'settings.ext.errorLog.runtimeClear': '清空运行日志',
   'settings.ext.errorLog.runtimeCleared': '已清空运行日志',
@@ -69,6 +70,8 @@ export const enSettingsUpdateChannel: Record<keyof typeof zhSettingsUpdateChanne
   'settings.ext.errorLog.runtimeTruncated': '· showing last 128 KB',
   'settings.ext.errorLog.runtimeEmpty':
     'Runtime log is empty (errors and diagnostics are auto-redacted and appended to runtime.log)',
+  'settings.ext.errorLog.runtimeLoadFailed':
+    'Failed to read runtime log. Click refresh to retry.',
   'settings.ext.errorLog.runtimeCopy': 'Copy runtime log',
   'settings.ext.errorLog.runtimeClear': 'Clear runtime log',
   'settings.ext.errorLog.runtimeCleared': 'Runtime log cleared',

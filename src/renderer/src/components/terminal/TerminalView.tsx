@@ -5,8 +5,7 @@ import '@xterm/xterm/css/xterm.css'
 import type { Terminal } from '@xterm/xterm'
 import type { SessionUi } from '@/stores/sessionStore'
 import { terminalRegistry } from '@/stores/sessionStore'
-import { clearTerminalInputBuffer } from '@/stores/cwdStore'
-import { isTerminalSensitiveContext } from './terminalView/terminalInput'
+import { confirmTerminalPaste } from './terminalView/terminalInput'
 import { ContextMenu } from '@/components/ui'
 import { PasteConfirmDialog } from './PasteConfirmDialog'
 import { SerialBootBar } from './SerialBootBar'
@@ -44,6 +43,7 @@ export function TerminalView({
   const termRef = useRef<Terminal | null>(null)
   const webglRef = useRef<{ dispose(): void } | null>(null)
   const tempFontSizeRef = useRef<number | null>(null)
+  const suppressInputRecordRef = useRef(false)
 
   const search = useTerminalSearch(sessionId)
   const { pasteRequest, setPasteRequest, requestPaste } = usePasteRequest(sessionId)
@@ -55,6 +55,7 @@ export function TerminalView({
     termRef,
     webglRef,
     tempFontSizeRef,
+    suppressInputRecordRef,
     requestPaste,
     setSearchOpen: search.setOpen,
     setSearchCount: search.setCount
@@ -126,12 +127,12 @@ export function TerminalView({
           }}
           onConfirm={(finalText) => {
             setPasteRequest(null)
-            const entry = terminalRegistry.get(sessionId)
-            if (pasteRequest.sensitiveContext || (entry && isTerminalSensitiveContext(entry.term))) {
-              clearTerminalInputBuffer(sessionId)
-            }
-            entry?.term.paste(finalText)
-            entry?.term.focus()
+            confirmTerminalPaste({
+              sessionId,
+              finalText,
+              sensitiveContext: pasteRequest.sensitiveContext,
+              suppressInputRecordRef
+            })
           }}
         />
       )}

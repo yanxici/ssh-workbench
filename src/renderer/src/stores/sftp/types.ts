@@ -33,6 +33,8 @@ export interface RemoteEditing {
   dirty?: boolean
   /** 打开/流式解码过程中出现无法识别的乱码字节（lossy decode） */
   decodeErrors?: boolean
+  /** 流式续载中断导致仅部分载入（禁止保存，避免截断远端文件） */
+  loadError?: boolean
 }
 
 export interface SftpState {
@@ -313,8 +315,8 @@ export interface SftpState {
   /** 编辑器每发生一次用户输入就 +1，用来区分「读取/保存开始后是否又改过」 */
   editorEditSeq: number
   noteEditorEdit: () => void
-  /** 流式读取收尾时把 store 的 loading 归位，否则 saveEditor 一直以为还在加载 */
-  finishEditorStream: (streamId: string) => void
+  /** 流式读取收尾时把 store 的 loading 归位，失败时标记 loadError 禁止覆盖保存 */
+  finishEditorStream: (streamId: string, failed?: boolean) => void
   /** 流式后续分块发现解码错误时置位对应标签的 decodeErrors 标记 */
   markEditorDecodeErrors: (streamId: string) => void
   /** 兼容：委托 requestCloseEditorTab() 关闭当前激活的编辑器 */
