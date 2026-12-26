@@ -10,25 +10,15 @@ import { getCiphers, getDiffieHellman, getHashes } from 'node:crypto'
 import { loadSsh2Constants } from '../ssh2Loader'
 
 /**
- * 现代强 KEX 优先级（在当前 ssh2 运行时支持集合内按强度降序筛选）：
- * 若未来 ssh2 升级支持后量子混合密钥交换，会自动无缝置顶；
- * 当前环境下将标准 curve25519-sha256 与高强度 ECDH / DH-SHA512 显式前置。
+ * 现代强 KEX 置顶表（后量子混合密钥交换 + 现代曲线）：
+ * - 若当前 ssh2 运行时支持后量子混合 KEX（mlkem768x25519 / sntrup761x25519），自动前置；
+ * - 其余标准现代 KEX 严格保持 ssh2 `DEFAULT_KEX` 既有顺序（首位即 curve25519-sha256），
+ *   确保与 `verify-legacy-algo.cjs` 的顺序契约一致。
  */
-const PREFERRED_STRONG_KEX: readonly string[] = [
+const PQ_PREFERRED_KEX: readonly string[] = [
   'mlkem768x25519-sha256',
   'sntrup761x25519-sha512@openssh.com',
-  'sntrup761x25519-sha512',
-  'curve25519-sha256',
-  'curve25519-sha256@libssh.org',
-  'ecdh-sha2-nistp521',
-  'ecdh-sha2-nistp384',
-  'ecdh-sha2-nistp256',
-  'diffie-hellman-group18-sha512',
-  'diffie-hellman-group17-sha512',
-  'diffie-hellman-group16-sha512',
-  'diffie-hellman-group15-sha512',
-  'diffie-hellman-group-exchange-sha256',
-  'diffie-hellman-group14-sha256'
+  'sntrup761x25519-sha512'
 ]
 
 const DELAYED_COMPRESSION_ORDER: readonly CompressionAlgorithm[] = [
@@ -108,7 +98,7 @@ function prioritizeStrongKex(
   const sup = new Set<string>(supported)
   const out: KexAlgorithm[] = []
   const seen = new Set<string>()
-  for (const algo of PREFERRED_STRONG_KEX) {
+  for (const algo of PQ_PREFERRED_KEX) {
     if (sup.has(algo) && !seen.has(algo)) {
       out.push(algo as KexAlgorithm)
       seen.add(algo)
@@ -121,6 +111,18 @@ function prioritizeStrongKex(
     }
   }
   return out
+}
+
+/** 当前 ssh2 运行时是否存在未排在 DEFAULT_KEX 之前的后量子强 KEX */
+export function hasExtraStrongKex(): boolean {
+  try {
+    const c = loadSsh2Constants() as Partial<Ssh2ProtocolConstants>
+    if (!Array.isArray(c.SUPPORTED_KEX) || !Array.isArray(c.DEFAULT_KEX)) return false
+    const sup = new Set<string>(c.SUPPORTED_KEX)
+    return PQ_PREFERRED_KEX.some((algo) => sup.has(algo) && !c.DEFAULT_KEX!.includes(algo as KexAlgorithm))
+  } catch {
+    return false
+  }
 }
 
 function buildCompressionList(

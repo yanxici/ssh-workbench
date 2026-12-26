@@ -37,6 +37,7 @@ esbuild.buildSync({
   stdin: {
     contents: `
       export { sessionManager } from './src/main/ssh/sessionManager'
+      export { sshConnectionPool } from './src/main/ssh/connectionPool'
       export * from './src/main/store/repository'
       // setSettings 已从 repository 出口摘除（强制走 service 层副作用），脚本预置数据要走这里
       export { updateSettings } from './src/main/app/settingsService'
@@ -58,6 +59,7 @@ esbuild.buildSync({
 })
 const M = require(bundle)
 const sm = M.sessionManager
+const pool = M.sshConnectionPool
 
 /* ---------- 测试框架 ---------- */
 let pass = 0
@@ -242,6 +244,8 @@ async function main() {
   check('关宿主后 C 仍可用', await waitFor(() => /after-A-closed/.test(output.get(C) ?? '')))
   check('关宿主后连接仍在', liveConns.size === 1)
   sm.close(C)
+  // 连接池默认保留 30s 温热复用；调用 closeIdle 仅回收 refs === 0 的空闲连接，若有活跃引用泄漏仍会拦红
+  pool.closeIdle()
   check('最后一个终端关闭后断开连接', await waitFor(() => liveConns.size === 0), `实际 ${liveConns.size}`)
   check('会话表清空', sm.list().length === 0, `残留 ${sm.list().length}`)
 
@@ -272,6 +276,7 @@ async function main() {
   await sleep(300)
   check('重连后状态未被旧事件覆盖', status.get(D) === 'connected', `实际 ${status.get(D)}`)
   sm.close(D)
+  pool.closeIdle()
   await waitFor(() => liveConns.size === 0)
 
   /* 8. 连接中途关闭：不泄漏连接 */
@@ -279,6 +284,7 @@ async function main() {
   const p = sm.open(G, conn.id, 80, 24).catch(() => {})
   sm.close(G)
   await p
+  pool.closeIdle()
   check('连接中途关闭不泄漏', await waitFor(() => liveConns.size === 0 && sm.list().length === 0, 3000),
     `连接 ${liveConns.size} 会话 ${sm.list().length}`)
 
@@ -331,6 +337,7 @@ async function main() {
         sm.close(id)
       })
     }
+    pool.closeIdle()
     const clean = await waitFor(() => liveConns.size === 0 && sm.list().length === 0, 3000)
     check(`第${r}轮无连接/会话泄漏`, clean, `连接 ${liveConns.size} 会话 ${sm.list().length}`)
   }

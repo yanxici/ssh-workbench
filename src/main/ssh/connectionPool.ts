@@ -384,6 +384,20 @@ export class SshConnectionPool {
     this.live.delete(entry)
   }
 
+  /** 立即按需回收所有引用计数归零的空闲连接（级联释放上游空跳板）；活跃连接不受影响 */
+  closeIdle(): number {
+    let closed = 0
+    for (;;) {
+      const idle = [...this.live].filter((entry) => entry.refs === 0 && !entry.closed)
+      if (idle.length === 0) break
+      for (const entry of idle) {
+        entry.close()
+        closed += 1
+      }
+    }
+    return closed
+  }
+
   closeAll(): void {
     this.epoch++
     this.pending.clear()

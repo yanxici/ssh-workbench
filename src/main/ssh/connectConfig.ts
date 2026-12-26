@@ -17,7 +17,11 @@ import {
   verifyOpenSshHostCert,
   verifyOpenSshKnownHostsKey
 } from './connectConfig/knownHostsOpenSsh'
-import { buildSshAlgorithms } from './connectConfig/legacyAlgorithms'
+import {
+  buildSshAlgorithms,
+  hasExtraStrongKex,
+  LEGACY_ALGORITHMS
+} from './connectConfig/legacyAlgorithms'
 import { loadMatchingSidecarCert, parseOpenSshCertBlob } from './connectConfig/opensshCert'
 import { READY_TIMEOUT_MS } from './connectConfig/transport'
 
@@ -119,11 +123,20 @@ export async function buildConnectConfig(
     tryKeyboard: true
   }
 
-  // 始终显式前置现代强 KEX；按主机选项挂载延迟压缩 zlib@openssh.com 或老设备兼容算法
-  cfg.algorithms = buildSshAlgorithms({
-    legacyAlgorithms: target.legacyAlgorithms,
-    compression: target.compression
-  })
+  // 按主机选项挂载算法配置：
+  // - 开启延迟压缩（zlib@openssh.com）时组装含压缩与现代强 KEX 的算法表；
+  // - 仅开启老设备兼容算法时直接复用 LEGACY_ALGORITHMS 常量引用（保证现代算法优先）；
+  // - 运行时支持额外后量子 KEX 时自动前置；其余默认路径不挂载多余字段，沿用 ssh2 curve25519 优先默认集。
+  if (target.compression === true) {
+    cfg.algorithms = buildSshAlgorithms({
+      legacyAlgorithms: target.legacyAlgorithms,
+      compression: true
+    })
+  } else if (target.legacyAlgorithms === true) {
+    cfg.algorithms = LEGACY_ALGORITHMS
+  } else if (hasExtraStrongKex()) {
+    cfg.algorithms = buildSshAlgorithms({ legacyAlgorithms: false, compression: false })
+  }
 
   const resolveAgentOrThrow = (purpose: 'auth' | 'forward'): ReturnType<typeof createFallbackAgent> => {
     const candidates = resolveAgentCandidates()

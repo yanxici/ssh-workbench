@@ -274,6 +274,25 @@ describe('SSH 逐跳租约', () => {
     next.release()
   })
 
+  it('closeIdle 仅回收空闲连接并级联释放空跳板，活跃租约不受影响', async () => {
+    const { pool, clients } = fixture(30_000)
+    const active = await pool.acquire([hop('active')])
+    const chained = await pool.acquire([hop('jump'), hop('target')])
+    chained.release()
+    expect(pool.connectionCount).toBe(3)
+    // closeIdle 仅关闭 refs === 0 的 target 及级联归零的 jump，保留活跃的 active
+    expect(pool.closeIdle()).toBe(2)
+    expect(pool.connectionCount).toBe(1)
+    expect(active.isDead()).toBe(false)
+    expect(clients[0].end).not.toHaveBeenCalled()
+    expect(clients[1].end).toHaveBeenCalledOnce()
+    expect(clients[2].end).toHaveBeenCalledOnce()
+    active.release()
+    expect(pool.closeIdle()).toBe(1)
+    expect(pool.connectionCount).toBe(0)
+    expect(clients[0].end).toHaveBeenCalledOnce()
+  })
+
   it('closeAll 清空活跃、空闲、独立和在途连接', async () => {
     vi.useFakeTimers()
     const { pool, clients } = fixture(1000)
