@@ -5,6 +5,22 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-12-27
+
+<!-- release-notes:start -->
+- **连接复用、文件夹快车道与串口全面提速。** 同配置多标签与跳板链现在会自动逐跳复用已有 SSH 连接（遇服务器单会话上限自动回退直连），秒开新标签；文件夹覆盖上传下载新增单通道打包流式快车道并保留文件修改时间，海量小文件传输大幅提速（不兼容环境自动安全回退）；内置 TFTP 支持多包滑窗与快速重传；Windows 串口引擎升级为原生异步 I/O，空闲期零轮询且读写开关互不卡顿。
+- **认证、安全防护与配置容错大幅加固。** 新增无密码直连认证选项，支持 Windows OpenSSH Agent 与 Pageant 自动回退、可选 Agent 转发、OpenSSH 旁车证书与吊销校验，以及按主机开启延迟压缩；在密码提示行或全屏程序中粘贴不再写入历史且绝不会随同步输入广播泄露；打开含乱码字节或未加载完成的远端文件时，保存会阻止静默覆盖并保留远端备份；配置写盘被安全软件拦截时自动启用备份恢复机制，并新增 512 KB 滚动脱敏运行日志（支持在设置中查看、清空与打入诊断包）；更新已下载区域与重启确认弹窗新增未签名风险提示。
+- **实时资源监控与命令墙效率升级。** 资源监控升级为低开销持续推流，新增实时网卡上下行速率并在面板隐藏时自动挂起释放远端资源；命令墙与命令中心新增中文拼音首字母检索、按当前会话自动置顶匹配分组与命令，以及支持等待、引用与跨步骤变量的真多步宏流程与结构化可视编辑器。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **SSH 连接池、传输快车道与原生串口**：新增共享 SSH 连接池（`connectionPool.ts`，含跳板机逐跳复用、仅本次接受与 `forwardAgent` 隔离及 `MaxSessions` 回退）；目录传输新增纯 Node POSIX ustar + `gzip -1` 流式快车道（`tarCodec.ts` / `tarExtractor.ts` / `tarStream.ts`，保留 `mtime` 并对符号链接/非零退出/特殊条目安全回退 SFTP/ShellFS）；内置 TFTP（Rust 核心 + NAPI + TS）新增 RFC 7440 `windowsize` 多包滑窗与防风暴重复 ACK 快速重传；Rust 原生层同步 Windows `FILE_FLAG_OVERLAPPED` 异步串口引擎（`windows_dcb.rs` / `windows_io.rs` / `windows_port.rs`）并完善软件流控 `XonChar`/`XoffChar` 配置。
+- **SSH 认证安全与证书**：新增无密码 `none` 认证选项与 RFC 4252 前置探测、Windows OpenSSH 管道 → Pageant 自动回退（`connectConfig/agent.ts`）、可选 `forwardAgent` 与 `zlib@openssh.com` 延迟压缩、OpenSSH 旁车 `<key>-cert.pub` 证书验签与线协议签名兼容层（`opensshCert.ts` / `opensshCertAuthShim.ts`）、`known_hosts` `@cert-authority` / `@revoked` / 哈希主机与关键选项校验，并区分吊销/证书错误与指纹变化提示。
+- **终端与编辑器安全防线**：新增密码/口令/令牌提示行及备用屏粘贴保护（阻断历史写入、阻断同步输入广播泄露与确认弹窗过期上下文防护）；新增 UTF-8 / UTF-16LE / UTF-16BE 流式乱码检测，乱码或未完整加载文件禁止静默保存/全部保存，确认覆盖时保留远端 `.portix-bak-*` 备份；在更新已下载状态区与独立 Portal 确认弹窗中补齐未代码签名风险提示。
+- **存储容错、脱敏日志与持续监控**：`JsonStore` 新增 Windows DLP `EACCES/EPERM` 降级覆写 `.portix-recover` 备份回滚、串行化自动恢复、启动期 `EVT_STORE_NOTICE` 无损缓冲回放与按文件防抖合并落盘；新增 512 KB 滚动脱敏运行日志（`runtimeLog.ts` / `redact.ts` / `RuntimeLogView.tsx`，支持设置查看清空并接入诊断包，双失败显式报错）；资源监控升级为单通道持久推流 + `/proc/net/dev` 实时网卡速率 + 隐藏自动挂起恢复。
+- **命令墙拼音、上下文置顶与真多步宏**：新增零依赖拼音首字母匹配（`pinyin.ts`）与 `Command.contextMatch` 会话自动置顶；新增真多步宏引擎（`commandMacro.ts` / `macroSessionGuard.ts` / `MacroStepEditor.tsx`，支持 `wait`/`sleep`、`@引用` 8 层深度与环路检测、断线即停防自动重连误发、跨步骤变量保留与缺失引用中止）。
+
 ## [2.9.6] - 2026-12-25
 
 <!-- release-notes:start -->

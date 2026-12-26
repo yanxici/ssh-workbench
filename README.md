@@ -18,9 +18,9 @@
 
 Portix 是一个面向嵌入式研发、现场运维与 SRE 的 Windows 桌面 SSH / 串口工作台。它把交互式终端、SFTP / ShellFS 文件树、串口刷机、内置 TFTP、端口转发和一键巡检收进同一个会话里，不依赖外部工具，也不发送遥测。
 
-Portix v2.9.6 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
+Portix v2.10.0 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
 
-当前版本：**v2.9.6** · [更新日志](./CHANGELOG.md)
+当前版本：**v2.10.0** · [更新日志](./CHANGELOG.md)
 
 > [!NOTE]
 > **品牌与仓库命名。** 自 v2.5.1 起，产品名统一为 **Portix**（窗口标题、图标与 `Portix.exe`）。为保证自动更新链路和历史数据兼容，安装包文件名、仓库标识与本地数据目录仍沿用 `ssh-workbench`。
@@ -75,15 +75,15 @@ Portix v2.9.6 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 
 ## 下载
 
-[**下载最新版 v2.9.6 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**下载最新版 v2.10.0 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 正式发布只针对 Windows 10/11（x64）。三个包任选一个：
 
 | 方式 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装版（推荐） | `ssh-workbench-Setup-2.9.6.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
-| 便携版 | `ssh-workbench-2.9.6-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
-| 免安装 zip | `ssh-workbench-2.9.6-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
+| 安装版（推荐） | `ssh-workbench-Setup-2.10.0.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
+| 便携版 | `ssh-workbench-2.10.0-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
+| 免安装 zip | `ssh-workbench-2.10.0-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
 
 国内优先使用 Gitee 同源镜像；Gitee 不可达时，可改用 GitHub 官方，或手动给完整 GitHub 下载地址加 `https://gh-proxy.com/` 前缀（第三方透传，可用性不由本项目保证）。应用内更新默认只在一跳官方源间回退：未配置代理时优先 Gitee，失败后回退 GitHub；配置了更新代理则优先 GitHub 差量更新。第三方加速站仅在用户主动选择预设或填写镜像地址时才会使用。
 
@@ -91,6 +91,12 @@ Portix v2.9.6 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 > 发布包未做 Authenticode 签名，Windows SmartScreen 会显示“未知发布者”。首次运行请选择 **更多信息 → 仍要运行**。每个产物的 SHA-512 都记录在同版本 `latest.yml` 中；需要核对时，`Get-FileHash -Algorithm SHA512` 的输出要先从十六进制转成 Base64 再比对。
 
 ## 最近更新
+
+### v2.10.0 · 2026-12-27
+
+- **连接复用、文件夹快车道与 TFTP 滑窗全面提速**：同配置多标签与跳板链支持逐跳复用 SSH 连接（遇单会话上限自动回退直连）；文件夹覆盖上传与下载支持打包流式快车道并保留文件修改时间，海量小文件显著提速；内置 TFTP 支持多包滑窗与重复确认快速重传；Windows 串口切换为原生异步 I/O，空闲零轮询。
+- **认证安全、数据容错与运行监控升级**：新增无密码直连认证选项、Windows SSH Agent 与 Pageant 自动回退、可选 Agent 转发与 OpenSSH 证书及吊销校验；密码提示或全屏程序内粘贴不再写入历史且禁止同步广播泄漏；乱码文件保存前弹出高风险确认并保留远端备份；配置写盘受杀软/DLP 拦截时支持自动备份恢复，新增 512 KB 滚动脱敏运行日志；资源监控升级为持久推流、新增实时网卡速率并在隐藏面板时自动挂起。
+- **命令墙拼音检索与真多步宏流程**：支持中文拼音首字母检索与按当前会话自动置顶常用命令；新增支持等待、命令引用与跨步骤变量的真多步宏流程及结构化可视编辑器；应用内更新下载完成与重启确认前新增未代码签名风险提示。
 
 ### v2.9.6 · 2026-12-25
 

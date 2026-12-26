@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.9.6 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.10.0 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.9.6** · [Changelog](./CHANGELOG.md)
+Current: **v2.10.0** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -75,15 +75,15 @@ Current: **v2.9.6** · [Changelog](./CHANGELOG.md)
 
 ## Download
 
-[**Download the latest v2.9.6 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**Download the latest v2.10.0 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.9.6.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.9.6-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.9.6-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.10.0.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.10.0-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.10.0-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or manually prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater stays first-party in auto mode: it tries Gitee first without a proxy and falls back to GitHub; with an update proxy configured, GitHub differential updates come first. Third-party mirrors are used only when explicitly selected.
 
@@ -91,6 +91,12 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.10.0 · 2026-12-27
+
+- **Faster connections, folder transfers, TFTP, and native serial:** added shared SSH connection pooling with hop-by-hop ProxyJump reuse, tar+gzip streaming fast-lane for folder transfers preserving mtime (with automatic SFTP/ShellFS fallback), RFC 7440 TFTP sliding windows, and a Windows native Overlapped async serial I/O engine with zero idle polling.
+- **Stronger SSH auth, safety guards, and monitoring:** added passwordless `none` auth probing, Windows OpenSSH Agent to Pageant fallback, optional Agent forwarding, OpenSSH user sidecar certs & `@revoked` checks, secret-prompt paste protection (also blocking Sync Input leaks), lossy-decode remote save confirmation with backup retention, Windows DLP `.portix-recover` config recovery, 512 KB rolling redacted runtime logs, and streaming resource metrics with live network throughput and auto-suspend.
+- **Pinyin search, context boost & multi-step macros:** added zero-dependency pinyin initial search, session-context auto-boosting, true multi-step macro workflows (`wait`, `@ref`, unified `{{var}}`) with a structured step editor, and transparent unsigned-release notices before installing updates.
 
 ### v2.9.6 · 2026-12-25
 
