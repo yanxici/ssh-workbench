@@ -38,10 +38,10 @@ export async function addHistory(
 ): Promise<CommandHistoryEntry> {
   const full: CommandHistoryEntry = { ...entry, id: randomUUID() }
 
-  await histStore.update((list) => {
+  await histStore.updateDebounced((list) => {
     const next = [...list, full]
     return next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next
-  })
+  }, 25)
 
   // 来自常用命令的执行：同步使用计数，供「最常用」排序
   if (full.snippetId) await touchCommand(full.snippetId)

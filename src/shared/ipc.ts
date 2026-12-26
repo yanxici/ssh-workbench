@@ -421,7 +421,9 @@ export const IPC = {
    */
   EVT_SFTP_MODE: 'evt:sftp-mode',
   /** 主进程拦截到窗口关闭请求，通知渲染层检查未保存编辑器并由用户决策 */
-  EVT_WIN_CLOSE_REQUEST: 'evt:win-close-request'
+  EVT_WIN_CLOSE_REQUEST: 'evt:win-close-request',
+  /** 存储降级安全直写或 .portix-recover 自动恢复的非阻塞提示 */
+  EVT_STORE_NOTICE: 'evt:store-notice'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

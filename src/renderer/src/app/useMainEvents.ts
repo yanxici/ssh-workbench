@@ -219,6 +219,19 @@ export function useMainEvents(): void {
      */
     const offZmodemState = window.api.on.zmodemState((state) => applyZmodemState(state))
     const offZmodemConfirm = window.api.on.zmodemConfirm((event) => pushZmodemConfirm(event))
+    const offStoreNotice = window.api.on.storeNotice((notice) => {
+      useToastStore.getState().push({
+        kind: 'warning',
+        title:
+          notice.kind === 'recovered-from-backup'
+            ? tNow('common.store.recoveredTitle', { file: notice.fileName })
+            : tNow('common.store.degradedTitle', { file: notice.fileName }),
+        detail:
+          notice.kind === 'recovered-from-backup'
+            ? tNow('common.store.recoveredDetail')
+            : tNow('common.store.degradedDetail', { code: notice.code ?? 'EACCES' })
+      })
+    })
     return () => {
       setSessionDataSink(null)
       offData()
@@ -239,6 +252,7 @@ export function useMainEvents(): void {
       offTrzszState()
       offZmodemState()
       offZmodemConfirm()
+      offStoreNotice()
       offRecordChanged()
     }
   }, [])

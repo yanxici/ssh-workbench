@@ -69,3 +69,10 @@ export interface WinCloseReplyInput {
   token: string
   action: WinCloseReplyAction
 }
+
+/** 主进程存储降级写盘或 .portix-recover 自动恢复的非阻塞 UI 提示事件 */
+export interface StoreNoticeEvent {
+  kind: 'degraded-write' | 'recovered-from-backup'
+  fileName: string
+  code?: string
+}

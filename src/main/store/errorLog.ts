@@ -19,7 +19,7 @@ import { app } from 'electron'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ErrorEntry, ErrorLogStats } from '@shared/types'
-import { JsonStore, dataDir, onStoreCorrupt } from './jsonStore'
+import { JsonStore, dataDir, onStoreCorrupt, onStoreNotice } from './jsonStore'
 
 /** 最多保留条数 */
 const MAX_ENTRIES = 500
@@ -201,6 +201,24 @@ onStoreCorrupt(({ file, backup }) => {
       `已改名为 ${backup}，本次以空数据启动。` +
       `如需人工恢复，可检查该备份文件；删除它就是放弃这份数据。`
   })
+})
+
+onStoreNotice((notice) => {
+  if (notice.kind === 'degraded-write') {
+    void recordError({
+      level: 'warn',
+      source: 'store:degraded',
+      title: `原子重命名被拦截，已切换安全直写：${notice.fileName}`,
+      detail: `系统返回 ${notice.code ?? 'EACCES'}（常见于端点 DLP/杀软拦截 rename）；写入前已尽力同步 .portix-recover 保护原数据。`
+    })
+  } else {
+    void recordError({
+      level: 'warn',
+      source: 'store:recover',
+      title: `已从恢复备份自动还原数据文件：${notice.fileName}`,
+      detail: `主文件缺失或损坏，已自动从 .portix-recover 备份还原并写回主文件。`
+    })
+  }
 })
 
 /** 读取全部（新的在前） */

@@ -1,18 +1,29 @@
 import { app } from 'electron'
 import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 /**
- * 损坏隔离的回调登记表。
+ * 损坏隔离与存储降级/恢复的回调登记表。
  *
  * 刻意做成登记表而不是直接 import errorLog：errorLog 自己就用 JsonStore 落盘，
  * 静态反向依赖会形成模块环（jsonStore → errorLog → jsonStore），ESM 下
  * errorLog 顶层 `new JsonStore()` 会在 JsonStore 尚未初始化时执行，直接 TDZ 崩。
- * 由 errorLog 侧单向上报即可：它在启动时被 ipc/handle.ts 引入，一定先注册。
+ * 由 errorLog / bootstrap 侧单向注册监听即可。
  */
 export type StoreCorruptNotifier = (info: { file: string; backup: string }) => void
+export interface StoreNoticePayload {
+  kind: 'degraded-write' | 'recovered-from-backup'
+  file: string
+  fileName: string
+  code?: string
+  backup?: string
+}
+export type StoreNoticeNotifier = (info: StoreNoticePayload) => void
+
 const corruptNotifiers: StoreCorruptNotifier[] = []
+const noticeNotifiers: StoreNoticeNotifier[] = []
+const seenDegradedFiles = new Set<string>()
 
 export function onStoreCorrupt(fn: StoreCorruptNotifier): void {
   corruptNotifiers.push(fn)
@@ -28,14 +39,41 @@ export function notifyCorrupt(file: string, backup: string): void {
   }
 }
 
+export function onStoreNotice(fn: StoreNoticeNotifier): () => void {
+  noticeNotifiers.push(fn)
+  return () => {
+    const idx = noticeNotifiers.indexOf(fn)
+    if (idx >= 0) noticeNotifiers.splice(idx, 1)
+  }
+}
+
+export function notifyStoreNotice(payload: StoreNoticePayload): void {
+  if (payload.kind === 'degraded-write') {
+    const key = payload.file.toLowerCase()
+    if (seenDegradedFiles.has(key)) return
+    seenDegradedFiles.add(key)
+  }
+  for (const fn of noticeNotifiers) {
+    try {
+      fn(payload)
+    } catch {
+      /* 提示自身失败不能影响写盘或恢复结果 */
+    }
+  }
+}
+
+/** 测试辅助：清理本会话去重状态 */
+export function resetStoreNoticeDedupForTests(): void {
+  seenDegradedFiles.clear()
+}
+
+/** 同目录降级恢复副本路径（仅在 Windows DLP/EDR 拦 rename 时生成） */
+export function recoveryPathOf(file: string): string {
+  return `${file}.portix-recover`
+}
+
 /**
  * 临时文件名观察口（**仅供回归脚本**）。
- *
- * 临时名从固定的 `${file}.tmp` 改成 pid+随机串之后，verify-jsonstore-race
- * 再也没法靠「先把 xxx.tmp 占成目录」制造写入失败 —— 它占的路径根本不会被用到，
- * 于是 R8 那组「写失败后缓存不投毒、磁盘仍是旧值」的用例静默变成假绿。
- * 这里留一个只读观察口：回调在临时名算好、writeFile 之前同步触发，
- * 脚本可以在里面 mkdir 同名目录来稳定复现 EISDIR。生产路径上没有订阅者，零开销。
  */
 const tmpNameObservers: ((tmp: string) => void)[] = []
 
@@ -43,14 +81,7 @@ export function observeTmpName(fn: (tmp: string) => void): void {
   tmpNameObservers.push(fn)
 }
 
-/**
- * 把当前文件改名成 .corrupt-<ts>，返回备份路径；失败返回 null。
- *
- * 旧实现是 `await fs.rename(...).catch(() => {})` 之后无条件 `isolated = true`：
- * 重命名失败（文件被占用、目录只读、路径过长）时仍当成已隔离，接着把 cache
- * 刷成 fallback()。结果是内存里是空数据、磁盘上还是那份坏文件，下次启动
- * 再走一遍同样的路。现在如实返回，调用方只在真的改名成功后才改成空缓存。
- */
+/** 把当前文件改名成 .corrupt-<ts>，返回备份路径；失败返回 null。 */
 export async function renameCorruptFile(file: string): Promise<string | null> {
   const backup = `${file}.corrupt-${Date.now()}`
   try {
@@ -71,40 +102,185 @@ export async function statFileSignature(file: string): Promise<string | null> {
   }
 }
 
-/**
- * 把文件内容刷到磁盘。失败只记不抛：
- * 目标只在「执行 fsync」这一步失败时（tmpfs、部分网络盘不支持）不应该让整次
- * 写操作失败 —— rename 仍然是原子的，数据也仍在页缓存里，只是少了断电保护。
- */
+/** 把文件内容刷到磁盘。失败只记不抛（不支持 fsync 的卷仍留页缓存）。 */
 export async function syncFile(file: string): Promise<void> {
   let fh: Awaited<ReturnType<typeof fs.open>> | null = null
   try {
     fh = await fs.open(file, 'r+')
     await fh.sync()
   } catch {
-    /* 不支持 fsync 的卷照样把文件留在页缓存里，能撑到下次刷盘 */
+    /* ignore */
   } finally {
     await fh?.close().catch(() => undefined)
   }
 }
 
+export interface AtomicWriteOptions {
+  /** 测试可注入平台（缺省 process.platform） */
+  platform?: NodeJS.Platform
+  /** 测试可注入 rename 实现模拟 Windows DLP 持续 EACCES/EPERM */
+  renameFn?: (from: string, to: string) => Promise<void>
+  /** 测试可注入写入实现模拟原地覆写中途失败与回滚 */
+  directWriteFn?: (fh: fs.FileHandle, bytes: Buffer) => Promise<void>
+  /** 重试基准延迟毫秒（缺省 20ms，测试可设 1ms 加速） */
+  retryBaseMs?: number
+  /** 是否在降级覆写前写入 .portix-recover（恢复写回主文件时置 false，防止坏主文件覆盖健康备份） */
+  saveRecoveryCopy?: boolean
+}
+
+function isRetryableRenameCode(code: string | undefined): boolean {
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
+}
+
+function isWindowsDlpAccessDenied(code: string | undefined, platform: NodeJS.Platform): boolean {
+  return platform === 'win32' && (code === 'EACCES' || code === 'EPERM')
+}
+
+async function writeAllToHandle(fh: fs.FileHandle, bytes: Buffer): Promise<void> {
+  let written = 0
+  while (written < bytes.length) {
+    const res = await fh.write(bytes, written, bytes.length - written, written)
+    if (res.bytesWritten <= 0) throw new Error('写入文件返回 0 字节')
+    written += res.bytesWritten
+  }
+  await fh.truncate(bytes.length)
+  await fh.sync().catch(() => undefined)
+}
+
+async function openForDirectOverwrite(
+  file: string
+): Promise<{ fh: fs.FileHandle; createdNew: boolean }> {
+  try {
+    // 优先 r+ 打开已有文件：绝不预截断，写入失败时仍可按原字节回滚
+    return { fh: await fs.open(file, 'r+'), createdNew: false }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { fh: await fs.open(file, 'w'), createdNew: true }
+    }
+    throw err
+  }
+}
+
 /**
- * rename 覆盖已有文件时，Windows 会因目标被短暂占用而抛 EPERM/EBUSY/EACCES，
- * 而 POSIX 下同样的操作是原子的、不会失败。
- * 旧实现不重试：一次失败就整次写入失败，且 cache 已被改成新值 ——
- * 内存与磁盘从此不一致，重启后刚改的东西全丢。
+ * Windows DLP/EDR 持续拦截 rename（EACCES/EPERM 重试耗尽）时的安全原地覆写降级：
+ * 1. 先尽力将原字节同步写盘到 `<file>.portix-recover`；
+ * 2. 以非预截断模式原地写入并截齐长度 + fsync；
+ * 3. 若中途失败，尽全力回滚原字节（回滚成功则清理 .portix-recover，回滚也失败则保留备份供下次启动恢复）；
+ * 4. 写入成功后清理 .portix-recover。
  */
-export async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function writeSafeDirectWithRetry(
+  file: string,
+  bytes: Buffer,
+  options: AtomicWriteOptions = {}
+): Promise<void> {
+  const saveRecoveryCopy = options.saveRecoveryCopy !== false
+  const retryBaseMs = options.retryBaseMs ?? 15
+  const writer = options.directWriteFn ?? writeAllToHandle
+  const backup = recoveryPathOf(file)
+
+  let original: Buffer | null = null
+  let existed = false
+  if (saveRecoveryCopy) {
+    try {
+      original = await fs.readFile(file)
+      existed = true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+  } else {
+    try {
+      await fs.lstat(file)
+      existed = true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+  }
+
+  let backupWritten = false
+  if (saveRecoveryCopy && original !== null) {
+    try {
+      const bfh = await fs.open(backup, 'w')
+      try {
+        await writeAllToHandle(bfh, original)
+        backupWritten = true
+      } finally {
+        await bfh.close().catch(() => undefined)
+      }
+    } catch {
+      /* 备份自身创建失败时尽力继续，保留原文件非预截断回滚能力 */
+    }
+  }
+
+  const cleanupBackup = async (): Promise<void> => {
+    if (!backupWritten) return
+    await fs.rm(backup, { force: true }).catch(() => undefined)
+  }
+
+  let lastErr: unknown = null
+  const delays = [retryBaseMs, retryBaseMs * 2, retryBaseMs * 4]
+  for (let attempt = 0; attempt < delays.length; attempt += 1) {
+    let opened: { fh: fs.FileHandle; createdNew: boolean }
+    try {
+      opened = await openForDirectOverwrite(file)
+    } catch (err) {
+      lastErr = err
+      const code = (err as NodeJS.ErrnoException).code
+      if (isRetryableRenameCode(code) && attempt + 1 < delays.length) {
+        await new Promise((r) => setTimeout(r, delays[attempt]))
+        continue
+      }
+      await cleanupBackup()
+      throw err
+    }
+
+    try {
+      await writer(opened.fh, bytes)
+      await opened.fh.close()
+      await cleanupBackup()
+      return
+    } catch (err) {
+      let restored = false
+      if (original !== null) {
+        try {
+          await writeAllToHandle(opened.fh, original)
+          restored = true
+        } catch {
+          restored = false
+        }
+      }
+      await opened.fh.close().catch(() => undefined)
+      if (!existed && opened.createdNew) {
+        await fs.rm(file, { force: true }).catch(() => undefined)
+        await cleanupBackup()
+      } else if (restored) {
+        await cleanupBackup()
+      }
+      throw err
+    }
+  }
+
+  await cleanupBackup()
+  throw lastErr instanceof Error ? lastErr : new Error('降级直写失败')
+}
+
+/** rename 覆盖已有文件时重试 Windows 短暂占用 */
+export async function renameWithRetry(
+  from: string,
+  to: string,
+  options: AtomicWriteOptions = {}
+): Promise<void> {
+  const renameFn = options.renameFn ?? fs.rename
+  const retryBaseMs = options.retryBaseMs ?? 20
   let lastErr: unknown = null
   for (let i = 0; i < 5; i += 1) {
     try {
-      await fs.rename(from, to)
+      await renameFn(from, to)
       return
     } catch (err) {
       lastErr = err
       const code = (err as NodeJS.ErrnoException).code
-      if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') break
-      await new Promise((r) => setTimeout(r, 20 * (i + 1)))
+      if (!isRetryableRenameCode(code)) break
+      await new Promise((r) => setTimeout(r, retryBaseMs * (i + 1)))
     }
   }
   try {
@@ -115,19 +291,15 @@ export async function renameWithRetry(from: string, to: string): Promise<void> {
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
 }
 
-/** 原子写盘：同目录唯一临时文件 → writeFile → fsync → renameWithRetry */
-export async function atomicWriteJson<T>(file: string, value: T): Promise<void> {
+/** 原子写盘：同目录唯一临时文件 → writeFile → fsync → renameWithRetry（Windows DLP EACCES/EPERM 降级安全覆写） */
+export async function atomicWriteJson<T>(
+  file: string,
+  value: T,
+  options: AtomicWriteOptions = {}
+): Promise<void> {
   await fs.mkdir(dirname(file), { recursive: true })
-  /*
-   * 临时文件名带 pid + 随机串，不再用固定的 `${file}.tmp`。
-   *
-   * 固定名有两个现实麻烦：一是上次异常退出残留的 .tmp 会被下一次写入直接
-   * 覆盖后再 rename，外部工具（杀毒、索引、同步盘）恰好锁住这个固定路径时
-   * 每次写都失败；二是同一份文件被两处代码各自 new JsonStore 时（dataDir
-   * 下这类重复构造很容易漏），两个实例共用一个 tmp，后写的把先写的截断，
-   * 先 rename 的一方就把「别家的半截 JSON」搬成正式文件 —— 下次启动直接
-   * 判定损坏隔离。唯一名让各写各的，谁 rename 谁算数。
-   */
+  const payload = JSON.stringify(value, null, 2)
+  const payloadBuf = Buffer.from(payload, 'utf-8')
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
   for (const fn of tmpNameObservers) {
     try {
@@ -137,24 +309,65 @@ export async function atomicWriteJson<T>(file: string, value: T): Promise<void> 
     }
   }
   try {
-    await fs.writeFile(tmp, JSON.stringify(value, null, 2), 'utf-8')
-    /*
-     * rename 只保证「目录项指向新 inode」，不保证内容已经落盘。
-     * 断电/蓝屏后可能出现「文件名对、内容是 0 字节」的 JSON —— 比丢失
-     * 上次修改更糟：它会被当成损坏隔离，连旧数据一起没。
-     * 显式 fsync 一次再 rename，代价是一次磁盘刷写（数据量只有几十 KB）。
-     */
+    await fs.writeFile(tmp, payloadBuf)
     await syncFile(tmp)
-    await renameWithRetry(tmp, file)
+    await renameWithRetry(tmp, file, options)
   } catch (err) {
-    // 半截临时文件不能留：目录里越堆越多，用户备份整个 data 目录时也会带上
     try {
       await fs.rm(tmp, { force: true })
     } catch {
-      /* 清不掉不影响正式文件 */
+      /* ignore */
+    }
+    const code = (err as NodeJS.ErrnoException).code
+    const platform = options.platform ?? process.platform
+    if (isWindowsDlpAccessDenied(code, platform)) {
+      notifyStoreNotice({
+        kind: 'degraded-write',
+        file,
+        fileName: basename(file),
+        code
+      })
+      await writeSafeDirectWithRetry(file, payloadBuf, options)
+      return
     }
     throw err
   }
+}
+
+/**
+ * 尝试从同目录 `.portix-recover` 恢复数据：
+ * 仅在备份存在且 JSON 合法时生效；恢复写回主文件时不覆写健康备份，写回成功后清理备份并触发通知。
+ */
+export async function tryRecoverFromBackup<T>(
+  file: string,
+  options: AtomicWriteOptions = {}
+): Promise<{ recovered: true; value: T } | { recovered: false }> {
+  const backup = recoveryPathOf(file)
+  let raw: string
+  try {
+    raw = await fs.readFile(backup, 'utf-8')
+  } catch {
+    return { recovered: false }
+  }
+  let parsed: T
+  try {
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as T
+  } catch {
+    return { recovered: false }
+  }
+  try {
+    await atomicWriteJson(file, parsed, { ...options, saveRecoveryCopy: false })
+    await fs.rm(backup, { force: true }).catch(() => undefined)
+  } catch {
+    /* 若主文件暂时写不回，仍先返回内存可用数据并保留备份 */
+  }
+  notifyStoreNotice({
+    kind: 'recovered-from-backup',
+    file,
+    fileName: basename(file),
+    backup
+  })
+  return { recovered: true, value: parsed }
 }
 
 /** 数据根目录：%APPDATA%/ssh-workbench/data（随平台自动变化） */

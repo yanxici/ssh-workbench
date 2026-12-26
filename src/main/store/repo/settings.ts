@@ -241,9 +241,10 @@ export async function getSettings(): Promise<AppSettings> {
 }
 
 export async function setSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
-  // 走 update 串行读改写：并发修改（如新建分组的同时切主题）不会互相覆盖
-  const next = await settingsStore.update((stored) =>
-    mergeSettings(mergeSettings(DEFAULT_SETTINGS, migrateShell(stored)), patch)
+  // 高频配置写入走 25ms 按文件防抖合并落盘（内存状态立即生效，退出时经 JsonStore.flushAll() 强制刷盘）
+  const next = await settingsStore.updateDebounced(
+    (stored) => mergeSettings(mergeSettings(DEFAULT_SETTINGS, migrateShell(stored)), patch),
+    25
   )
   return withActiveColorTheme(next as AppSettings)
 }

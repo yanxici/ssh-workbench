@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
 import { ensureSeeded, getSettings, listConnections } from '../store/repository'
+import { onStoreNotice } from '../store/jsonStore'
 import { batchRunner } from '../ssh/batchExec'
 import { diagnosticsRunner } from '../ssh/diagnostics'
 import { firmwareOps } from '../ssh/firmware'
@@ -161,6 +162,14 @@ export function wireServiceEvents(): void {
    */
   setRecordChangeHandler(() => {
     sendToMainWindow(IPC.EVT_TRANSFER_RECORD_CHANGED)
+  })
+
+  onStoreNotice((notice) => {
+    sendToMainWindow(IPC.EVT_STORE_NOTICE, {
+      kind: notice.kind,
+      fileName: notice.fileName,
+      code: notice.code
+    })
   })
 
   /*

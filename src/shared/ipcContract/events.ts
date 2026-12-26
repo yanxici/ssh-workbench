@@ -10,6 +10,7 @@ import type {
   SessionDataEvent,
   SessionStatusEvent,
   SftpModeEvent,
+  StoreNoticeEvent,
   TftpLogEvent,
   TransferProgressEvent,
   TrzszTransferState,
@@ -45,4 +46,5 @@ export interface IpcEventContract {
   'evt:transfer-record-changed': void
   'evt:sftp-mode': SftpModeEvent
   'evt:win-close-request': WinCloseRequestEvent
+  'evt:store-notice': StoreNoticeEvent
 }

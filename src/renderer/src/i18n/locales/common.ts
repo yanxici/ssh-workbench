@@ -68,6 +68,10 @@ export const zhCommon = {
   'common.app.dropNoSessionTitle': '请先打开一个 SSH 连接',
   'common.app.dropNoSessionDetail': '然后再把常用命令拖进终端执行',
   'common.app.smokeDevice': '设备 {index}',
+  'common.store.recoveredTitle': '已自动恢复配置文件：{file}',
+  'common.store.recoveredDetail': '检测到主文件异常，已从 .portix-recover 恢复备份并写回磁盘。',
+  'common.store.degradedTitle': '已启用兼容安全写入：{file}',
+  'common.store.degradedDetail': '文件重命名被系统策略拦截（{code}），写入前已自动创建恢复备份。',
 
   'common.activity.navLabel': '活动栏',
   'common.activity.connections': '连接',
@@ -242,6 +246,10 @@ export const enCommon: Record<keyof typeof zhCommon, string> = {
   'common.app.dropNoSessionTitle': 'Open an SSH session first',
   'common.app.dropNoSessionDetail': 'Then drag a snippet onto the terminal to run it',
   'common.app.smokeDevice': 'Device {index}',
+  'common.store.recoveredTitle': 'Recovered data file: {file}',
+  'common.store.recoveredDetail': 'Primary file was missing or damaged and has been restored from .portix-recover.',
+  'common.store.degradedTitle': 'Compatibility write active: {file}',
+  'common.store.degradedDetail': 'Atomic rename was blocked ({code}); a recovery backup is written before direct save.',
 
   'common.activity.navLabel': 'Activity bar',
   'common.activity.connections': 'Connections',

@@ -5,87 +5,86 @@ import {
   notifyCorrupt,
   observeTmpName,
   onStoreCorrupt,
+  onStoreNotice,
+  recoveryPathOf,
   renameCorruptFile,
+  resetStoreNoticeDedupForTests,
   statFileSignature,
-  type StoreCorruptNotifier
+  tryRecoverFromBackup,
+  type AtomicWriteOptions,
+  type StoreCorruptNotifier,
+  type StoreNoticeNotifier,
+  type StoreNoticePayload
 } from './jsonStoreHelpers'
 
-export { dataDir, observeTmpName, onStoreCorrupt, type StoreCorruptNotifier }
-/**
- * 通用 JSON 文件存储。
- *
- * 设计取舍：
- * - 原子写：先写同目录临时文件，再 rename 覆盖 —— 中途崩溃/断电不会写坏正式文件；
- * - 读-改-写串行化：同一文件的修改按调用顺序执行，且**写盘成功之后**才释放队列，
- *   杜绝并发竞态与「写失败但缓存已是新值」的投毒；
- * - 缓存：读一次进内存，后续读零 IO；写成功后同步刷新缓存与指纹。
- *
- * 为什么用 JSON 而不是 SQLite：本项目数据量小（几十~几百条），
- * better-sqlite3 需要按 Electron ABI 重建 native 模块，在团队机器上有安装失败风险；
- * JSON 零依赖、可读可改、方便备份迁移。若将来数据量增长，只需替换本文件与 repository。
- */
-/**
- * 所有 JsonStore 实例的登记表。
- *
- * 写盘是异步的：IPC 处理返回之后，commit() 的 rename 可能还在路上。
- * 退出时若直接 app.quit()，这些没落盘的改动就丢了（表现为「刚改的设置
- * 重启后又变回去了」）。这里让退出流程能等一等所有在途写入。
- */
+export {
+  dataDir,
+  observeTmpName,
+  onStoreCorrupt,
+  onStoreNotice,
+  recoveryPathOf,
+  resetStoreNoticeDedupForTests,
+  type AtomicWriteOptions,
+  type StoreCorruptNotifier,
+  type StoreNoticeNotifier,
+  type StoreNoticePayload
+}
+
+export interface JsonStoreOptions {
+  /** 默认防抖合并延迟（ms）；0 表示不自动防抖（仍可显式调用 updateDebounced/writeDebounced） */
+  debounceMs?: number
+  /** 写盘参数透传（主要用于测试注入 Windows DLP 模拟） */
+  writeOptions?: AtomicWriteOptions
+}
+
+interface PendingDebounced<T> {
+  value: T
+  gen: number
+  prevCache: T | null
+  prevSignature: string | null
+  deadline: number
+}
+
 const allStores = new Set<JsonStore<unknown>>()
 
+/**
+ * 通用 JSON 文件存储：
+ * - 原子写（唯一临时文件 + fsync + renameWithRetry）+ Windows DLP `.portix-recover` 安全降级覆写；
+ * - 读-改-写串行化 + 缺失/损坏时优先从 `.portix-recover` 自动恢复；
+ * - 按文件防抖合并落盘（兼容 `JsonStore.flushAll()` 退出刷盘）。
+ */
 export class JsonStore<T> {
   private cache: T | null = null
-  /** 缓存对应的文件指纹（mtime:size），用于检测外部改动 */
   private cacheSignature: string | null = null
-  /**
-   * 写世代计数器。
-   *
-   * 用来识别「读盘期间有写入落地」这个竞态：load() 里 await fs.readFile 之后、
-   * 赋值 cache 之前，只要中间发生过 update()/write()，磁盘上那份内容就已经
-   * 比内存里的 cache 旧了。旧实现会照旧把磁盘内容写进 cache —— 更糟的是当
-   * readFile 以 ENOENT 失败时（文件在「读」和「写」之间才被创建），catch 分支
-   * 会把 cache 置成 fallback()（空对象）而 cacheSignature 刷成**新文件**的指纹，
-   * 于是「缓存命中」条件成立，之后每次 read() 都返回空对象，直到文件 mtime 再变。
-   * 实测表现：渲染层把 splitLayout 写进 settings.json 成功、紧接着 IPC 读回来是 {}，
-   * 重启后又能读到（新进程 cache 为 null，走真实 load）。
-   */
   private writeGen = 0
-  /**
-   * 正在落盘的写次数。
-   *
-   * 写盘期间磁盘不是最新真相：此时 load() 一律不碰 cache，把内存里那份交出去。
-   * 只从队列任务内部 +1 不够 —— 排队前那一小段仍然可被 load() 读穿，
-   * 所以 commit() 在改 cache 的同时同步 +1。
-   */
   private writesInFlight = 0
-  /** 读-改-写串行锁：写盘成功后才 resolve，后续修改必然基于已落盘的最新值 */
   private mutateChain: Promise<void> = Promise.resolve()
-  /** 最近一次损坏隔离的备份路径（给「错误日志」提示用的现场） */
   private corruptBackup = ''
-
+  private pendingDebounced: PendingDebounced<T> | null = null
+  private pendingTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(
     private readonly file: string,
-    private readonly fallback: () => T
+    private readonly fallback: () => T,
+    private readonly options: JsonStoreOptions = {}
   ) {
     allStores.add(this)
   }
 
   /**
-   * 等所有实例的在途写入落地（退出前调用）。
-   * 循环等待直到微任务/下一轮事件循环不再挂出新的 mutateChain，
-   * 避免退出时 closeAll() 经异步链路新排队的 transfer-records.json 写入被漏掉。
-   * mutateChain 内部已吞掉错误，这里不会因单个 store 写失败而卡住退出。
+   * 排空所有实例的待防抖快照与在途写入（退出前调用）。
+   * 循环等待直到不再挂出新的待写任务，单个 store 失败不阻塞退出。
    */
   static async flushAll(): Promise<void> {
     for (let round = 0; round < 20; round += 1) {
+      await Promise.all([...allStores].map((s) => s.flush().catch(() => undefined)))
       const snapshot = new Map<JsonStore<unknown>, Promise<void>>()
       for (const s of allStores) snapshot.set(s, s.mutateChain)
       await Promise.all(snapshot.values())
       await new Promise<void>((resolve) => setImmediate(resolve))
       let changed = false
       for (const s of allStores) {
-        if (snapshot.get(s) !== s.mutateChain) {
+        if (s.pendingDebounced !== null || snapshot.get(s) !== s.mutateChain) {
           changed = true
           break
         }
@@ -94,59 +93,43 @@ export class JsonStore<T> {
     }
   }
 
-  /** 文件是否已存在（用于「首次运行」判断） */
+  /** 文件（或可恢复的 .portix-recover 备份）是否存在 */
   async exists(): Promise<boolean> {
     try {
       await fs.access(this.file)
       return true
     } catch {
-      return false
+      try {
+        await fs.access(recoveryPathOf(this.file))
+        return true
+      } catch {
+        return false
+      }
     }
   }
 
   async read(): Promise<T> {
-    /*
-     * 缓存 + mtime 校验。
-     * 直接返回缓存会让「JSON 可读可改」这个卖点失效：用户改了 %APPDATA%
-     * 下的 connections.json，主进程到重启前都读不到（缓存永不过期）。
-     * 但每次都 stat + 全量 parse 又太浪费，所以：文件 mtime/size 没变就直回缓存，
-     * 变了才重读。stat 一次约几微秒，比 JSON.parse 上千条连接便宜得多。
-     */
+    // 有未落盘的防抖快照或正在写盘时，内存缓存严格新于磁盘
+    if ((this.pendingDebounced !== null || this.writesInFlight > 0) && this.cache !== null) {
+      return this.cache
+    }
     if (this.cache !== null) {
       const fresh = await this.statSignature()
       if (fresh !== null && fresh === this.cacheSignature) return this.cache
-      // 文件被外部改过（或删了）—— 缓存作废，走下面的重新加载
     }
     return this.load('read')
   }
 
-  /**
-   * 读缓存用于读-改-写（**不做 mtime 校验**）。
-   *
-   * update 的串行链里必须用这个：写盘是异步的，persist 未完成时文件 mtime
-   * 已经变了而 cacheSignature 还没刷新，此时若走 read() 的 mtime 校验，
-   * 会把刚写进 cache 的新值当成「过期的外部改动」丢掉，反向从磁盘读回旧值 ——
-   * 表现为并发 update 丢更新（50 次并发只保住 6 个标签）。
-   * 链内自己就是唯一写入者，缓存必然比磁盘新，直接信任。
-   */
   private async readForMutate(): Promise<T> {
     if (this.cache !== null) return this.cache
     return this.load('mutate')
   }
 
-  /**
-   * 从磁盘重新加载（唯一真正读盘的入口）。
-   *
-   * mode 决定「读不到」时怎么办，**不再用实例上的共享字段传递瞬时错误**：
-   * 共享字段会被并发的 read() 提前清空，update() 醒来后看到 null，
-   * 就拿着兜底空值 fn() 后写回磁盘，把用户整份 connections.json 覆写成一条。
-   *
-   * - 'mutate'：读不到就抛错，让这次修改失败（宁可改不成，也不能拿空值覆盖）；
-   * - 'read'：读不到返回内存里那份或兜底值，绝不改 cacheSignature。
-   */
   private async load(mode: 'read' | 'mutate'): Promise<T> {
     const gen = this.writeGen
-    if (this.writesInFlight > 0) return this.cache ?? this.fallback()
+    if (this.writesInFlight > 0 || this.pendingDebounced !== null) {
+      return this.cache ?? this.fallback()
+    }
 
     let raw: string
     try {
@@ -154,20 +137,14 @@ export class JsonStore<T> {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code === 'ENOENT') {
-        // 文件不存在 = 首次运行或刚被删，按兜底值处理
+        const healed = await this.recoverIfAvailable(gen)
+        if (healed.handled) return healed.value
         const sig = await this.statSignature()
         if (gen !== this.writeGen || this.writesInFlight > 0) return this.cache ?? this.fallback()
         this.cacheSignature = sig
         this.cache = this.fallback()
         return this.cache
       }
-      /*
-       * 其它一切 OS 读错（EBUSY/EPERM/EACCES/EAGAIN/EIO/UNKNOWN…）都是「这会儿读不到」，
-       * 文件内容完好。旧实现用 5 个错误码的白名单判瞬时错误，剩下的统统一路走到
-       * rename(.corrupt-<ts>) —— OneDrive、杀软、索引服务一个 EAGAIN 就把用户
-       * 所有连接和密码改名隔离掉了。这里改成反过来的白名单：只有 ENOENT 与
-       * 解析失败是「文件的事」，其余都是「环境的事」。
-       */
       if (mode === 'mutate') {
         throw new Error(
           `读取 ${this.file} 失败（文件可能被其他程序临时占用），已放弃本次写入以免覆盖数据：` +
@@ -181,10 +158,9 @@ export class JsonStore<T> {
 
     let parsed: T
     try {
-      parsed = JSON.parse(raw) as T
+      parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as T
     } catch (err) {
       if (!(err instanceof SyntaxError)) {
-        // 解析器的其它异常（内存不足等）不代表文件坏，别隔离现场
         if (mode === 'mutate') {
           throw new Error(
             `读取 ${this.file} 失败，已放弃本次写入以免覆盖数据：` +
@@ -193,36 +169,19 @@ export class JsonStore<T> {
         }
         return this.cache ?? this.fallback()
       }
-      /*
-       * 真损坏。但必须先确认「这段时间没有写入落地」再改名：
-       * 旧实现先 rename 后检查世代，会把并发刚写好的**有效新文件**改名成 .corrupt-*。
-       */
       if (gen !== this.writeGen || this.writesInFlight > 0) return this.cache ?? this.fallback()
-      /*
-       * 改名隔离的串行化：
-       * - mode === 'mutate' 已处于 this.mutateChain 内部，直接就地改名即可；
-       *   如果此时再调 isolateCorrupt() 往 this.mutateChain 尾部排队，会与当前 update() 100% 永久自死锁。
-       * - mode === 'read' 不在链里，必须排进 isolateCorrupt() 串行链并在链内复核世代，
-       *   避免并发刚落盘的有效新文件被 rename 成 .corrupt-* 搬走。
-       */
+
+      // 主文件损坏时先尝试同目录 .portix-recover 恢复，避免白白隔离并清空数据
+      const healed = await this.recoverIfAvailable(gen)
+      if (healed.handled) return healed.value
+
       let isolated = false
       if (mode === 'mutate') {
         isolated = (await this.renameCorrupt()) !== null
       } else {
         isolated = await this.isolateCorrupt(gen)
       }
-      /*
-       * 隔离成功必须给用户一个明确信号。
-       * 旧实现只把坏文件改名就静默当成空数据继续：用户看到的是「连接/分组/
-       * 设置凭空清空」，既不知道发生了什么，也不知道备份躺在哪。
-       * 提示走 errorLog（用户在「错误日志」面板能直接看到并复制现场路径）。
-       */
       if (isolated) notifyCorrupt(this.file, this.corruptBackup)
-      /*
-       * 隔离期间的 await 也可能有写入落地：磁盘上已经是有效新值，
-       * 此时把 cache 刷成 fallback() 并绑上新指纹就是**永久投毒**
-       * （之后每次 read() 都命中空值，直到文件 mtime 再变）。
-       */
       const sig = isolated ? await this.statSignature() : null
       if (!isolated || gen !== this.writeGen || this.writesInFlight > 0) {
         return this.cache ?? this.fallback()
@@ -232,11 +191,8 @@ export class JsonStore<T> {
       return this.cache
     }
 
-    /*
-     * 解析成功后才同时更新 cache 与指纹。
-     * 旧实现先写 cacheSignature 再 parse，parse 一失败就留下「新指纹 + 旧缓存」，
-     * 之后每次 read() 都命中那份错误缓存。
-     */
+    // 主文件健康时顺手清理历史残留的 .portix-recover
+    void fs.rm(recoveryPathOf(this.file), { force: true }).catch(() => undefined)
     const sig = await this.statSignature()
     if (gen !== this.writeGen || this.writesInFlight > 0) return this.cache ?? this.fallback()
     this.cache = parsed
@@ -244,11 +200,17 @@ export class JsonStore<T> {
     return parsed
   }
 
-  /**
-   * 把损坏文件改名隔离（.corrupt-<ts>），排进串行链后执行。
-   * 返回 true 表示确实由本次调用完成隔离；false 表示排队期间已有写入落地，
-   * 那个新文件是有效数据，不能动。
-   */
+  private async recoverIfAvailable(gen: number): Promise<{ handled: true; value: T } | { handled: false }> {
+    const recovered = await tryRecoverFromBackup<T>(this.file, this.options.writeOptions)
+    if (!recovered.recovered) return { handled: false }
+    if (gen !== this.writeGen || this.writesInFlight > 0) {
+      return { handled: true, value: this.cache ?? recovered.value }
+    }
+    this.cache = recovered.value
+    this.cacheSignature = await this.statSignature()
+    return { handled: true, value: recovered.value }
+  }
+
   private async isolateCorrupt(gen: number): Promise<boolean> {
     let isolated = false
     const step = this.mutateChain.then(async () => {
@@ -269,28 +231,24 @@ export class JsonStore<T> {
     return backup
   }
 
-  /** 文件指纹（mtime + size）；文件不存在返回 null */
   private async statSignature(): Promise<string | null> {
     return statFileSignature(this.file)
   }
 
-  /** 手动让缓存失效（外部已知文件被改动时调用） */
+  /** 手动让缓存失效（若有挂起防抖写入则先保持内存真相不被误清空） */
   invalidate(): void {
+    if (this.pendingDebounced !== null) return
     this.cache = null
     this.cacheSignature = null
   }
 
-  /** 读-改-写：fn 收到当前值，返回新值；返回值已持久化 */
+  /** 读-改-写并立即落盘：取消任何较旧的待防抖快照，防止旧快照反向覆盖新值 */
   async update(fn: (current: T) => T): Promise<T> {
-    /*
-     * 读-改-写整体在串行链里，且**写盘成功才出链**：
-     * 旧实现的链在 await written 之前就释放了，写盘失败时后续 update 会基于
-     * 那份「已报错、没落盘」的值继续提交，把错误一路带到磁盘。
-     */
     let next!: T
     const step = this.mutateChain.then(async () => {
       const current = await this.readForMutate()
       next = fn(current)
+      this.clearPendingDebounced()
       await this.commit(next)
     })
     this.mutateChain = step.then(
@@ -301,15 +259,12 @@ export class JsonStore<T> {
     return next
   }
 
-  /**
-   * 无条件覆盖写入。
-   *
-   * 必须和 update() 共用同一条串行链：旧实现直接写盘，一个 write(全量列表)
-   * 与一个 update(追加一项) 并发时，先后顺序由 rename 的调度决定，
-   * 慢的那次会把快的整份覆盖 —— 表现为「刚加的命令/连接又没了」。
-   */
+  /** 无条件覆盖写入并立即落盘 */
   async write(value: T): Promise<void> {
-    const step = this.mutateChain.then(() => this.commit(value))
+    const step = this.mutateChain.then(async () => {
+      this.clearPendingDebounced()
+      await this.commit(value)
+    })
     this.mutateChain = step.then(
       () => undefined,
       () => undefined
@@ -318,12 +273,107 @@ export class JsonStore<T> {
   }
 
   /**
-   * 落盘 + 缓存提交（写成功后缓存才算数，失败回滚）。
-   *
-   * 旧实现先把 cache 改成新值再去 persist：写一旦失败（磁盘满、Windows 上
-   * rename 连续 5 次被锁），既没回滚也没失效，而 cacheSignature 还是磁盘旧指纹 ——
-   * 之后每次 read() 都命中这份**从未落盘的幻影数据**，直到重启全丢。
+   * 防抖合并读-改-写：立即串行更新内存状态并合并高频磁盘写入。
+   * 保留首次排队的 deadline，连续高频触发也不会无限推迟落盘；
+   * 调用 `flush()` 或 `JsonStore.flushAll()` 会立即提交挂起快照。
    */
+  async updateDebounced(fn: (current: T) => T, delayMs?: number): Promise<T> {
+    const delay = Math.max(0, delayMs ?? this.options.debounceMs ?? 50)
+    if (delay === 0) return this.update(fn)
+    let next!: T
+    const step = this.mutateChain.then(async () => {
+      const current = await this.readForMutate()
+      next = fn(current)
+      this.queueDebounced(next, delay)
+    })
+    this.mutateChain = step.then(
+      () => undefined,
+      () => undefined
+    )
+    await step
+    return next
+  }
+
+  /** 防抖合并覆盖写入 */
+  async writeDebounced(value: T, delayMs?: number): Promise<void> {
+    const delay = Math.max(0, delayMs ?? this.options.debounceMs ?? 50)
+    if (delay === 0) {
+      await this.write(value)
+      return
+    }
+    const step = this.mutateChain.then(() => {
+      this.queueDebounced(value, delay)
+    })
+    this.mutateChain = step.then(
+      () => undefined,
+      () => undefined
+    )
+    await step
+  }
+
+  /** 立即排空当前实例挂起的防抖快照并等待写盘完成 */
+  async flush(): Promise<void> {
+    const step = this.mutateChain.then(async () => {
+      const pending = this.pendingDebounced
+      if (!pending) return
+      this.clearPendingDebounced()
+      await this.commitPending(pending)
+    })
+    this.mutateChain = step.then(
+      () => undefined,
+      () => undefined
+    )
+    await step
+  }
+
+  private queueDebounced(next: T, delayMs: number): void {
+    const now = Date.now()
+    const existing = this.pendingDebounced
+    const prevCache = existing ? existing.prevCache : this.cache
+    const prevSignature = existing ? existing.prevSignature : this.cacheSignature
+    const deadline = existing ? existing.deadline : now + delayMs
+    this.writeGen += 1
+    this.cache = next
+    this.pendingDebounced = {
+      value: next,
+      gen: this.writeGen,
+      prevCache,
+      prevSignature,
+      deadline
+    }
+    if (!this.pendingTimer) {
+      const wait = Math.max(0, deadline - now)
+      this.pendingTimer = setTimeout(() => {
+        this.pendingTimer = null
+        void this.flush().catch(() => undefined)
+      }, wait)
+      this.pendingTimer.unref?.()
+    }
+  }
+
+  private clearPendingDebounced(): void {
+    if (this.pendingTimer) {
+      clearTimeout(this.pendingTimer)
+      this.pendingTimer = null
+    }
+    this.pendingDebounced = null
+  }
+
+  private async commitPending(pending: PendingDebounced<T>): Promise<void> {
+    this.writesInFlight += 1
+    try {
+      await this.writeOnce(pending.value)
+    } catch (err) {
+      if (pending.gen === this.writeGen) {
+        this.cache = pending.prevCache
+        this.cacheSignature = pending.prevSignature
+      }
+      throw err
+    } finally {
+      this.writesInFlight -= 1
+    }
+  }
+
   private async commit(next: T): Promise<void> {
     const prevCache = this.cache
     const prevSignature = this.cacheSignature
@@ -334,7 +384,6 @@ export class JsonStore<T> {
     try {
       await this.writeOnce(next)
     } catch (err) {
-      // 期间若又有新的提交，就别回滚（那次的 prev 已经不是这份数据了）
       if (gen === this.writeGen) {
         this.cache = prevCache
         this.cacheSignature = prevSignature
@@ -346,11 +395,7 @@ export class JsonStore<T> {
   }
 
   private async writeOnce(value: T): Promise<void> {
-    await atomicWriteJson(this.file, value)
-    /*
-     * 写完刷新指纹，避免下一次外部 read() 因为 mtime 变了而多余地重读。
-     * 必须在 rename 之后取：mtime 是 rename 落地才更新的。
-     */
+    await atomicWriteJson(this.file, value, this.options.writeOptions)
     this.cacheSignature = await this.statSignature()
   }
 }

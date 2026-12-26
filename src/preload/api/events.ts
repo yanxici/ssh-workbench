@@ -11,6 +11,7 @@ import type {
   SessionDataEvent,
   SessionStatusEvent,
   SftpModeEvent,
+  StoreNoticeEvent,
   TftpLogEvent,
   TransferProgressEvent,
   TrzszTransferState,
@@ -76,6 +77,9 @@ export const eventsApi = {
   sftpMode: (cb: (e: SftpModeEvent) => void): (() => void) => subscribe(IPC.EVT_SFTP_MODE, cb),
   /** 主进程请求关闭窗口前的未保存检查事件 */
   winCloseRequest: (cb: (e: WinCloseRequestEvent) => void): (() => void) =>
-    subscribe(IPC.EVT_WIN_CLOSE_REQUEST, cb)
+    subscribe(IPC.EVT_WIN_CLOSE_REQUEST, cb),
+  /** 存储降级写盘或从 .portix-recover 自动恢复的非阻塞提示 */
+  storeNotice: (cb: (e: StoreNoticeEvent) => void): (() => void) =>
+    subscribe(IPC.EVT_STORE_NOTICE, cb)
 }
 
