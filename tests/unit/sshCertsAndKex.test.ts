@@ -28,6 +28,18 @@ import {
 import { encodeSshString } from '../../src/main/ssh/connectConfig/opensshCert'
 import { sshPoolKey, type SshHop } from '../../src/main/ssh/connectionPool'
 
+/** 规避 ssh2 1.17.0 generateKeyPairSync('ed25519') 约 1/128 概率产出畸形 OpenSSH 私钥的上游抖动 */
+function genEd25519(): { private: string; parsed: ParsedKey } {
+  for (let i = 0; i < 16; i += 1) {
+    const pair = utils.generateKeyPairSync('ed25519')
+    const parsed = utils.parseKey(pair.private)
+    if (!(parsed instanceof Error) && !Array.isArray(parsed)) {
+      return { private: pair.private, parsed }
+    }
+  }
+  throw new Error('failed to generate valid ed25519 test key')
+}
+
 function writeU32(val: number): Buffer {
   const b = Buffer.allocUnsafe(4)
   b.writeUInt32BE(val, 0)
@@ -110,14 +122,14 @@ afterEach(async () => {
 describe('OpenSSH 旁车证书匹配与回退', () => {
   it('匹配的 <key>-cert.pub 通过校验并按「证书优先 → 原私钥回退」执行认证', async () => {
     const dir = await makeTempDir()
-    const caPair = utils.generateKeyPairSync('ed25519')
-    const userPair = utils.generateKeyPairSync('ed25519')
-    const caParsed = utils.parseKey(caPair.private) as ParsedKey
-    const userParsed = utils.parseKey(userPair.private) as ParsedKey
+    const caKey = genEd25519()
+    const userKey = genEd25519()
+    const caParsed = caKey.parsed
+    const userParsed = userKey.parsed
     const now = 1_700_000_000n
 
     const keyPath = join(dir, 'id_ed25519')
-    await fs.writeFile(keyPath, userPair.private, 'utf8')
+    await fs.writeFile(keyPath, userKey.private, 'utf8')
     const { text } = buildSignedEd25519Cert({
       subjectPubKey: userParsed,
       caKey: caParsed,
@@ -128,14 +140,14 @@ describe('OpenSSH 旁车证书匹配与回退', () => {
     })
     await fs.writeFile(`${keyPath}-cert.pub`, text, 'utf8')
 
-    const matched = await loadMatchingSidecarCert(keyPath, Buffer.from(userPair.private), undefined, now)
+    const matched = await loadMatchingSidecarCert(keyPath, Buffer.from(userKey.private), undefined, now)
     expect(matched).not.toBeNull()
     expect(matched?.cert.certTypeName).toBe('ssh-ed25519-cert-v01@openssh.com')
 
     // 真实回环 ssh2 Server 仅认原始公钥：客户端应先探证书再自动回退原始私钥登录成功
-    const hostPair = utils.generateKeyPairSync('ed25519')
+    const hostKey = genEd25519()
     const algosSeen: string[] = []
-    const server = new Server({ hostKeys: [hostPair.private] }, (client) => {
+    const server = new Server({ hostKeys: [hostKey.private] }, (client) => {
       client.on('authentication', (ctx) => {
         if (ctx.method === 'publickey') {
           algosSeen.push(ctx.key.algo)
@@ -173,11 +185,11 @@ describe('OpenSSH 旁车证书匹配与回退', () => {
 
   it('反例：公钥不匹配、已过期、签名篡改或 host 类型的旁车证书全部被拒并退回原私钥', async () => {
     const dir = await makeTempDir()
-    const caParsed = utils.parseKey(utils.generateKeyPairSync('ed25519').private) as ParsedKey
-    const userPair = utils.generateKeyPairSync('ed25519')
-    const otherPair = utils.generateKeyPairSync('ed25519')
-    const userParsed = utils.parseKey(userPair.private) as ParsedKey
-    const otherParsed = utils.parseKey(otherPair.private) as ParsedKey
+    const caParsed = genEd25519().parsed
+    const userPair = genEd25519()
+    const otherPair = genEd25519()
+    const userParsed = userPair.parsed
+    const otherParsed = otherPair.parsed
     const now = 1_700_000_000n
 
     const keyPath = join(dir, 'id_ed25519')
@@ -233,9 +245,9 @@ describe('OpenSSH 旁车证书匹配与回退', () => {
 describe('OpenSSH known_hosts @cert-authority / @revoked 主机校验', () => {
   it('支持 @cert-authority 校验、通配/否定/HashedName 与严格 @revoked 拒绝', async () => {
     const dir = await makeTempDir()
-    const caParsed = utils.parseKey(utils.generateKeyPairSync('ed25519').private) as ParsedKey
-    const otherCa = utils.parseKey(utils.generateKeyPairSync('ed25519').private) as ParsedKey
-    const hostParsed = utils.parseKey(utils.generateKeyPairSync('ed25519').private) as ParsedKey
+    const caParsed = genEd25519().parsed
+    const otherCa = genEd25519().parsed
+    const hostParsed = genEd25519().parsed
     const caLinePub = `ssh-ed25519 ${caParsed.getPublicSSH().toString('base64')}`
     const hostLinePub = `ssh-ed25519 ${hostParsed.getPublicSSH().toString('base64')}`
     const now = 1_700_000_000n

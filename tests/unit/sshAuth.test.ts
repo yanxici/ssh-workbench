@@ -21,7 +21,14 @@ import {
 import { sshPoolKey, type SshHop } from '../../src/main/ssh/connectionPool'
 
 const TEST_SETTINGS = { strictHostKey: false } as AppSettings
-const HOST_KEY = utils.generateKeyPairSync('ed25519').private
+function generateValidEd25519Private(): string {
+  for (let i = 0; i < 16; i += 1) {
+    const pair = utils.generateKeyPairSync('ed25519')
+    if (!(utils.parseKey(pair.private) instanceof Error)) return pair.private
+  }
+  throw new Error('failed to generate valid ed25519 key')
+}
+const HOST_KEY = generateValidEd25519Private()
 
 async function startAuthServer(opts: {
   acceptNone?: boolean
