@@ -21,6 +21,10 @@ import { withMinVisible } from '@/lib/progress'
 import { ProgressBar } from '@/components/ui'
 import { useOverlayEscape } from '@/lib/overlayKeys'
 import { useI18n, type I18nKey } from '@/i18n'
+import {
+  UpdateInstallConfirmModal,
+  UpdateUnsignedNotice
+} from '@/components/settings/UpdateInstallConfirmModal'
 
 /**
  * 标题栏右侧的更新入口。
@@ -79,6 +83,7 @@ export function UpdateBadge(): React.JSX.Element | null {
   const btnRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
+  const [confirmInstallOpen, setConfirmInstallOpen] = useState(false)
 
   /* 面板用 fixed 定位：标题栏祖先带 overflow-hidden，absolute 会被裁掉 */
   useLayoutEffect(() => {
@@ -218,6 +223,12 @@ export function UpdateBadge(): React.JSX.Element | null {
             </div>
           )}
 
+          {status.phase === 'downloaded' && (
+            <div className="border-b border-edge-soft px-3 py-2">
+              <UpdateUnsignedNotice className="flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-2xs leading-relaxed text-warning" />
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 px-3 py-2">
             {status.phase === 'available' && (
               <>
@@ -250,7 +261,10 @@ export function UpdateBadge(): React.JSX.Element | null {
                 <button
                   type="button"
                   className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-sm bg-brand px-2 text-2xs font-medium text-on-brand transition-opacity duration-fast hover:opacity-90"
-                  onClick={() => void install()}
+                  onClick={() => {
+                    setPanelOpen(false)
+                    setConfirmInstallOpen(true)
+                  }}
                 >
                   <RotateCcw size={12} className="shrink-0" />
                   <span className="truncate">{t('common.update.installNow')}</span>
@@ -298,6 +312,16 @@ export function UpdateBadge(): React.JSX.Element | null {
           </div>
         </div>
       )}
+
+      <UpdateInstallConfirmModal
+        open={confirmInstallOpen}
+        version={status.latestVersion}
+        onCancel={() => setConfirmInstallOpen(false)}
+        onConfirm={() => {
+          setConfirmInstallOpen(false)
+          void install()
+        }}
+      />
     </>
   )
 }

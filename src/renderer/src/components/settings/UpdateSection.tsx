@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { withMinVisible } from '@/lib/progress'
 import { isImeComposing } from '@/lib/ime'
 import { useI18n, type I18nKey } from '@/i18n'
+import { UpdateInstallConfirmModal, UpdateUnsignedNotice } from './UpdateInstallConfirmModal'
 
 /**
  * 设置 → 软件更新。
@@ -30,6 +31,7 @@ export function UpdateSection(): React.JSX.Element {
 
   const [proxyDraft, setProxyDraft] = useState<string | null>(null)
   const [mirrorDraft, setMirrorDraft] = useState<string | null>(null)
+  const [confirmInstallOpen, setConfirmInstallOpen] = useState(false)
   const prefs: UpdatePrefs = settings.update ?? {}
 
   const setPrefs = (patch: Partial<UpdatePrefs>): void => {
@@ -98,6 +100,7 @@ export function UpdateSection(): React.JSX.Element {
                 {status.releaseNotes}
               </div>
             )}
+            {phase === 'downloaded' && <UpdateUnsignedNotice />}
           </div>
         </div>
 
@@ -112,7 +115,10 @@ export function UpdateSection(): React.JSX.Element {
             </button>
           )}
           {phase === 'downloaded' && (
-            <button className="btn h-6 gap-1 px-2 text-2xs" onClick={() => void install()}>
+            <button
+              className="btn h-6 gap-1 px-2 text-2xs"
+              onClick={() => setConfirmInstallOpen(true)}
+            >
               <RotateCw size={11} />
               {t('update.restartInstall')}
             </button>
@@ -236,6 +242,16 @@ export function UpdateSection(): React.JSX.Element {
         {status?.latestVersion ? t('update.meta.latest', { version: status.latestVersion }) : ''}
         {status?.sourceLabel ? t('update.meta.source', { source: status.sourceLabel }) : ''}
       </div>
+
+      <UpdateInstallConfirmModal
+        open={confirmInstallOpen}
+        version={status?.latestVersion}
+        onCancel={() => setConfirmInstallOpen(false)}
+        onConfirm={() => {
+          setConfirmInstallOpen(false)
+          void install()
+        }}
+      />
     </div>
   )
 }

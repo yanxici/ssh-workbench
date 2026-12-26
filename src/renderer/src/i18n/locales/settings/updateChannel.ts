@@ -39,7 +39,14 @@ export const zhSettingsUpdateChannel = {
   'update.status.downloading': '正在下载 v{version}…',
   'update.status.downloaded': 'v{version} 已下载，重启即可完成更新',
   'update.status.error': '检查更新失败',
-  'update.status.latest': '已是最新版本 v{version}'
+  'update.status.latest': '已是最新版本 v{version}',
+  'update.unsignedWarning':
+    '注意：当前发行包未进行代码签名。同源校验仅保障下载完整性，无法防分发源失陷；请确认来源可信后再运行安装。',
+  'update.installConfirm.title': '确认重启并安装更新',
+  'update.installConfirm.body':
+    '即将退出 Portix 并启动 v{version} 安装程序。请先保存正在编辑的远端文件并确认活跃终端任务可中断。',
+  'update.installConfirm.proceed': '确认重启并安装',
+  'update.installConfirm.cancel': '暂不安装'
 } as const
 
 export const enSettingsUpdateChannel: Record<keyof typeof zhSettingsUpdateChannel, string> = {
@@ -80,5 +87,12 @@ export const enSettingsUpdateChannel: Record<keyof typeof zhSettingsUpdateChanne
   'update.status.downloading': 'Downloading v{version}…',
   'update.status.downloaded': 'v{version} downloaded — restart to install',
   'update.status.error': 'Update check failed',
-  'update.status.latest': 'Up to date (v{version})'
+  'update.status.latest': 'Up to date (v{version})',
+  'update.unsignedWarning':
+    'Note: This release is not code-signed. Same-origin verification checks download integrity only and cannot protect against a compromised distribution source; verify the source before installing.',
+  'update.installConfirm.title': 'Restart & install update',
+  'update.installConfirm.body':
+    'Portix will quit and launch the v{version} installer. Save any open edits and ensure active terminal sessions can be closed.',
+  'update.installConfirm.proceed': 'Restart & install',
+  'update.installConfirm.cancel': 'Cancel'
 }
