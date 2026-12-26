@@ -1,20 +1,26 @@
 import { promises as fs } from 'node:fs'
+import { basename } from 'node:path'
 import {
   atomicWriteJson,
+  commitRecoveryBackup,
   dataDir,
   notifyCorrupt,
+  notifyStoreWriteError,
   observeTmpName,
   onStoreCorrupt,
   onStoreNotice,
+  onStoreWriteError,
+  readRecoveryBackup,
   recoveryPathOf,
   renameCorruptFile,
   resetStoreNoticeDedupForTests,
   statFileSignature,
-  tryRecoverFromBackup,
   type AtomicWriteOptions,
   type StoreCorruptNotifier,
   type StoreNoticeNotifier,
-  type StoreNoticePayload
+  type StoreNoticePayload,
+  type StoreWriteErrorNotifier,
+  type StoreWriteErrorPayload
 } from './jsonStoreHelpers'
 
 export {
@@ -22,12 +28,15 @@ export {
   observeTmpName,
   onStoreCorrupt,
   onStoreNotice,
+  onStoreWriteError,
   recoveryPathOf,
   resetStoreNoticeDedupForTests,
   type AtomicWriteOptions,
   type StoreCorruptNotifier,
   type StoreNoticeNotifier,
-  type StoreNoticePayload
+  type StoreNoticePayload,
+  type StoreWriteErrorNotifier,
+  type StoreWriteErrorPayload
 }
 
 export interface JsonStoreOptions {
@@ -59,7 +68,6 @@ export class JsonStore<T> {
   private writeGen = 0
   private writesInFlight = 0
   private mutateChain: Promise<void> = Promise.resolve()
-  private corruptBackup = ''
   private pendingDebounced: PendingDebounced<T> | null = null
   private pendingTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -137,13 +145,10 @@ export class JsonStore<T> {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code === 'ENOENT') {
-        const healed = await this.recoverIfAvailable(gen)
-        if (healed.handled) return healed.value
-        const sig = await this.statSignature()
-        if (gen !== this.writeGen || this.writesInFlight > 0) return this.cache ?? this.fallback()
-        this.cacheSignature = sig
-        this.cache = this.fallback()
-        return this.cache
+        if (gen !== this.writeGen || this.writesInFlight > 0 || this.pendingDebounced !== null) {
+          return this.cache ?? this.fallback()
+        }
+        return this.handleMissingOrCorrupt(mode, 'missing', gen)
       }
       if (mode === 'mutate') {
         throw new Error(
@@ -154,7 +159,9 @@ export class JsonStore<T> {
       return this.cache ?? this.fallback()
     }
 
-    if (gen !== this.writeGen || this.writesInFlight > 0) return this.cache ?? this.fallback()
+    if (gen !== this.writeGen || this.writesInFlight > 0 || this.pendingDebounced !== null) {
+      return this.cache ?? this.fallback()
+    }
 
     let parsed: T
     try {
@@ -169,66 +176,126 @@ export class JsonStore<T> {
         }
         return this.cache ?? this.fallback()
       }
-      if (gen !== this.writeGen || this.writesInFlight > 0) return this.cache ?? this.fallback()
-
-      // 主文件损坏时先尝试同目录 .portix-recover 恢复，避免白白隔离并清空数据
-      const healed = await this.recoverIfAvailable(gen)
-      if (healed.handled) return healed.value
-
-      let isolated = false
-      if (mode === 'mutate') {
-        isolated = (await this.renameCorrupt()) !== null
-      } else {
-        isolated = await this.isolateCorrupt(gen)
-      }
-      if (isolated) notifyCorrupt(this.file, this.corruptBackup)
-      const sig = isolated ? await this.statSignature() : null
-      if (!isolated || gen !== this.writeGen || this.writesInFlight > 0) {
+      if (gen !== this.writeGen || this.writesInFlight > 0 || this.pendingDebounced !== null) {
         return this.cache ?? this.fallback()
       }
-      this.cacheSignature = sig
-      this.cache = this.fallback()
-      return this.cache
+      return this.handleMissingOrCorrupt(mode, 'corrupt', gen)
     }
 
-    // 主文件健康时顺手清理历史残留的 .portix-recover
-    void fs.rm(recoveryPathOf(this.file), { force: true }).catch(() => undefined)
+    // 主文件健康时仅在 mutateChain 串行且无在途写盘/防抖时清理残留 .portix-recover，
+    // 避免并发读取删除 Windows DLP 降级直写正在使用的恢复备份。
+    await this.cleanupStaleRecovery(mode, gen)
     const sig = await this.statSignature()
-    if (gen !== this.writeGen || this.writesInFlight > 0) return this.cache ?? this.fallback()
+    if (gen !== this.writeGen || this.writesInFlight > 0 || this.pendingDebounced !== null) {
+      return this.cache ?? this.fallback()
+    }
     this.cache = parsed
     this.cacheSignature = sig
     return parsed
   }
 
-  private async recoverIfAvailable(gen: number): Promise<{ handled: true; value: T } | { handled: false }> {
-    const recovered = await tryRecoverFromBackup<T>(this.file, this.options.writeOptions)
-    if (!recovered.recovered) return { handled: false }
-    if (gen !== this.writeGen || this.writesInFlight > 0) {
-      return { handled: true, value: this.cache ?? recovered.value }
-    }
-    this.cache = recovered.value
-    this.cacheSignature = await this.statSignature()
-    return { handled: true, value: recovered.value }
-  }
-
-  private async isolateCorrupt(gen: number): Promise<boolean> {
-    let isolated = false
-    const step = this.mutateChain.then(async () => {
-      if (gen !== this.writeGen || this.writesInFlight > 0) return
-      isolated = (await this.renameCorrupt()) !== null
-    })
+  private enqueue<R>(fn: () => Promise<R> | R): Promise<R> {
+    const step = this.mutateChain.then(fn)
     this.mutateChain = step.then(
       () => undefined,
       () => undefined
     )
-    await step
-    return isolated
+    return step
+  }
+
+  private async cleanupStaleRecovery(mode: 'read' | 'mutate', gen: number): Promise<void> {
+    const run = async (): Promise<void> => {
+      if (gen !== this.writeGen || this.writesInFlight > 0 || this.pendingDebounced !== null) return
+      await fs.rm(recoveryPathOf(this.file), { force: true }).catch(() => undefined)
+    }
+    if (mode === 'mutate') {
+      await run()
+      return
+    }
+    await this.enqueue(run)
+  }
+
+  private handleMissingOrCorrupt(
+    mode: 'read' | 'mutate',
+    kind: 'missing' | 'corrupt',
+    gen: number
+  ): Promise<T> {
+    if (mode === 'mutate') {
+      return this.handleMissingOrCorruptLocked(kind, gen)
+    }
+    return this.enqueue(() => this.handleMissingOrCorruptLocked(kind, gen))
+  }
+
+  private async handleMissingOrCorruptLocked(
+    kind: 'missing' | 'corrupt',
+    gen: number
+  ): Promise<T> {
+    if (gen !== this.writeGen || this.writesInFlight > 0 || this.pendingDebounced !== null) {
+      return this.cache ?? this.fallback()
+    }
+
+    // 串行锁内重读主文件：若已被其他恢复或写入修复，直接更新缓存并返回，避免误隔离或覆盖。
+    let diskState: 'missing' | 'corrupt' | 'other-error' = kind
+    try {
+      const freshRaw = await fs.readFile(this.file, 'utf-8')
+      const freshParsed = JSON.parse(freshRaw.replace(/^\uFEFF/, '')) as T
+      this.cache = freshParsed
+      this.cacheSignature = await this.statSignature()
+      return freshParsed
+    } catch (err) {
+      if (err instanceof SyntaxError) {
+        diskState = 'corrupt'
+      } else if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        diskState = 'missing'
+      } else {
+        diskState = 'other-error'
+      }
+    }
+
+    if (diskState === 'other-error') return this.cache ?? this.fallback()
+
+    const healed = await this.recoverLocked()
+    if (healed.handled) return healed.value
+
+    if (diskState === 'corrupt') {
+      const backup = await this.renameCorrupt()
+      if (backup !== null) {
+        notifyCorrupt(this.file, backup)
+        this.writeGen += 1
+        this.cacheSignature = await this.statSignature()
+        this.cache = this.fallback()
+        return this.cache
+      }
+      return this.cache ?? this.fallback()
+    }
+
+    this.cacheSignature = await this.statSignature()
+    this.cache = this.fallback()
+    return this.cache
+  }
+
+  private async recoverLocked(): Promise<{ handled: true; value: T } | { handled: false }> {
+    const found = await readRecoveryBackup<T>(this.file)
+    if (!found.found) return { handled: false }
+    this.writeGen += 1
+    this.cache = found.value
+    this.writesInFlight += 1
+    try {
+      const persisted = await commitRecoveryBackup(
+        this.file,
+        found.value,
+        found.backup,
+        this.options.writeOptions
+      )
+      this.cacheSignature = persisted ? await this.statSignature() : null
+    } finally {
+      this.writesInFlight -= 1
+    }
+    return { handled: true, value: found.value }
   }
 
   private async renameCorrupt(): Promise<string | null> {
-    const backup = await renameCorruptFile(this.file)
-    if (backup !== null) this.corruptBackup = backup
-    return backup
+    return renameCorruptFile(this.file)
   }
 
   private async statSignature(): Promise<string | null> {
@@ -244,32 +311,21 @@ export class JsonStore<T> {
 
   /** 读-改-写并立即落盘：取消任何较旧的待防抖快照，防止旧快照反向覆盖新值 */
   async update(fn: (current: T) => T): Promise<T> {
-    let next!: T
-    const step = this.mutateChain.then(async () => {
+    return this.enqueue(async () => {
       const current = await this.readForMutate()
-      next = fn(current)
+      const next = fn(current)
       this.clearPendingDebounced()
       await this.commit(next)
+      return next
     })
-    this.mutateChain = step.then(
-      () => undefined,
-      () => undefined
-    )
-    await step
-    return next
   }
 
   /** 无条件覆盖写入并立即落盘 */
   async write(value: T): Promise<void> {
-    const step = this.mutateChain.then(async () => {
+    await this.enqueue(async () => {
       this.clearPendingDebounced()
       await this.commit(value)
     })
-    this.mutateChain = step.then(
-      () => undefined,
-      () => undefined
-    )
-    await step
   }
 
   /**
@@ -280,18 +336,12 @@ export class JsonStore<T> {
   async updateDebounced(fn: (current: T) => T, delayMs?: number): Promise<T> {
     const delay = Math.max(0, delayMs ?? this.options.debounceMs ?? 50)
     if (delay === 0) return this.update(fn)
-    let next!: T
-    const step = this.mutateChain.then(async () => {
+    return this.enqueue(async () => {
       const current = await this.readForMutate()
-      next = fn(current)
+      const next = fn(current)
       this.queueDebounced(next, delay)
+      return next
     })
-    this.mutateChain = step.then(
-      () => undefined,
-      () => undefined
-    )
-    await step
-    return next
   }
 
   /** 防抖合并覆盖写入 */
@@ -301,29 +351,19 @@ export class JsonStore<T> {
       await this.write(value)
       return
     }
-    const step = this.mutateChain.then(() => {
+    await this.enqueue(() => {
       this.queueDebounced(value, delay)
     })
-    this.mutateChain = step.then(
-      () => undefined,
-      () => undefined
-    )
-    await step
   }
 
   /** 立即排空当前实例挂起的防抖快照并等待写盘完成 */
   async flush(): Promise<void> {
-    const step = this.mutateChain.then(async () => {
+    await this.enqueue(async () => {
       const pending = this.pendingDebounced
       if (!pending) return
       this.clearPendingDebounced()
       await this.commitPending(pending)
     })
-    this.mutateChain = step.then(
-      () => undefined,
-      () => undefined
-    )
-    await step
   }
 
   private queueDebounced(next: T, delayMs: number): void {
@@ -345,7 +385,17 @@ export class JsonStore<T> {
       const wait = Math.max(0, deadline - now)
       this.pendingTimer = setTimeout(() => {
         this.pendingTimer = null
-        void this.flush().catch(() => undefined)
+        void this.flush().catch((err) => {
+          const message = err instanceof Error ? err.message : String(err)
+          const code = (err as NodeJS.ErrnoException | undefined)?.code
+          console.error(`[jsonStore] debounced flush failed (${this.file}):`, err)
+          notifyStoreWriteError({
+            file: this.file,
+            fileName: basename(this.file),
+            error: message,
+            code
+          })
+        })
       }, wait)
       this.pendingTimer.unref?.()
     }

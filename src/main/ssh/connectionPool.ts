@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { Client, ConnectConfig, KeyboardInteractiveAuthMethod } from 'ssh2'
 import type { AuthType, ProxyConfig } from '@shared/types'
-import { connectClient, connectWithOptionalProxy, forwardThrough } from './connectConfig'
+import {
+  connectClient,
+  connectWithOptionalProxy,
+  consumeCaTrustedHostVerifier,
+  forwardThrough
+} from './connectConfig'
 import { agentCacheKey } from './connectConfig/agent'
 
 export const DEFAULT_MAX_CHANNELS_PER_CONN = 8
@@ -91,21 +96,38 @@ function preparePassword(config: ConnectConfig, username: string): Buffer | unde
   return password
 }
 
-async function dial(hop: SshHop, upstream?: Client): Promise<Client> {
-  // keyboard-interactive 闭包会保留传入的对象，握手后清掉专用副本。
-  const config = { ...hop.config }
+function cloneAuthHandler(authHandler: ConnectConfig['authHandler']): ConnectConfig['authHandler'] {
+  if (!Array.isArray(authHandler)) return authHandler
+  return authHandler.map((method) =>
+    typeof method === 'object' && method !== null ? { ...method } : method
+  ) as ConnectConfig['authHandler']
+}
+
+async function dial(
+  hop: SshHop,
+  upstream?: Client
+): Promise<Client | { client: Client; acceptOnce?: boolean }> {
+  // 深拷贝 authHandler 中的方法对象，避免 finally 里的 clearCredentials 破坏重试或下次 acquire 的 hop.config。
+  const config: ConnectConfig = {
+    ...hop.config,
+    ...(hop.config.authHandler !== undefined
+      ? { authHandler: cloneAuthHandler(hop.config.authHandler) }
+      : {})
+  }
   const password = preparePassword(config, hop.username)
   try {
-    if (upstream) {
-      const stream = await forwardThrough(upstream, hop.host, hop.port)
-      return await connectClient(config, stream)
+    const client = upstream
+      ? await connectClient(config, await forwardThrough(upstream, hop.host, hop.port))
+      : await connectWithOptionalProxy(config, {
+          host: hop.host,
+          port: hop.port,
+          proxy: hop.proxy,
+          proxyPassword: hop.proxyPassword
+        })
+    if (consumeCaTrustedHostVerifier(hop.config.hostVerifier)) {
+      return { client, acceptOnce: true }
     }
-    return await connectWithOptionalProxy(config, {
-      host: hop.host,
-      port: hop.port,
-      proxy: hop.proxy,
-      proxyPassword: hop.proxyPassword
-    })
+    return client
   } finally {
     password?.fill(0)
     clearCredentials(config)
@@ -288,7 +310,9 @@ export class SshConnectionPool {
     let prefix: string | undefined
     let bypass = !!options.forceFresh
     const keys = chain.map((hop, index) => {
+      // ssh2 对启用 agentForward 的连接会置 _agentFwdEnabled 并在复用通道上跳过转发请求，故绕过连接池。
       bypass ||= !!hop.acceptOnce || !hop.strictHostKey ||
+        !!hop.forwardAgent || hop.config.agentForward === true ||
         (index === chain.length - 1 && !!options.acceptOnce)
       prefix = bypass ? undefined : sshPoolKey(hop, prefix)
       return prefix

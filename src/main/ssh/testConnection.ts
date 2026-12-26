@@ -64,13 +64,20 @@ export async function testConnection(input: TestConnectionInput): Promise<TestCo
     return { ok: true, durationMs: Date.now() - started, banner, fingerprint }
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err)
-    const friendly = /host key|verif|Host denied/i.test(raw)
-      ? `主机指纹校验未通过：${fingerprint ?? ''}。若设备已重装或固件升级，可直接点「更新主机指纹」`
-      : humanizeConnectError(raw)
-    // 指纹冲突：把「记录中 / 设备当前」都带回去，让编辑器能直接给「更新指纹」按钮
-    const mismatch = /host key|verif|Host denied/i.test(raw)
-      ? takeHostKeyMismatch(input.host, input.port)
-      : null
+    const isHostKeyErr = /host key|verif|Host denied/i.test(raw)
+    // 指纹冲突/吊销/证书无效：仅普通指纹变更才暴露 hostKeyMismatch 给编辑器提供「更新指纹」入口
+    const mismatch = isHostKeyErr ? takeHostKeyMismatch(input.host, input.port) : null
+    const reason = mismatch?.reason ?? 'mismatch'
+    let friendly: string
+    if (isHostKeyErr && mismatch && reason === 'revoked') {
+      friendly = `主机密钥已被吊销（${mismatch.actual}）：${mismatch.detail ?? '命中 OpenSSH known_hosts 中的 @revoked 规则'}。此密钥禁止信任或更新指纹，请联系管理员核查。`
+    } else if (isHostKeyErr && mismatch && reason === 'cert-invalid') {
+      friendly = `主机证书校验失败（${mismatch.actual}）：${mismatch.detail ?? '服务端主机证书无效或已过期'}。请检查服务端主机证书与 ~/.ssh/known_hosts 配置。`
+    } else if (isHostKeyErr) {
+      friendly = `主机指纹校验未通过：${fingerprint ?? ''}。若设备已重装或固件升级，可直接点「更新主机指纹」`
+    } else {
+      friendly = humanizeConnectError(raw)
+    }
     const result: TestConnectionResult = {
       ok: false,
       error: friendly,
@@ -78,7 +85,7 @@ export async function testConnection(input: TestConnectionInput): Promise<TestCo
       banner,
       fingerprint
     }
-    if (mismatch) {
+    if (mismatch && reason === 'mismatch') {
       result.hostKeyMismatch = {
         known: mismatch.known,
         actual: mismatch.actual

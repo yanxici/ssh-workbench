@@ -114,6 +114,30 @@ describe('RFC 7440', () => {
     expect(transfer.readCalls).toBe(reads)
   })
 
+  it('prevents dup-ACK window amplification storms and enforces MAX_RETRIES across fast retransmits', async () => {
+    const { confirm, hooks, transfer } = session(80, 4)
+    await confirm(0)
+    await confirm(1)
+    const beforeDup = transfer.sendCalls
+
+    // 同一停滞 ackedBlock 收到 12 个重复 ACK：最多触发 1 次快速重传（而非 4 次放大风暴）
+    for (let i = 0; i < 12; i += 1) await confirm(1)
+    expect(transfer.sendCalls).toBe(beforeDup + 4)
+    expect(transfer.retries).toBe(1)
+
+    // 停滞对端反复在超时前后刷 dup ACK：快速重传计入 retries，超过 MAX_RETRIES 必终止而非活锁
+    for (let round = 0; round < MAX_RETRIES + 2; round += 1) {
+      if (transfer.closed) break
+      await vi.advanceTimersByTimeAsync(RETRY_TIMEOUT_MS)
+      if (transfer.closed) break
+      await confirm(1)
+      await confirm(1)
+      await confirm(1)
+    }
+    expect(hooks.closeTransfer).toHaveBeenCalledWith('超时')
+    expect(transfer.closed).toBe(true)
+  })
+
   it('retries only outstanding packets and stops at the retry limit', async () => {
     const { confirm, blocks, hooks, transfer } = session(32)
     await confirm(0)

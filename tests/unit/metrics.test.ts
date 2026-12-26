@@ -3,7 +3,12 @@ import type { Client } from 'ssh2'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MetricsSampler } from '../../src/main/ssh/metrics'
 import { sessionManager } from '../../src/main/ssh/sessionManager'
-import { METRICS_SAMPLE_COMMAND, parseSample, splitMetricsFrames } from '../../src/main/util/parseProcSample'
+import {
+  METRICS_SAMPLE_COMMAND,
+  METRICS_STREAM_COMMAND,
+  parseSample,
+  splitMetricsFrames
+} from '../../src/main/util/parseProcSample'
 
 vi.mock('../../src/main/ssh/sessionManager', () => ({
   sessionManager: { getClient: vi.fn(), statusOf: vi.fn(), kindOf: () => 'ssh' }
@@ -133,6 +138,37 @@ describe('parseProcSample', () => {
     expect(lvm.metrics.diskTotalGb).toBe(19.5)
     expect(lvm.metrics.diskUsedGb).toBe(9.8)
   })
+
+  it('METRICS_STREAM_COMMAND 对小数周期取整兼容 BusyBox sleep', () => {
+    expect(METRICS_STREAM_COMMAND(2.7)).toContain('sleep 3')
+    expect(METRICS_STREAM_COMMAND(1.2)).toContain('sleep 1')
+    expect(METRICS_STREAM_COMMAND(0.3)).toContain('sleep 1')
+    expect(METRICS_STREAM_COMMAND(61.9)).toContain('sleep 60')
+    expect(METRICS_STREAM_COMMAND(Number.NaN)).toContain('sleep 3')
+  })
+
+  it('首帧缺少 /proc/stat 时仍建立网络/内存基线，且后续恢复 /proc/stat 时不与 0 做伪差分', () => {
+    const noCpu1 = FRAME1.replace(/^cpu .*$/m, '')
+    const noCpu2 = FRAME2.replace(/^cpu .*$/m, '')
+    const f1 = parseSample(noCpu1, null, T0)
+    expect(f1.snapshot).not.toBeNull()
+    expect(f1.snapshot?.cpuSeen).toBe(false)
+    expect(f1.metrics.memPercent).toBe(25)
+    expect(f1.metrics.cpuPercent).toBeUndefined()
+
+    const f2 = parseSample(noCpu2, f1.snapshot, T0 + 2000)
+    expect(f2.snapshot).not.toBeNull()
+    expect(f2.metrics.netRxKbps).toBe(48.8)
+    expect(f2.metrics.cpuPercent).toBeUndefined()
+
+    // 第 3 帧首次出现 /proc/stat：因上一帧 cpuSeen=false 不应算出虚假 CPU 占比；第 4 帧起正常差分
+    const f3 = parseSample(FRAME1, f2.snapshot, T0 + 4000)
+    expect(f3.snapshot?.cpuSeen).toBe(true)
+    expect(f3.metrics.cpuPercent).toBeUndefined()
+
+    const f4 = parseSample(FRAME2, f3.snapshot, T0 + 6000)
+    expect(f4.metrics.cpuPercent).toBe(54.5)
+  })
 })
 
 describe('网卡差分与推流分帧', () => {
@@ -169,7 +205,9 @@ describe('网卡差分与推流分帧', () => {
 
 class TestChannel extends EventEmitter {
   stderr = new EventEmitter()
+  signal = vi.fn()
   close = vi.fn(() => this.emit('close'))
+  destroy = vi.fn()
   send(data: string): void {
     this.emit('data', Buffer.from(data))
   }
@@ -303,5 +341,29 @@ describe('MetricsSampler', () => {
     expect(sampler.states()).toEqual([])
     expect(exec).not.toHaveBeenCalled()
     expect(event.mock.calls[0][0].error).toBeUndefined()
+  })
+
+  it('关闭通道时发送 TERM 信号并调用 close + destroy，避免远端 sleep 残留', () => {
+    sampler.start('a')
+    sampler.setSuspended(true)
+    expect(channels[0].signal).toHaveBeenCalledWith('TERM')
+    expect(channels[0].close).toHaveBeenCalledOnce()
+    expect(channels[0].destroy).toHaveBeenCalledOnce()
+  })
+
+  it('挂起后在 connecting 状态恢复监控时继续等待建连而非直接停止', async () => {
+    vi.mocked(sessionManager.statusOf).mockReturnValue('connecting')
+    vi.mocked(sessionManager.getClient).mockReturnValue(undefined)
+    sampler.setSuspended(true)
+    sampler.start('a')
+
+    sampler.setSuspended(false)
+    expect(sampler.states()).toEqual(['a'])
+    expect(event).not.toHaveBeenCalled()
+
+    vi.mocked(sessionManager.statusOf).mockReturnValue('connected')
+    vi.mocked(sessionManager.getClient).mockReturnValue({ exec } as unknown as Client)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(exec).toHaveBeenCalledTimes(1)
   })
 })

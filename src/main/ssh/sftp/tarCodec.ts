@@ -131,7 +131,7 @@ export function parsePax(data: Buffer): Partial<TarEntry> {
       if (!/^-?\d+(\.\d+)?$/.test(value)) throw new Error('PAX 时间错误')
       attrs.mtime = +value
     }
-    if (key.startsWith('GNU.sparse')) throw new Error('不支持稀疏归档')
+    if (key.startsWith('GNU.sparse')) throw new TarUnavailableError('不支持稀疏归档')
     data = data.subarray(len)
   }
   return attrs

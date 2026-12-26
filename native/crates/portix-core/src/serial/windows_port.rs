@@ -25,8 +25,8 @@ use windows_sys::Win32::System::Threading::{ResetEvent, SetEvent, WaitForMultipl
 
 use super::types::{data_bits, flow_control, parity, stop_bits, SerialConfig, SerialEvent};
 use super::windows_dcb::{
-    OwnedHandle, OwnedHandles, apply_serial_config, create_manual_event, map_open_error,
-    normalize_device_path, overlapped_with_event,
+    OwnedHandle, OwnedHandles, apply_serial_config, cancel_overlapped_preserving_error,
+    create_manual_event, map_open_error, normalize_device_path, overlapped_with_event,
 };
 use super::windows_io::reader_loop;
 
@@ -171,18 +171,16 @@ impl NativeSerialPort {
                 }
                 offset += written as usize;
             } else {
-                unsafe {
-                    CancelIoEx(handles.port.raw(), &ov);
-                    let _ = GetOverlappedResult(handles.port.raw(), &ov, &mut written, 1);
-                }
+                let wait_err = unsafe {
+                    cancel_overlapped_preserving_error(handles.port.raw(), &ov, &mut written)
+                };
                 if wait == WAIT_OBJECT_0 + 1 {
                     return Err("串口已关闭".to_string());
                 }
                 if wait == WAIT_TIMEOUT {
                     return Err("串口写入超时".to_string());
                 }
-                let err = io::Error::last_os_error();
-                return Err(format!("串口写入失败：{err}"));
+                return Err(format!("串口写入失败：{wait_err}"));
             }
         }
         Ok(())
@@ -325,6 +323,55 @@ mod tests {
         assert!(should_check_comm_errors(0));
         assert!(should_check_comm_errors(EV_ERR));
         assert!(!should_check_comm_errors(EV_RXCHAR));
+    }
+
+    #[test]
+    fn software_flow_control_sets_xon_xoff_chars_and_default_limits() {
+        let mut zero_dcb = DCB::default();
+        configure_dcb_flow(&mut zero_dcb, false, "software");
+        assert_eq!(zero_dcb._bitfield & (DCB_F_OUTX | DCB_F_INX), DCB_F_OUTX | DCB_F_INX);
+        assert_eq!(zero_dcb.XonChar as u8, 0x11);
+        assert_eq!(zero_dcb.XoffChar as u8, 0x13);
+        assert_eq!(zero_dcb.XonLim, DEFAULT_XON_LIM);
+        assert_eq!(zero_dcb.XoffLim, DEFAULT_XOFF_LIM);
+
+        // 驱动已给出非零阈值时保留原阈值，仍确保 XonChar/XoffChar 正确
+        let mut custom_dcb = DCB {
+            XonLim: 4096,
+            XoffLim: 1024,
+            ..Default::default()
+        };
+        configure_dcb_flow(&mut custom_dcb, true, "SOFTWARE");
+        assert_eq!(custom_dcb.XonChar as u8, 0x11);
+        assert_eq!(custom_dcb.XoffChar as u8, 0x13);
+        assert_eq!(custom_dcb.XonLim, 4096);
+        assert_eq!(custom_dcb.XoffLim, 1024);
+
+        // 非 software 模式不覆写 XonChar/XoffChar/XonLim/XoffLim
+        let mut none_dcb = DCB::default();
+        configure_dcb_flow(&mut none_dcb, false, "none");
+        assert_eq!(none_dcb.XonChar, 0);
+        assert_eq!(none_dcb.XoffChar, 0);
+        assert_eq!(none_dcb.XonLim, 0);
+        assert_eq!(none_dcb.XoffLim, 0);
+    }
+
+    #[test]
+    fn cancel_overlapped_preserves_wait_failed_error_before_cancel_io() {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, SetLastError};
+
+        let ov = overlapped_with_event(null_mut());
+        let mut transferred = 0u32;
+        // 模拟 WaitForMultipleObjects 刚设置完线程错误码后，CancelIoEx(null) 会将其覆盖为 ERROR_INVALID_HANDLE(6)
+        unsafe { SetLastError(ERROR_ACCESS_DENIED) };
+        let preserved =
+            unsafe { cancel_overlapped_preserving_error(null_mut(), &ov, &mut transferred) };
+        assert_eq!(preserved.raw_os_error(), Some(ERROR_ACCESS_DENIED as i32));
+        // 证实若未提前捕获，后续线程错误码已被 CancelIoEx/GetOverlappedResult 覆写
+        assert_ne!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(ERROR_ACCESS_DENIED as i32)
+        );
     }
 
     #[test]

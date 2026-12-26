@@ -32,9 +32,10 @@ export async function probeTarCaps(client: Client, ctl?: TransferControl): Promi
     }
   }, 128)
   if (result.status === 'cancelled') throw new TransferCancelledError()
-  const output = result.exitCode === 0 ? result.stdout.trim() : ''
+  const output = result.status === 'done' && result.exitCode === 0 ? result.stdout.trim() : ''
   const value = { tar: /^1 [01]$/.test(output), gzip: output === '1 1' }
-  caps.set(client, value)
+  // 仅远端命令确实执行完毕时缓存结果，避免瞬时 timeout/error 永久锁死当前连接
+  if (result.status === 'done') caps.set(client, value)
   return value
 }
 
@@ -136,7 +137,6 @@ async function exchange(
       if (ctl.cancelled) ctl.abortStream?.()
       try {
         await Promise.all([exit, work])
-        if (exitCode !== 0) throw new Error(stderr.trim() || `tar exit ${exitCode}`)
       } catch (err) {
         // 空 stdout 可能先于 SSH close 到达，需要等退出码才能区分启动失败与截断。
         if (!upload && (ch.readableEnded || exitCode != null) && !remoteError) {
@@ -149,6 +149,11 @@ async function exchange(
         stream.destroy()
         await work.catch(() => undefined)
         throw remoteError ?? err
+      }
+      if (exitCode !== 0) {
+        const message = stderr.trim() || `tar exit ${exitCode}`
+        // 下载阶段此时尚未 commit 且临时目录会在 finally 清理，可安全回退 SFTP 逐文件下载并报告单文件错误。
+        throw !upload ? new TarUnavailableError(message) : new Error(message)
       }
     })
   } catch (err) {

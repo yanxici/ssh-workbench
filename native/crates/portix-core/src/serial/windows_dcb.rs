@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, GetLastError, HANDLE,
     INVALID_HANDLE_VALUE,
 };
-use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Threading::CreateEventW;
 
 use super::types::{data_bits, flow_control, parity, stop_bits, SerialConfig};
@@ -37,6 +37,10 @@ pub(super) const DCB_RTS_MASK: u32 = 0b11 << DCB_RTS_SHIFT;
 pub(super) const DCB_RTS_CONTROL_ENABLE: u32 = 1;
 pub(super) const DCB_RTS_CONTROL_HANDSHAKE: u32 = 2;
 pub(super) const DCB_F_ABORT_ON_ERROR: u32 = 1 << 14;
+pub(super) const DCB_XON_CHAR: u8 = 0x11;
+pub(super) const DCB_XOFF_CHAR: u8 = 0x13;
+pub(super) const DEFAULT_XON_LIM: u16 = 2048;
+pub(super) const DEFAULT_XOFF_LIM: u16 = 512;
 
 /// 规范化 Win32 串口设备路径（`COM10+` 必须带 `\\.\` 前缀）。
 pub(super) fn normalize_device_path(raw: &str) -> String {
@@ -79,6 +83,21 @@ pub(super) fn configure_dcb_bitfield(base: u32, use_parity: bool, flow: &str) ->
         }
     }
     bits
+}
+
+/// 同步配置 DCB 流控位域及软件流控所需的 XON/XOFF 字符与缓冲区阈值。
+pub(super) fn configure_dcb_flow(dcb: &mut DCB, use_parity: bool, flow: &str) {
+    dcb._bitfield = configure_dcb_bitfield(dcb._bitfield, use_parity, flow);
+    if flow.eq_ignore_ascii_case("software") {
+        dcb.XonChar = DCB_XON_CHAR as _;
+        dcb.XoffChar = DCB_XOFF_CHAR as _;
+        if dcb.XonLim == 0 {
+            dcb.XonLim = DEFAULT_XON_LIM;
+        }
+        if dcb.XoffLim == 0 {
+            dcb.XoffLim = DEFAULT_XOFF_LIM;
+        }
+    }
 }
 
 pub(super) struct OwnedHandle(pub(super) HANDLE);
@@ -168,8 +187,8 @@ pub(super) fn apply_serial_config(port: HANDLE, config: &SerialConfig) -> Result
         serialport::Parity::Even => EVENPARITY,
         serialport::Parity::Odd => ODDPARITY,
     };
-    dcb._bitfield = configure_dcb_bitfield(
-        dcb._bitfield,
+    configure_dcb_flow(
+        &mut dcb,
         !matches!(par, serialport::Parity::None),
         &config.flow_control,
     );
@@ -218,6 +237,24 @@ pub(super) fn clear_comm_errors(port: HANDLE) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// 在取消栈上重叠 I/O 并等待内核释放 `ov` 之前先捕获 `WaitForMultipleObjects` 失败错误码，
+/// 避免 `CancelIoEx` / `GetOverlappedResult` 覆写线程 `GetLastError()`。
+///
+/// # Safety
+/// 调用方必须保证 `ov` 在本次调用返回前始终有效，且对应当前 `port` 上一次未完成重叠 I/O。
+pub(super) unsafe fn cancel_overlapped_preserving_error(
+    port: HANDLE,
+    ov: &OVERLAPPED,
+    transferred: &mut u32,
+) -> io::Error {
+    let wait_err = io::Error::last_os_error();
+    unsafe {
+        CancelIoEx(port, ov);
+        let _ = GetOverlappedResult(port, ov, transferred, 1);
+    }
+    wait_err
 }
 
 pub(super) fn should_check_comm_errors(evt_mask: u32) -> bool {

@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import type { ParsedKey } from 'ssh2'
 import { loadSsh2 } from '../ssh2Loader'
+import { ensureOpenSshCertAuthShim } from './opensshCertAuthShim'
 
 /**
  * OpenSSH v01 证书二进制解析、签名校验与私钥旁车证书（<key>-cert.pub）匹配。
@@ -309,17 +310,31 @@ export async function loadMatchingSidecarCert(
   if (nowUnixSec < cert.validAfter || nowUnixSec >= cert.validBefore) return null
   if (!verifyOpenSshCertSignature(cert)) return null
 
+  if (!ensureOpenSshCertAuthShim()) return null
+
   const { utils } = loadSsh2()
   const parsedKey = utils.parseKey(privateKeyData, passphrase)
   if (parsedKey instanceof Error || !parsedKey.isPrivateKey()) return null
   if (!cert.embeddedPublicKeyBlob.equals(parsedKey.getPublicSSH())) return null
 
-  // 继承 ParsedKey 内部状态符号，保持签名逻辑委托给原私钥，仅替换公钥类型与证书 blob
+  // RSA 证书使用 rsa-sha2-256-cert-v01@openssh.com（OpenSSH 8.8+ 已默认禁用 SHA-1）
+  const isRsaCert = cert.certTypeName === 'ssh-rsa-cert-v01@openssh.com'
+  const authKeyType = isRsaCert ? 'rsa-sha2-256-cert-v01@openssh.com' : cert.certTypeName
+
+  // 继承 ParsedKey 内部状态符号，保持签名逻辑委托给原私钥，仅替换公钥类型、证书 blob 与 RSA 哈希算法
   const certKeyWrapper = Object.create(parsedKey) as ParsedKey
-  Object.defineProperties(certKeyWrapper, {
-    type: { value: cert.certTypeName, enumerable: true, configurable: true },
+  const descriptors: PropertyDescriptorMap = {
+    type: { value: authKeyType, enumerable: true, configurable: true },
     getPublicSSH: { value: () => cert.rawBlob, enumerable: true, configurable: true }
-  })
+  }
+  if (isRsaCert) {
+    descriptors.sign = {
+      value: (data: Buffer, algo?: string) => parsedKey.sign(data, algo ?? 'sha256'),
+      enumerable: true,
+      configurable: true
+    }
+  }
+  Object.defineProperties(certKeyWrapper, descriptors)
 
   return { certPath, cert, certKeyWrapper }
 }

@@ -17,6 +17,17 @@ type Ssh2Module = typeof import('ssh2')
 let cachedReq: NodeRequire | null = null
 let cachedSsh2: Ssh2Module | null = null
 let cachedConstants: Record<string, unknown> | null = null
+let cachedProtocolInternals: Ssh2ProtocolInternals | null | undefined
+
+export interface Ssh2ProtocolInternals {
+  Protocol: { prototype: Record<string, unknown> }
+  utils: {
+    convertSignature: (signature: Buffer, keyType: string) => Buffer | false | undefined
+    sendPacket: (proto: unknown, packet: Buffer, bypass?: boolean) => boolean
+    writeUInt32BE: (buf: Buffer, value: number, offset: number) => number
+  }
+  MESSAGE: { USERAUTH_REQUEST: number }
+}
 
 function runtimeRequire(): NodeRequire {
   if (!cachedReq) {
@@ -37,4 +48,40 @@ export function loadSsh2Constants(): Record<string, unknown> {
   const name = 'ssh2/lib/protocol/constants'
   cachedConstants = runtimeRequire()(name) as Record<string, unknown>
   return cachedConstants
+}
+
+/** 懒加载 ssh2 协议层内部模块（仅用于特性守卫后的 OpenSSH 证书签名修补，失败返回 null） */
+export function loadSsh2ProtocolInternals(): Ssh2ProtocolInternals | null {
+  if (cachedProtocolInternals !== undefined) return cachedProtocolInternals
+  try {
+    const req = runtimeRequire()
+    const protocolPath = 'ssh2/lib/protocol/Protocol.js'
+    const utilsPath = 'ssh2/lib/protocol/utils.js'
+    const Protocol = req(protocolPath) as unknown
+    const protoObj =
+      typeof Protocol === 'function' && typeof (Protocol as { prototype?: unknown }).prototype === 'object'
+        ? ((Protocol as { prototype?: Record<string, unknown> }).prototype ?? null)
+        : null
+    const utils = req(utilsPath) as Partial<Ssh2ProtocolInternals['utils']>
+    const constants = loadSsh2Constants() as { MESSAGE?: { USERAUTH_REQUEST?: unknown } }
+    if (
+      protoObj &&
+      typeof protoObj.authPK === 'function' &&
+      typeof utils?.convertSignature === 'function' &&
+      typeof utils?.sendPacket === 'function' &&
+      typeof utils?.writeUInt32BE === 'function' &&
+      typeof constants?.MESSAGE?.USERAUTH_REQUEST === 'number'
+    ) {
+      cachedProtocolInternals = {
+        Protocol: { prototype: protoObj },
+        utils: utils as Ssh2ProtocolInternals['utils'],
+        MESSAGE: { USERAUTH_REQUEST: constants.MESSAGE.USERAUTH_REQUEST }
+      }
+      return cachedProtocolInternals
+    }
+  } catch {
+    /* ssh2 内部布局变化时静默降级，由调用方安全回退普通私钥认证 */
+  }
+  cachedProtocolInternals = null
+  return null
 }

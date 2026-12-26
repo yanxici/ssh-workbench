@@ -35,6 +35,8 @@ export interface Transfer {
   /** 协商期间只缓存 OACK，之后按块号顺序缓存未确认的 DATA。 */
   pending: Buffer[]
   dupAckCount: number
+  /** 已触发过快速重传的停滞 ackedBlock，防止同一窗口重复 ACK 放大风暴 */
+  lastFastRetransmitBlock: number | null
   retries: number
   timer?: NodeJS.Timeout
   /** OACK 已发、还没收到 ACK 0 */
@@ -86,6 +88,7 @@ export function createTransfer(
     finalBlock: Math.floor(size / blockSize) + 1,
     pending: [],
     dupAckCount: 0,
+    lastFastRetransmitBlock: null,
     retries: 0,
     negotiating,
     sending: false,
@@ -162,8 +165,19 @@ export function handleTransferMessage(
     if (advance > transfer.pending.length) return
     if (advance === 0) {
       if (!transfer.pending.length) return
+      if (transfer.lastFastRetransmitBlock === transfer.ackedBlock) return
       transfer.dupAckCount += 1
       if (transfer.dupAckCount >= DUP_ACK_THRESHOLD) {
+        transfer.lastFastRetransmitBlock = transfer.ackedBlock
+        transfer.retries += 1
+        if (transfer.retries > MAX_RETRIES) {
+          hooks.log(
+            'error',
+            `重传 ${MAX_RETRIES} 次仍未收到确认，放弃。检查网线是否直连、PC 与板子是否同网段`
+          )
+          hooks.closeTransfer('超时')
+          return
+        }
         retransmit(transfer, hooks)
       }
       return
@@ -174,6 +188,7 @@ export function handleTransferMessage(
 
   transfer.retries = 0
   transfer.dupAckCount = 0
+  transfer.lastFastRetransmitBlock = null
   if (transfer.timer) clearTimeout(transfer.timer)
   if (transfer.ackedBlock === transfer.finalBlock) {
     const fileSize = hooks.getFileSize()
@@ -259,6 +274,7 @@ function armTimer(transfer: Transfer, hooks: TransferSessionHooks): void {
   if (transfer.timer) clearTimeout(transfer.timer)
   transfer.timer = setTimeout(() => {
     if (transfer.closed) return
+    transfer.lastFastRetransmitBlock = null
     transfer.retries += 1
     if (transfer.retries > MAX_RETRIES) {
       hooks.log(

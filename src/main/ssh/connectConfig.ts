@@ -7,10 +7,12 @@ import { getKnownHost, hostKey, upsertKnownHost } from '../store/repository'
 import type { PlainSecret } from '../store/vault'
 import { createFallbackAgent, resolveAgentCandidates } from './connectConfig/agent'
 import {
+  clearCaTrustedHostVerifier,
   hostKeyFingerprint,
   hostKeyMismatches,
   isLegacyFingerprint,
-  legacyHostKeyFingerprint
+  legacyHostKeyFingerprint,
+  markCaTrustedHostVerifier
 } from './connectConfig/hostKey'
 import {
   readDefaultOpenSshKnownHosts,
@@ -34,12 +36,15 @@ export {
 } from './connectConfig/agent'
 
 export {
+  consumeCaTrustedHostVerifier,
   hostKeyFingerprint,
   hostKeyMismatches,
   isLegacyFingerprint,
   legacyHostKeyFingerprint,
   probeHostFingerprint,
-  takeHostKeyMismatch
+  takeHostKeyMismatch,
+  type HostKeyFailureReason,
+  type HostKeyMismatchRecord
 } from './connectConfig/hostKey'
 export {
   formatOpenSshHostAddress,
@@ -62,6 +67,10 @@ export {
   sidecarCertPath,
   verifyOpenSshCertSignature
 } from './connectConfig/opensshCert'
+export {
+  ensureOpenSshCertAuthShim,
+  resolveCertInnerSigAlgo
+} from './connectConfig/opensshCertAuthShim'
 export {
   connectClient,
   connectWithOptionalProxy,
@@ -103,7 +112,7 @@ export async function buildConnectConfig(
   target: ConnectTarget,
   secret: PlainSecret,
   settings: AppSettings,
-  onFingerprint?: (fingerprint: string) => void,
+  onFingerprint?: (fingerprint: string, meta?: { caTrusted?: boolean }) => void,
   /** 用户已确认「更新指纹」：本次直接放行并把新指纹写回记录 */
   options: {
     trustNewHostKey?: boolean
@@ -215,13 +224,13 @@ export async function buildConnectConfig(
     // ssh2 在设了 hostHash 时会把摘要转成 hex 再交给校验函数 —— 那时我们拿到的是
     // 「sha256 的 hex」，却拼了一个 "SHA256:" 前缀存起来，指纹永远是错的；
     // 现在统一用 hostKeyFingerprint(rawKey) 算，格式与 OpenSSH 的 SHA256:base64 一致。
-    cfg.hostVerifier = (key: Buffer): boolean => {
+    const hostVerifier = (key: Buffer): boolean => {
+      clearCaTrustedHostVerifier(hostVerifier)
       let keyToCheck = key
       const hostCert = parseOpenSshCertBlob(key)
       if (hostCert) {
         keyToCheck = hostCert.embeddedPublicKeyBlob
         const certFp = hostKeyFingerprint(keyToCheck)
-        onFingerprint?.(certFp)
         const certRes = verifyOpenSshHostCert(
           openSshKnownHosts,
           target.host,
@@ -229,7 +238,11 @@ export async function buildConnectConfig(
           hostCert,
           options.nowUnixSec
         )
+        onFingerprint?.(certFp, { caTrusted: certRes.status === 'trusted' })
         if (certRes.status === 'trusted') {
+          if (known?.fingerprint !== certFp) {
+            markCaTrustedHostVerifier(hostVerifier)
+          }
           hostKeyMismatches.delete(hostKey(target.host, target.port))
           return true
         }
@@ -239,6 +252,8 @@ export async function buildConnectConfig(
             port: target.port,
             actual: certFp,
             known: known?.fingerprint ?? null,
+            reason: certRes.status === 'revoked' ? 'revoked' : 'cert-invalid',
+            detail: certRes.reason,
             at: Date.now()
           })
           return false
@@ -261,6 +276,8 @@ export async function buildConnectConfig(
           port: target.port,
           actual: fp,
           known: known?.fingerprint ?? null,
+          reason: 'revoked',
+          detail: '该主机公钥已被 OpenSSH known_hosts 中的 @revoked 规则吊销',
           at: Date.now()
         })
         return false
@@ -308,10 +325,12 @@ export async function buildConnectConfig(
         port: target.port,
         actual: fp,
         known: known.fingerprint,
+        reason: 'mismatch',
         at: Date.now()
       })
       return false
     }
+    cfg.hostVerifier = hostVerifier
   }
 
   return cfg

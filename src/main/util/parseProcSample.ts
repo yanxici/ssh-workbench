@@ -22,7 +22,9 @@ const MAX_FRAME_SIZE = 64 * 1024
 
 // 常驻循环用 shell 内置命令读取 proc，避免每一段都启动 cat/head。
 export function METRICS_STREAM_COMMAND(intervalSec: number): string {
-  const delay = Number.isFinite(intervalSec) ? Math.min(60, Math.max(1, intervalSec)) : 3
+  const delay = Number.isFinite(intervalSec)
+    ? Math.round(Math.min(60, Math.max(1, intervalSec)))
+    : 3
   return `first_line() {
   IFS= read -r line 2>/dev/null < "$1" && printf '%s\\n' "$line"
 }
@@ -60,6 +62,7 @@ export function splitMetricsFrames(buffer: string, chunk: string) {
 
 export interface ProcSnapshot {
   ts: number
+  cpuSeen?: boolean
   cpuTotal: number
   cpuIdle: number
   uptime?: number
@@ -147,40 +150,6 @@ export function parseSample(
     }
   }
 
-  /*
-   * 没有 cpu 行时沿用上一帧的 jiffies 基准。
-   * 这样下一帧 cpu 行回来时 Δ 覆盖的是整段窗口（平均值仍然正确），
-   * 网络累计量也不会因为一次 /proc/stat 抖动就丢掉基准、把速率显示成 0。
-   */
-  if (!cpuSeen && prev) {
-    cpuTotal = prev.cpuTotal
-    cpuIdle = prev.cpuIdle
-  }
-  if (cpuSeen || prev) {
-    const uptime = toNum(parts[6]?.split(/\s+/)[0])
-    snapshot = { ts: now, uptime, cpuTotal, cpuIdle, netSeen, netRx: rx, netTx: tx }
-  }
-
-  if (snapshot && prev) {
-    if (cpuSeen) {
-      const dTotal = cpuTotal - prev.cpuTotal
-      const dIdle = cpuIdle - prev.cpuIdle
-      if (dTotal > 0) {
-        metrics.cpuPercent = round1(Math.min(100, Math.max(0, (1 - dIdle / dTotal) * 100)))
-      }
-    }
-    // SSH 可能把多帧合并交付，优先用设备单调时间，单次探测使用本地时间。
-    const dtSec = snapshot.uptime !== undefined && prev.uptime !== undefined
-      ? snapshot.uptime - prev.uptime
-      : (now - prev.ts) / 1000
-    if (netSeen && prev.netSeen !== false && dtSec > 0) {
-      metrics.netRxBps = Math.max(0, rx - prev.netRx) / dtSec
-      metrics.netTxBps = Math.max(0, tx - prev.netTx) / dtSec
-      metrics.netRxKbps = round1(metrics.netRxBps / 1024)
-      metrics.netTxKbps = round1(metrics.netTxBps / 1024)
-    }
-  }
-
   /* ---------- 负载 ---------- */
   const load1 = toNum(loadPart.split(/\s+/)[0])
   if (load1 !== undefined) metrics.load1 = round1(load1)
@@ -200,6 +169,50 @@ export function parseSample(
     metrics.memTotalMb = Math.round(memTotal / 1024)
     metrics.memUsedMb = Math.round(used / 1024)
     metrics.memPercent = round1((used / memTotal) * 100)
+  }
+
+  /*
+   * 没有 cpu 行时沿用上一帧的 jiffies 基准（前提是上一帧确实采样过 CPU）。
+   * 这样下一帧 cpu 行回来时 Δ 覆盖的是整段窗口（平均值仍然正确），
+   * 同时在缺少 /proc/stat 的容器/精简系统上，首帧有网络/负载/内存即可建基线，不再丢弃整帧。
+   */
+  const hasPrevCpu = prev?.cpuSeen === true
+  if (!cpuSeen && hasPrevCpu && prev) {
+    cpuTotal = prev.cpuTotal
+    cpuIdle = prev.cpuIdle
+  }
+  if (cpuSeen || prev || netSeen || load1 !== undefined || (memTotal !== undefined && memTotal > 0)) {
+    const uptime = toNum(parts[6]?.split(/\s+/)[0])
+    snapshot = {
+      ts: now,
+      uptime,
+      cpuSeen: cpuSeen || hasPrevCpu,
+      cpuTotal,
+      cpuIdle,
+      netSeen,
+      netRx: rx,
+      netTx: tx
+    }
+  }
+
+  if (snapshot && prev) {
+    if (cpuSeen && prev.cpuSeen) {
+      const dTotal = cpuTotal - prev.cpuTotal
+      const dIdle = cpuIdle - prev.cpuIdle
+      if (dTotal > 0) {
+        metrics.cpuPercent = round1(Math.min(100, Math.max(0, (1 - dIdle / dTotal) * 100)))
+      }
+    }
+    // SSH 可能把多帧合并交付，优先用设备单调时间，单次探测使用本地时间。
+    const dtSec = snapshot.uptime !== undefined && prev.uptime !== undefined
+      ? snapshot.uptime - prev.uptime
+      : (now - prev.ts) / 1000
+    if (netSeen && prev.netSeen !== false && dtSec > 0) {
+      metrics.netRxBps = Math.max(0, rx - prev.netRx) / dtSec
+      metrics.netTxBps = Math.max(0, tx - prev.netTx) / dtSec
+      metrics.netRxKbps = round1(metrics.netRxBps / 1024)
+      metrics.netTxKbps = round1(metrics.netTxBps / 1024)
+    }
   }
 
   /* ---------- 磁盘（df -P -k /） ---------- */

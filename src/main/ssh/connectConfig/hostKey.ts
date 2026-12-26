@@ -12,17 +12,50 @@ import { isNegotiationError, LEGACY_ALGORITHMS } from './legacyAlgorithms'
  * 一句含糊的 "Host denied"。所以校验器只负责记录事实并返回 false，
  * 连接随后以标准方式失败，上层再到这里取真正的旧/新指纹。
  */
-export const hostKeyMismatches = new Map<
-  string,
-  { host: string; port: number; actual: string; known: string | null; at: number }
->()
+export type HostKeyFailureReason = 'mismatch' | 'revoked' | 'cert-invalid'
 
-/** 取某 host:port 的指纹冲突记录（成功后不会自动清除，按时间判断新鲜度） */
+export interface HostKeyMismatchRecord {
+  host: string
+  port: number
+  actual: string
+  known: string | null
+  reason?: HostKeyFailureReason
+  detail?: string
+  at: number
+}
+
+export const hostKeyMismatches = new Map<string, HostKeyMismatchRecord>()
+
+// 标记在本次握手中通过 @cert-authority 信任且未落在 known-hosts.json 同指纹记录的 verifier，
+// 供连接池识别并跳过入池，避免后续 refresh() 与 trustedChain 永久不匹配。
+const caTrustedVerifiers = new WeakSet<object>()
+
+export function markCaTrustedHostVerifier(verifier: unknown): void {
+  if (typeof verifier === 'function') caTrustedVerifiers.add(verifier)
+}
+
+export function clearCaTrustedHostVerifier(verifier: unknown): void {
+  if (typeof verifier === 'function') caTrustedVerifiers.delete(verifier)
+}
+
+export function consumeCaTrustedHostVerifier(verifier: unknown): boolean {
+  if (typeof verifier !== 'function') return false
+  const hit = caTrustedVerifiers.has(verifier)
+  if (hit) caTrustedVerifiers.delete(verifier)
+  return hit
+}
+
+/** 取某 host:port 的指纹冲突/吊销/证书无效记录（成功后不会自动清除，按时间判断新鲜度） */
 export function takeHostKeyMismatch(
   host: string,
   port: number,
   maxAgeMs = 60_000
-): { actual: string; known: string | null } | null {
+): {
+  actual: string
+  known: string | null
+  reason?: HostKeyFailureReason
+  detail?: string
+} | null {
   /* 与 known-hosts 共用同一个归一化函数，避免两边大小写规则漂移 */
   const key = hostKey(host, port)
   const hit = hostKeyMismatches.get(key)
@@ -31,7 +64,12 @@ export function takeHostKeyMismatch(
     hostKeyMismatches.delete(key)
     return null
   }
-  return { actual: hit.actual, known: hit.known }
+  return {
+    actual: hit.actual,
+    known: hit.known,
+    ...(hit.reason ? { reason: hit.reason } : {}),
+    ...(hit.detail ? { detail: hit.detail } : {})
+  }
 }
 
 /**

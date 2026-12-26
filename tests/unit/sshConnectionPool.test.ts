@@ -26,6 +26,7 @@ vi.mock('../../src/main/ssh/zmodemBridge', () => ({ zmodemManager: { drop: vi.fn
 vi.mock('../../src/main/ssh/connectConfig', () => ({
   buildConnectConfig: async (_target: Connection, secret: ConnectConfig) => ({ ...secret }),
   connectWithOptionalProxy: vi.fn(),
+  consumeCaTrustedHostVerifier: () => false,
   humanizeConnectError: (message: string) => message
 }))
 
@@ -308,6 +309,58 @@ describe('SSH 逐跳租约', () => {
     expect(pool.connectionCount).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
     for (const client of clients) expect(client.end).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { forwardAgent: true },
+    { config: { password: 'login-secret', agentForward: true } }
+  ])('启用 agentForward (%o) 绕过连接池，不在多通道间复用', async overrides => {
+    const { pool, clients } = fixture(30_000)
+    const fwdHop = hop('agent-host', overrides)
+    for (const chain of [[fwdHop], [fwdHop, hop('downstream')]]) {
+      const a = await pool.acquire(chain)
+      const b = await pool.acquire(chain)
+      expect(pool.connectionCount).toBe(0)
+      expect(a.client).not.toBe(b.client)
+      a.release()
+      b.release()
+    }
+    for (const client of clients) expect(client.end).toHaveBeenCalledOnce()
+  })
+
+  it('dial() 深拷贝 authHandler 对象数组，finally 清理凭据不得污染 hop.config 导致重试失效', async () => {
+    const keyBuf = Buffer.from('-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----')
+    const passedConfigs: ConnectConfig[] = []
+    vi.mocked(connectWithOptionalProxy).mockImplementation(async (config) => {
+      passedConfigs.push(config)
+      const client = new FakeClient()
+      client.config = config
+      return client.asClient()
+    })
+    const pool = new SshConnectionPool({ idleGraceMs: 0 })
+    const authMethod = {
+      type: 'publickey' as const,
+      username: 'ops',
+      key: keyBuf,
+      passphrase: 'secret-passphrase'
+    }
+    const targetHop = hop('cert-host', {
+      strictHostKey: false,
+      config: { authHandler: [authMethod] }
+    })
+
+    const l1 = await pool.acquire([targetHop])
+    // dial 的 finally 擦除了传入给 ssh2 的副本，但原始 hop.config.authHandler 必须保持完好供重试/下次 acquire 使用
+    const cloned1 = passedConfigs[0].authHandler as Array<{ key?: unknown; passphrase?: unknown }>
+    expect(cloned1[0].key).toBeUndefined()
+    expect(cloned1[0].passphrase).toBeUndefined()
+    expect(authMethod.key).toBe(keyBuf)
+    expect(authMethod.passphrase).toBe('secret-passphrase')
+
+    const l2 = await pool.acquire([targetHop])
+    expect(passedConfigs).toHaveLength(2)
+    l1.release()
+    l2.release()
   })
 })
 

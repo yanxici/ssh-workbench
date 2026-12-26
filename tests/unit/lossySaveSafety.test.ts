@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { IpcResult, RemoteWriteOptions, TextEncoding } from '@shared/types'
-import { decodeStreamStart, detectTextEncoding } from '../../src/main/ssh/textEncoding'
+import { createStreamDecoder, decodeStreamStart, detectTextEncoding } from '../../src/main/ssh/textEncoding'
 import { writeRemoteText } from '../../src/main/ssh/sftp/remoteWriteOps'
 import type { SftpBackendContext } from '../../src/main/ssh/sftp/types'
 import { useSftpStore } from '@/stores/sftpStore'
@@ -34,6 +34,36 @@ describe('乱码检测（textEncoding）', () => {
     stream2.decoder.write(LOSSY_BYTES)
     stream2.decoder.end()
     expect(stream2.decoder.decodeErrors).toBe(true)
+  })
+
+  it('流式 UTF-16LE 与 UTF-16BE 遇到孤立代理项或尾部奇数字节时准确置位 decodeErrors，合法跨块代理对不误报', () => {
+    // 1. UTF-16LE 孤立高代理项 (0xD800 + 'A')
+    const leBadSurrogate = decodeStreamStart(Buffer.from([0xff, 0xfe, 0x00, 0xd8, 0x41, 0x00]))
+    expect(leBadSurrogate.encoding).toBe('utf-16le')
+    expect(leBadSurrogate.decodeErrors).toBe(true)
+
+    // 2. UTF-16LE 尾部截断奇数字节（在 end() 检出）
+    const leOdd = createStreamDecoder('utf-16le')
+    leOdd.write(Buffer.from([0x41, 0x00, 0x42]))
+    leOdd.end()
+    expect(leOdd.decodeErrors).toBe(true)
+
+    // 3. UTF-16BE 孤立高代理项 (0xD800 + 'A')
+    const beBadSurrogate = decodeStreamStart(Buffer.from([0xfe, 0xff, 0xd8, 0x00, 0x00, 0x41]))
+    expect(beBadSurrogate.encoding).toBe('utf-16be')
+    expect(beBadSurrogate.decodeErrors).toBe(true)
+
+    // 4. UTF-16BE 尾部截断奇数字节
+    const beOdd = createStreamDecoder('utf-16be')
+    beOdd.write(Buffer.from([0x00, 0x41, 0x42]))
+    beOdd.end()
+    expect(beOdd.decodeErrors).toBe(true)
+
+    // 5. 合法代理对 U+1F600 (D83D DE00) 跨块拆分不应误报 decodeErrors
+    const leSplit = createStreamDecoder('utf-16le')
+    const out = leSplit.write(Buffer.from([0x3d, 0xd8])) + leSplit.write(Buffer.from([0x00, 0xde])) + leSplit.end()
+    expect(out).toBe('😀')
+    expect(leSplit.decodeErrors).toBe(false)
   })
 })
 

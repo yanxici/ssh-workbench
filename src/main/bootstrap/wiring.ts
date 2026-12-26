@@ -1,7 +1,11 @@
 import type { BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
 import { ensureSeeded, getSettings, listConnections } from '../store/repository'
-import { onStoreNotice } from '../store/jsonStore'
+import {
+  onStoreNotice,
+  onStoreWriteError,
+  type StoreNoticePayload
+} from '../store/jsonStore'
 import { batchRunner } from '../ssh/batchExec'
 import { diagnosticsRunner } from '../ssh/diagnostics'
 import { firmwareOps } from '../ssh/firmware'
@@ -24,6 +28,47 @@ import { bootLog, log } from './logging'
 export interface DeferredServices {
   serialWatcher: SerialWatcher
   runUpdaterInit: () => Promise<void>
+}
+
+const MAX_BUFFERED_STORE_NOTICES = 64
+let storeNoticeRendererReady = false
+const bufferedStoreNotices: StoreNoticePayload[] = []
+
+function emitStoreNotice(notice: StoreNoticePayload): void {
+  sendToMainWindow(IPC.EVT_STORE_NOTICE, {
+    kind: notice.kind,
+    fileName: notice.fileName,
+    code: notice.code
+  })
+}
+
+export function enqueueOrEmitStoreNotice(notice: StoreNoticePayload): void {
+  if (storeNoticeRendererReady) {
+    emitStoreNotice(notice)
+    return
+  }
+  if (bufferedStoreNotices.length < MAX_BUFFERED_STORE_NOTICES) {
+    bufferedStoreNotices.push(notice)
+  }
+}
+
+/** 窗口到达 dom-ready（preload 已挂载 IPC 监听）后一次性冲刷启动期缓存的存储通知 */
+export function flushStoreNoticesOnDomReady(): void {
+  storeNoticeRendererReady = true
+  if (bufferedStoreNotices.length === 0) return
+  const batch = bufferedStoreNotices.splice(0, bufferedStoreNotices.length)
+  for (const notice of batch) emitStoreNotice(notice)
+}
+
+/** 窗口重建或关闭时恢复缓冲态，避免重载前丢通知 */
+export function resetStoreNoticeDelivery(): void {
+  storeNoticeRendererReady = false
+}
+
+/** 测试辅助：重置启动期存储通知缓冲状态 */
+export function resetStoreNoticeBufferForTests(): void {
+  storeNoticeRendererReady = false
+  bufferedStoreNotices.length = 0
 }
 
 /** 接线各业务服务的事件广播与跨模块联动（不含 setProbeBusyChecker，保留在入口供静态守卫检查） */
@@ -165,11 +210,12 @@ export function wireServiceEvents(): void {
   })
 
   onStoreNotice((notice) => {
-    sendToMainWindow(IPC.EVT_STORE_NOTICE, {
-      kind: notice.kind,
-      fileName: notice.fileName,
-      code: notice.code
-    })
+    enqueueOrEmitStoreNotice(notice)
+  })
+
+  onStoreWriteError((info) => {
+    log('[store] debounced write failed:', info.fileName, info.code ?? '', info.error)
+    bootLog('store write error:', info.fileName, info.code ?? '', info.error)
   })
 
   /*

@@ -14,9 +14,11 @@ vi.mock('electron', () => ({
 import {
   JsonStore,
   onStoreNotice,
+  onStoreWriteError,
   recoveryPathOf,
   resetStoreNoticeDedupForTests,
-  type StoreNoticePayload
+  type StoreNoticePayload,
+  type StoreWriteErrorPayload
 } from '../../src/main/store/jsonStore'
 import { atomicWriteJson } from '../../src/main/store/jsonStoreHelpers'
 
@@ -182,5 +184,124 @@ describe('JsonStore Windows DLP .portix-recover 降级写盘、恢复与防抖�
     await new Promise((r) => setTimeout(r, 80))
     expect(await storeB.read()).toEqual([{ id: 'authoritative-sync' }])
     expect(JSON.parse(readFileSync(fileB, 'utf-8'))).toEqual([{ id: 'authoritative-sync' }])
+  })
+
+  it('并发 read() 撞上 .portix-recover 恢复窗口不会误隔离或用空兜底污染缓存', async () => {
+    const dataDir = join(dir, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    const file = join(dataDir, 'concurrent-recover.json')
+    writeFileSync(file, '{corrupt-main', 'utf-8')
+    writeFileSync(recoveryPathOf(file), JSON.stringify([{ id: 'healed-concurrent' }]), 'utf-8')
+
+    const { promises: fsp } = await import('node:fs')
+    const store = new JsonStore<RecordItem[]>(file, () => [], {
+      writeOptions: {
+        renameFn: async (from, to) => {
+          await new Promise((r) => setTimeout(r, 25))
+          await fsp.rename(from, to)
+        }
+      }
+    })
+
+    const [r1, r2, r3] = await Promise.all([store.read(), store.read(), store.read()])
+    expect(r1).toEqual([{ id: 'healed-concurrent' }])
+    expect(r2).toEqual([{ id: 'healed-concurrent' }])
+    expect(r3).toEqual([{ id: 'healed-concurrent' }])
+    expect(await store.read()).toEqual([{ id: 'healed-concurrent' }])
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toEqual([{ id: 'healed-concurrent' }])
+    expect(existsSync(recoveryPathOf(file))).toBe(false)
+    expect(readdirSync(dataDir).filter((n) => n.includes('.corrupt-'))).toHaveLength(0)
+
+    // 缺失主文件 + 合法 .portix-recover 时并发 read() 同样不会把缓存写脏为 []
+    const missingFile = join(dataDir, 'concurrent-enoent.json')
+    writeFileSync(recoveryPathOf(missingFile), JSON.stringify([{ id: 'healed-enoent' }]), 'utf-8')
+    const missingStore = new JsonStore<RecordItem[]>(missingFile, () => [], {
+      writeOptions: {
+        renameFn: async (from, to) => {
+          await new Promise((r) => setTimeout(r, 25))
+          await fsp.rename(from, to)
+        }
+      }
+    })
+    const [m1, m2] = await Promise.all([missingStore.read(), missingStore.read()])
+    expect(m1).toEqual([{ id: 'healed-enoent' }])
+    expect(m2).toEqual([{ id: 'healed-enoent' }])
+  })
+
+  it('健康 read() 清理残留 .portix-recover 经 mutateChain 串行，绝不误删并发 DLP 降级直写的备份', async () => {
+    const dataDir = join(dir, 'data')
+    mkdirSync(dataDir, { recursive: true })
+    const file = join(dataDir, 'dlp-race.json')
+    writeFileSync(file, JSON.stringify([{ id: 'orig' }]), 'utf-8')
+
+    let releaseWrite!: () => void
+    const writePaused = new Promise<void>((resolve) => {
+      releaseWrite = resolve
+    })
+    let backupIntactAfterRead = false
+    let enteredDirectWrite!: () => void
+    const directWriteEntered = new Promise<void>((resolve) => {
+      enteredDirectWrite = resolve
+    })
+
+    const store = new JsonStore<RecordItem[]>(file, () => [], {
+      writeOptions: {
+        platform: 'win32',
+        retryBaseMs: 1,
+        renameFn: async () => {
+          throw Object.assign(new Error('DLP blocked'), { code: 'EACCES' })
+        },
+        directWriteFn: async (fh, bytes) => {
+          enteredDirectWrite()
+          await writePaused
+          backupIntactAfterRead = existsSync(recoveryPathOf(file))
+          await fh.write(bytes, 0, bytes.length, 0)
+          await fh.truncate(bytes.length)
+        }
+      }
+    })
+
+    // 预先触发一次健康读，在写盘中途再并行触发另一次无缓存读取
+    const writePromise = store.write([{ id: 'updated' }])
+    await directWriteEntered
+    // 绕开内存缓存直接模拟另一侧冷读撞上正在执行的降级直写
+    const reader = new JsonStore<RecordItem[]>(file, () => [])
+    expect(await store.read()).toEqual([{ id: 'updated' }])
+    expect(existsSync(recoveryPathOf(file))).toBe(true)
+    releaseWrite()
+    await writePromise
+    expect(backupIntactAfterRead).toBe(true)
+    expect(await reader.read()).toEqual([{ id: 'updated' }])
+  })
+
+  it('防抖异步 flush 失败不再静默吞错：必须打印 console.error 并回调 onStoreWriteError', async () => {
+    const file = join(dir, 'data', 'debounce-fail.json')
+    const store = new JsonStore<RecordItem[]>(file, () => [], {
+      writeOptions: {
+        platform: 'linux',
+        retryBaseMs: 1,
+        renameFn: async () => {
+          throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+        }
+      }
+    })
+
+    const errors: StoreWriteErrorPayload[] = []
+    const off = onStoreWriteError((info) => errors.push(info))
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      await store.writeDebounced([{ id: 'will-fail' }], 15)
+      await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 2000 })
+      expect(errors[0]).toMatchObject({
+        file,
+        fileName: 'debounce-fail.json',
+        code: 'ENOSPC'
+      })
+      expect(errors[0].error).toContain('no space left on device')
+      expect(errSpy).toHaveBeenCalled()
+    } finally {
+      off()
+      errSpy.mockRestore()
+    }
   })
 })

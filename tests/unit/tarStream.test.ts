@@ -126,11 +126,22 @@ it.each([true, false])('目录流往返 gzip=%s，保留中文、空目录、长
   expect(await fs.readdir(join(remote, '空目录'))).toEqual([])
 })
 
-it('缓存拒绝 exec 的连接', async () => {
-  const exec = vi.fn((_cmd, cb) => cb(new Error('denied')))
+it('仅在探测正常完成 (done) 时缓存结果，瞬时 error/timeout 不毒化缓存', async () => {
+  // 1. 瞬时 exec 失败不缓存：下次调用重新探测并恢复成功
+  let attempt = 0
+  const exec = vi.fn((_cmd: string, cb: (err: Error | null, ch?: Channel) => void) => {
+    attempt += 1
+    if (attempt === 1) return cb(new Error('MaxSessions transient'))
+    const ch = new Channel()
+    cb(null, ch)
+    ch.finishRemote(Buffer.from('1 1\n'))
+  })
   const client = { exec } as unknown as Client
-  for (let i = 0; i < 2; i++) expect(await probeTarCaps(client)).toEqual({ tar: false, gzip: false })
-  expect(exec).toHaveBeenCalledTimes(1)
+  expect(await probeTarCaps(client)).toEqual({ tar: false, gzip: false })
+  expect(await probeTarCaps(client)).toEqual({ tar: true, gzip: true })
+  // 成功 (status === 'done') 后结果被缓存
+  expect(await probeTarCaps(client)).toEqual({ tar: true, gzip: true })
+  expect(exec).toHaveBeenCalledTimes(2)
 })
 
 it('下载期间取消立即销毁通道，并清除未提交文件', async () => {
@@ -183,8 +194,8 @@ const bad = head('bad')
 bad[0] ^= 1
 it.each([
   ['穿越', head('../evil')], ['绝对路径', head('/etc/passwd')],
-  ['盘符', head('C:/x')], ['反斜线', head('..\\evil')], ['空名', head('')],
-  ['坏校验和', bad], ['设备', head('dev', '3')], ['FIFO', head('pipe', '6')],
+  ['反斜线穿越', head('..\\evil')], ['盘符穿越', head('C:/../evil')],
+  ['空名', head('')], ['坏校验和', bad],
   ['PAX 穿越', head('../' + 'a'.repeat(120))]
 ] as const)('拒绝%s且禁止回退', async (_, block) => {
   const task = download(Buffer.concat([head('first'), block, eof]))
@@ -194,15 +205,50 @@ it.each([
   expect(await fs.readdir(root)).toEqual(['local', 'remote'])
 })
 
+it.each([
+  ['盘符非穿越名', head('C:/x')],
+  ['非穿越反斜线', head('dir/a\\b')],
+  ['字符设备', head('dev', '3')],
+  ['块设备', head('blk', '4')],
+  ['FIFO', head('pipe', '6')],
+  ['全局PAX', head('pax', 'g')],
+  ['GNU长链接K（先于路径校验）', head('/abs/or\\weird', 'K')]
+] as const)('特殊条目或 Windows 不兼容名 %s 抛出 TarUnavailableError 允许回退', async (_, block) => {
+  const task = download(Buffer.concat([head('first'), block, eof]))
+  await expect(task).rejects.toMatchObject({ canFallbackToSftp: true })
+  expect(await fs.readdir(local)).toEqual([])
+  expect(await fs.readdir(root)).toEqual(['local', 'remote'])
+})
+
+it('GNU.sparse PAX 记录抛出 TarUnavailableError 允许回退', async () => {
+  const paxLine = '22 GNU.sparse.major=1\n'
+  const paxData = Buffer.from(paxLine, 'utf8')
+  const pad = Buffer.alloc((512 - (paxData.length % 512)) % 512)
+  const paxHeader = head('PaxHeader', 'x', paxData.length)
+  const task = download(Buffer.concat([paxHeader, paxData, pad, head('sparse.img'), eof]))
+  await expect(task).rejects.toMatchObject({ canFallbackToSftp: true })
+  expect(await fs.readdir(local)).toEqual([])
+})
+
+it('commit() 跳过负 mtime 且容忍 utimes 失败不中途中断', async () => {
+  const pre1970 = encodeHeader({ name: 'old.txt', type: '0', size: 0, mtime: -86400, mode: 0o644 })
+  const utimesSpy = vi.spyOn(fs, 'utimes').mockRejectedValue(Object.assign(new Error('EPERM'), { code: 'EPERM' }))
+  await download(Buffer.concat([pre1970, head('ok1'), head('ok2'), eof]))
+  expect((await fs.readdir(local)).sort()).toEqual(['ok1', 'ok2', 'old.txt'])
+  // pre-1970 文件跳过 utimes，仅对非负 mtime 文件调用且失败不中止提交
+  expect(utimesSpy).toHaveBeenCalledTimes(2)
+})
+
 it.each([1, 513, 1024, 1536, 2047])('拒绝截断至 %i 字节的归档', async length => {
   const data = Buffer.concat([head('a', '0', 512), Buffer.alloc(512), eof])
   await expect(download(data.subarray(0, length))).rejects.toThrow(/截断/)
   expect(await fs.readdir(local)).toEqual([])
 })
 
-it('完整 gzip 后远端失败仍不发布', async () => {
+it('完整 gzip 后远端非零退出仍不发布，且抛出 TarUnavailableError 允许回退 SFTP', async () => {
   const data = gzipSync(Buffer.concat([head('a'), eof]))
-  await expect(download(data, 1, true)).rejects.toThrow(/exit 1/)
+  const task = download(data, 1, true)
+  await expect(task).rejects.toMatchObject({ canFallbackToSftp: true, message: expect.stringMatching(/exit 1/) })
   expect(await fs.readdir(local)).toEqual([])
 })
 

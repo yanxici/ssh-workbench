@@ -7,12 +7,21 @@ import { checkpoint, commitTransfer } from './transferHelpers'
 import type { TransferControl } from './types'
 
 function relativeName(name: string, dir: boolean): string {
-  if (!name || name.includes('\0') || name.includes('\\') || name.startsWith('/')) {
+  if (!name || name.includes('\0') || name.startsWith('/')) {
     throw new Error('tar 路径无效')
+  }
+  if (name.split(/[/\\]/).some(p => p === '..')) {
+    throw new Error('tar 路径越界')
+  }
+  if (name.includes('\\')) {
+    throw new TarUnavailableError('tar 路径含反斜线')
   }
   const parts = name.split('/').filter(p => p !== '.')
   if (dir && parts.at(-1) === '') parts.pop()
-  if ((!dir && !parts.length) || parts.some(p => !p || p === '..' || /^[a-z]:/i.test(p))) {
+  if (parts.some(p => /^[a-z]:/i.test(p))) {
+    throw new TarUnavailableError('tar 路径含盘符语法')
+  }
+  if ((!dir && !parts.length) || parts.some(p => !p)) {
     throw new Error('tar 路径越界')
   }
   if (parts.length > MAX_WALK_DEPTH + 1) throw new Error('tar 目录过深')
@@ -114,9 +123,9 @@ export class TarExtractor {
 
   private async entry(reader: Reader, entry: TarEntry): Promise<void> {
     const { type, size, mtime } = entry
+    if (type === '1' || type === '2' || type === 'K') throw new TarUnavailableError('tar 包含链接')
+    if (type !== '5' && type !== '0') throw new TarUnavailableError('不支持的 tar 文件类型')
     const name = relativeName(entry.name, type === '5')
-    if (type === '1' || type === '2') throw new TarUnavailableError('tar 包含链接')
-    if (type !== '5' && type !== '0') throw new Error('不支持的 tar 文件类型')
     if (this.seen.has(name)) throw new Error('tar 路径重复')
     this.seen.add(name)
     if (this.seen.size > DOWNLOAD_FILE_LIMIT * 2) throw new TarUnavailableError('目录条目过多')
@@ -162,8 +171,10 @@ export class TarExtractor {
       try {
         await commitTransfer(ctl, async () => {
           await fs.rename(file.temp, file.target)
-          const time = new Date(file.mtime * 1000)
-          await fs.utimes(file.target, time, time)
+          if (file.mtime >= 0) {
+            const time = new Date(file.mtime * 1000)
+            await fs.utimes(file.target, time, time).catch(() => undefined)
+          }
         })
       } finally {
         // 字节模式默认只提交一次，目录中后续文件仍须允许取消。

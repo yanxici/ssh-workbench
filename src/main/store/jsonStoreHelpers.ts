@@ -20,9 +20,17 @@ export interface StoreNoticePayload {
   backup?: string
 }
 export type StoreNoticeNotifier = (info: StoreNoticePayload) => void
+export interface StoreWriteErrorPayload {
+  file: string
+  fileName: string
+  error: string
+  code?: string
+}
+export type StoreWriteErrorNotifier = (info: StoreWriteErrorPayload) => void
 
 const corruptNotifiers: StoreCorruptNotifier[] = []
 const noticeNotifiers: StoreNoticeNotifier[] = []
+const writeErrorNotifiers: StoreWriteErrorNotifier[] = []
 const seenDegradedFiles = new Set<string>()
 
 export function onStoreCorrupt(fn: StoreCorruptNotifier): void {
@@ -58,6 +66,24 @@ export function notifyStoreNotice(payload: StoreNoticePayload): void {
       fn(payload)
     } catch {
       /* 提示自身失败不能影响写盘或恢复结果 */
+    }
+  }
+}
+
+export function onStoreWriteError(fn: StoreWriteErrorNotifier): () => void {
+  writeErrorNotifiers.push(fn)
+  return () => {
+    const idx = writeErrorNotifiers.indexOf(fn)
+    if (idx >= 0) writeErrorNotifiers.splice(idx, 1)
+  }
+}
+
+export function notifyStoreWriteError(payload: StoreWriteErrorPayload): void {
+  for (const fn of writeErrorNotifiers) {
+    try {
+      fn(payload)
+    } catch {
+      /* 提示自身失败不能影响主流程 */
     }
   }
 }
@@ -334,30 +360,37 @@ export async function atomicWriteJson<T>(
   }
 }
 
-/**
- * 尝试从同目录 `.portix-recover` 恢复数据：
- * 仅在备份存在且 JSON 合法时生效；恢复写回主文件时不覆写健康备份，写回成功后清理备份并触发通知。
- */
-export async function tryRecoverFromBackup<T>(
-  file: string,
-  options: AtomicWriteOptions = {}
-): Promise<{ recovered: true; value: T } | { recovered: false }> {
+/** 读取并校验同目录 `.portix-recover` 备份（纯读，不改磁盘状态） */
+export async function readRecoveryBackup<T>(
+  file: string
+): Promise<{ found: true; value: T; backup: string } | { found: false }> {
   const backup = recoveryPathOf(file)
   let raw: string
   try {
     raw = await fs.readFile(backup, 'utf-8')
   } catch {
-    return { recovered: false }
+    return { found: false }
   }
-  let parsed: T
   try {
-    parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as T
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as T
+    return { found: true, value: parsed, backup }
   } catch {
-    return { recovered: false }
+    return { found: false }
   }
+}
+
+/** 将已解析的恢复数据写回主文件（不覆写健康备份）、成功后清理备份并触发通知 */
+export async function commitRecoveryBackup<T>(
+  file: string,
+  value: T,
+  backup: string,
+  options: AtomicWriteOptions = {}
+): Promise<boolean> {
+  let persisted = false
   try {
-    await atomicWriteJson(file, parsed, { ...options, saveRecoveryCopy: false })
+    await atomicWriteJson(file, value, { ...options, saveRecoveryCopy: false })
     await fs.rm(backup, { force: true }).catch(() => undefined)
+    persisted = true
   } catch {
     /* 若主文件暂时写不回，仍先返回内存可用数据并保留备份 */
   }
@@ -367,7 +400,21 @@ export async function tryRecoverFromBackup<T>(
     fileName: basename(file),
     backup
   })
-  return { recovered: true, value: parsed }
+  return persisted
+}
+
+/**
+ * 尝试从同目录 `.portix-recover` 恢复数据：
+ * 仅在备份存在且 JSON 合法时生效；恢复写回主文件时不覆写健康备份，写回成功后清理备份并触发通知。
+ */
+export async function tryRecoverFromBackup<T>(
+  file: string,
+  options: AtomicWriteOptions = {}
+): Promise<{ recovered: true; value: T } | { recovered: false }> {
+  const found = await readRecoveryBackup<T>(file)
+  if (!found.found) return { recovered: false }
+  await commitRecoveryBackup(file, found.value, found.backup, options)
+  return { recovered: true, value: found.value }
 }
 
 /** 数据根目录：%APPDATA%/ssh-workbench/data（随平台自动变化） */

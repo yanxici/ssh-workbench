@@ -21,10 +21,19 @@ interface Monitor {
 
 function closeChannel(channel: ClientChannel): void {
   try {
+    channel.signal?.('TERM')
+  } catch {
+    // 部分精简 SSH 服务不支持 signal 请求或通道已关闭。
+  }
+  try {
     channel.close()
   } catch {
     // 连接可能已先于采样器关闭。
-    channel.destroy()
+  }
+  try {
+    channel.destroy?.()
+  } catch {
+    /* ignore */
   }
 }
 
@@ -58,10 +67,13 @@ export class MetricsSampler {
       if (suspended) {
         monitor.cancel?.()
         monitor.cancel = undefined
-      } else if (sessionManager.statusOf(id) === 'connected' && sessionManager.getClient(id)) {
-        this.run(id, monitor)
       } else {
-        this.stop(id)
+        const status = sessionManager.statusOf(id)
+        if ((status === 'connected' && sessionManager.getClient(id)) || status === 'connecting') {
+          this.run(id, monitor)
+        } else {
+          this.stop(id)
+        }
       }
     }
   }

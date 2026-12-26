@@ -10,7 +10,8 @@ import { zmodemManager } from '../zmodemBridge'
 import {
   buildConnectConfig,
   humanizeConnectError,
-  takeHostKeyMismatch
+  takeHostKeyMismatch,
+  type HostKeyFailureReason
 } from '../connectConfig'
 import {
   HOSTKEY_MESSAGE_PREFIX,
@@ -21,17 +22,46 @@ import {
   type SessionRecord
 } from './types'
 
+const JUMP_REVOKED_PREFIX = '跳板机主机密钥已被吊销'
+const JUMP_CERT_INVALID_PREFIX = '跳板机主机证书校验失败'
+
 /**
- * 指纹冲突的统一措辞。
- * isJump 决定主语是「跳板机」还是「目标机」，避免把跳板机指纹冲突归咎到目标主机。
+ * 指纹冲突 / 吊销 / 证书无效的统一措辞。
+ * isJump 决定主语是「跳板机」还是「目标机」，避免把跳板机问题归咎到目标主机。
  */
 export function hostKeyMismatchMessage(
   conn: { host: string; port: number },
-  mismatch: { actual: string; known: string | null },
+  mismatch: {
+    actual: string
+    known: string | null
+    reason?: HostKeyFailureReason
+    detail?: string
+  },
   isJump: boolean
 ): string {
-  const who = isJump ? HOSTKEY_MESSAGE_PREFIX : '主机指纹已变化'
+  const reason = mismatch.reason ?? 'mismatch'
   const where = isJump ? '跳板机' : '设备'
+  if (reason === 'revoked') {
+    const title = isJump ? JUMP_REVOKED_PREFIX : '主机密钥已被吊销'
+    const detail = mismatch.detail ?? '命中 OpenSSH known_hosts 中的 @revoked 规则'
+    return (
+      `${title}（${conn.host}:${conn.port}）\n` +
+      `${where}当前：${mismatch.actual}\n` +
+      `原因：${detail}\n` +
+      '该密钥已被显式吊销，禁止通过更新指纹绕过，请联系管理员核查。'
+    )
+  }
+  if (reason === 'cert-invalid') {
+    const title = isJump ? JUMP_CERT_INVALID_PREFIX : '主机证书校验失败'
+    const detail = mismatch.detail ?? '服务端主机证书无效、已过期或与目标主机不匹配'
+    return (
+      `${title}（${conn.host}:${conn.port}）\n` +
+      `${where}当前：${mismatch.actual}\n` +
+      `原因：${detail}\n` +
+      '请检查服务端主机证书与 ~/.ssh/known_hosts 的 @cert-authority 配置。'
+    )
+  }
+  const who = isJump ? HOSTKEY_MESSAGE_PREFIX : '主机指纹已变化'
   const tip = isJump
     ? '请到 设置 → 已知主机指纹 找到这台跳板机，确认新指纹后再连接。'
     : '若设备确实重装系统或升级过固件，请到 设置 → 已知主机指纹 点该记录上的指纹按钮确认更新。'
@@ -45,8 +75,14 @@ export function hostKeyMismatchMessage(
 
 export function describeError(err: unknown, conn: Connection): string {
   const raw = err instanceof Error ? err.message : String(err)
-  // 跳板机指纹冲突已在 jumpError 里成文，别再套一层目标机的措辞
-  if (raw.startsWith(HOSTKEY_MESSAGE_PREFIX)) return raw
+  // 跳板机指纹/吊销/证书错误已在 jumpError 里成文，别再套一层目标机的措辞
+  if (
+    raw.startsWith(HOSTKEY_MESSAGE_PREFIX) ||
+    raw.startsWith(JUMP_REVOKED_PREFIX) ||
+    raw.startsWith(JUMP_CERT_INVALID_PREFIX)
+  ) {
+    return raw
+  }
   if (/host key|verif|Host denied/i.test(raw)) {
     const mismatch = takeHostKeyMismatch(conn.host, conn.port)
     if (mismatch) {
@@ -98,17 +134,23 @@ async function buildHop(
       hostKey.fingerprint = (await getKnownHost(host, port))?.fingerprint
     }
   }
-  const config = await buildConnectConfig(target, secret, settings, fingerprint => {
-    hostKey.fingerprint = fingerprint
-  })
-  return {
+  const hop: SshHop = {
     ...target,
     hostKey,
-    config,
+    config: {},
     strictHostKey: settings.strictHostKey,
     // 主线严格模式首次信任会写入已知主机，关闭校验时则仅本次有效。
     acceptOnce: !settings.strictHostKey
   }
+  hop.config = await buildConnectConfig(target, secret, settings, (fingerprint, meta) => {
+    // CA 信任的主机证书不落入 known-hosts.json，若本地无同指纹记录则绕过连接池，
+    // 防止下次 acquire() 的 refresh() 与池内 trustedChain 永久失配。
+    if (meta?.caTrusted && hostKey.fingerprint !== fingerprint) {
+      hop.acceptOnce = true
+    }
+    hostKey.fingerprint = fingerprint
+  })
+  return hop
 }
 
 async function openChannel(

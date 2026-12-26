@@ -19,7 +19,7 @@ import { app } from 'electron'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ErrorEntry, ErrorLogStats } from '@shared/types'
-import { JsonStore, dataDir, onStoreCorrupt, onStoreNotice } from './jsonStore'
+import { JsonStore, dataDir, onStoreCorrupt, onStoreNotice, onStoreWriteError } from './jsonStore'
 import { redactSecrets } from './redact'
 import { recordRuntimeLog } from './runtimeLog'
 
@@ -158,6 +158,17 @@ onStoreNotice((notice) => {
       detail: `主文件缺失或损坏，已自动从 .portix-recover 备份还原并写回主文件。`
     })
   }
+})
+
+onStoreWriteError((info) => {
+  // 避免 error-log.json 自身写盘失败触发递归记日志
+  if (info.fileName === 'error-log.json') return
+  void recordError({
+    level: 'error',
+    source: 'store:write',
+    title: `数据文件异步保存失败：${info.fileName}`,
+    detail: info.code ? `${info.code}: ${info.error}` : info.error
+  })
 })
 
 /** 读取全部（新的在前） */

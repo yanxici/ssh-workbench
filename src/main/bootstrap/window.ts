@@ -8,6 +8,7 @@ import { pickIconPath } from '../window/icon'
 import { isWebUrl } from '../util/urlGuard'
 import { isInternalPageUrl, registerInternalPageUrl } from '../util/internalPage'
 import { bootLog, log, type StartupPrefs } from './logging'
+import { flushStoreNoticesOnDomReady, resetStoreNoticeDelivery } from './wiring'
 
 /* ------------------------------------------------------------------ *
  *  主窗口创建与导航安全守卫
@@ -60,8 +61,12 @@ export function createWindow(startupPrefs: StartupPrefs): BrowserWindow {
   })
 
   setMainWindow(win)
+  resetStoreNoticeDelivery()
   const smoke = process.argv.includes('--smoke') || process.env.SSHW_SMOKE === '1'
   bindCloseGuard(win, smoke)
+  win.webContents.once('dom-ready', () => {
+    flushStoreNoticesOnDomReady()
+  })
   win.once('ready-to-show', () => {
     log('window ready-to-show')
     bootLog('window ready-to-show')
@@ -69,7 +74,10 @@ export function createWindow(startupPrefs: StartupPrefs): BrowserWindow {
     log('window shown')
     bootLog('window shown')
   })
-  win.on('closed', () => setMainWindow(null))
+  win.on('closed', () => {
+    resetStoreNoticeDelivery()
+    setMainWindow(null)
+  })
 
   /*
    * 外部链接交给系统浏览器 —— 但只放行 http/https。

@@ -18,7 +18,8 @@ import {
   RUNTIME_PREV_LOG_FILE,
   RuntimeLogWriter
 } from '../../src/main/store/runtimeLog'
-import { buildSupportEntries } from '../../src/main/store/supportBundle'
+import { redactSecrets } from '../../src/main/store/redact'
+import { buildSupportEntries, redactUrlCredentials } from '../../src/main/store/supportBundle'
 
 describe('有界脱敏运行日志（runtimeLog.ts）', () => {
   let dir = ''
@@ -160,5 +161,54 @@ describe('有界脱敏运行日志（runtimeLog.ts）', () => {
     expect(prevEntry).toBeDefined()
     expect(activeEntry?.data.toString('utf-8')).not.toContain('leak_in_active')
     expect(prevEntry?.data.toString('utf-8')).not.toContain('secret_prev_tok')
+  })
+
+  it('boot.log 脱敏覆盖引号值、JSON、Basic/Bearer、proxy_passwd、含 @ 的代理密码、内嵌引号与截断引号', () => {
+    const bootRaw = [
+      'password="quoted secret val"',
+      '{"password":"jsonSecret99","host":"ok.example.com"}',
+      'Authorization: Bearer tok_12345 Authorization: Basic dXNlcjpwYXNzMTIz',
+      'proxy_passwd=proxSecret88',
+      'proxy=http://alice:p@secretAtTail@proxy.internal:8080/api?email=ops@example.com',
+      'http=bob:p@tailTwo@proxy2.internal:3128',
+      'password=abc"def123 next=ok',
+      'password="very long clipped secret without closing quote'
+    ].join('\n')
+
+    const entries = buildSupportEntries({
+      version: '2.9.6',
+      appInfo: { 版本: '2.9.6' },
+      settingsJson: JSON.stringify({
+        update: { proxyUrl: 'http://alice:p@secretAtTail@proxy.internal:8080' }
+      }),
+      errorText: 'ok',
+      bootLog: bootRaw
+    })
+
+    const bootText = entries.find((e) => e.name === 'boot.log')?.data.toString('utf-8') ?? ''
+    expect(bootText).not.toContain('quoted secret val')
+    expect(bootText).not.toContain('jsonSecret99')
+    expect(bootText).not.toContain('tok_12345')
+    expect(bootText).not.toContain('dXNlcjpwYXNzMTIz')
+    expect(bootText).not.toContain('proxSecret88')
+    expect(bootText).not.toContain('secretAtTail')
+    expect(bootText).not.toContain('tailTwo')
+    expect(bootText).not.toContain('def123')
+    expect(bootText).not.toContain('very long clipped secret')
+    expect(bootText).toContain('http://***@proxy.internal:8080/api?email=ops@example.com')
+    expect(bootText).toContain('http=***@proxy2.internal:3128')
+    expect(bootText).toContain('ok.example.com')
+    expect(bootText).toContain('next=ok')
+
+    const settingsText = entries.find((e) => e.name === 'settings.json')?.data.toString('utf-8') ?? ''
+    expect(settingsText).not.toContain('secretAtTail')
+    expect(settingsText).toContain('http://***@proxy.internal:8080')
+
+    // 直接覆盖 redactUrlCredentials 与 redactSecrets 的边界反例
+    expect(redactUrlCredentials('http://alice:p@ssword@proxy:8080')).toBe('http://***@proxy:8080')
+    expect(redactSecrets('Authorization: Basic YWRtaW46c2VjcmV0')).toBe('Authorization: Basic ***')
+    expect(redactSecrets('password=abc"def123 host=ok')).toBe('password=*** host=ok')
+    expect(redactSecrets('password="clipped secret\nhost=ok')).toBe('password="***\nhost=ok')
+    expect(redactSecrets('{"password":"clipped_json_secret')).toBe('{"password":"***')
   })
 })

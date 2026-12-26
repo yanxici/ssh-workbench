@@ -91,7 +91,9 @@ export function createStreamDecoder(encoding: TextEncoding): StreamTextDecoder {
   }
   const decoder = new TextDecoder(encoding)
   let fatalChecker: TextDecoder | null =
-    encoding === 'utf-8' ? new TextDecoder('utf-8', { fatal: true }) : null
+    encoding === 'utf-8' || encoding === 'utf-16le' || encoding === 'utf-16be'
+      ? new TextDecoder(encoding, { fatal: true })
+      : null
   return {
     get decodeErrors() {
       return hadError

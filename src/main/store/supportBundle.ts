@@ -52,22 +52,13 @@ runtime.log    有界脱敏运行日志（单文件上限 512KB，连同 runtime
 /** 脱敏 URL / 代理规则中内嵌的账号密码（如 http://user:pass@host 或 http=user:pass@host） */
 export function redactUrlCredentials(text: string): string {
   return text
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi, '$1***@')
-    .replace(/(^|[=;\s])[^\s/=;@]+:[^\s/=;@]*@/g, '$1***@')
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, '$1***@')
+    .replace(/(^|[=;\s])[^\s/=;@]+:[^\s/=;?#]*@/g, '$1***@')
 }
 
 /** 脱敏 boot.log 中的口令、URL 凭据与私钥块（兜底旧版未脱敏落盘的历史日志） */
 function redactBootLog(text: string): string {
-  return redactUrlCredentials(text)
-    .replace(
-      /((?:password|passwd|pwd|passphrase|proxyPassword|proxy_password|secret|token|apikey|api_key)\s*[=:]\s*)([^\s,;'"`\]}]+)/gi,
-      '$1***'
-    )
-    .replace(
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-      '[PRIVATE KEY REDACTED]'
-    )
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/g, '[PRIVATE KEY REDACTED]')
+  return redactSecrets(redactUrlCredentials(text))
 }
 
 /**

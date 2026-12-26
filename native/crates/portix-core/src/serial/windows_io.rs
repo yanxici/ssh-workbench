@@ -9,12 +9,13 @@ use windows_sys::Win32::Foundation::{
     ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, GetLastError, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::ReadFile;
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult};
+use windows_sys::Win32::System::IO::GetOverlappedResult;
 use windows_sys::Win32::System::Threading::{INFINITE, ResetEvent, WaitForMultipleObjects};
 
 use super::types::SerialEvent;
 use super::windows_dcb::{
-    OwnedHandles, clear_comm_errors, overlapped_with_event, should_check_comm_errors,
+    OwnedHandles, cancel_overlapped_preserving_error, clear_comm_errors, overlapped_with_event,
+    should_check_comm_errors,
 };
 
 const READ_BUFFER_BYTES: usize = 16 * 1024;
@@ -73,15 +74,14 @@ fn drain_available_rx(
                     }
                     on_event(SerialEvent::Data(buf[..read_n as usize].to_vec()));
                 } else {
-                    // SAFETY: 取消本次栈上重叠读取并阻塞等待内核释放 `ov`，防悬垂写入。
-                    unsafe {
-                        CancelIoEx(handles.port.raw(), &ov);
-                        let _ = GetOverlappedResult(handles.port.raw(), &ov, &mut read_n, 1);
-                    }
+                    // SAFETY: 先捕获 WAIT_FAILED 错误码再取消栈上重叠读取并等待内核释放 `ov`。
+                    let wait_err = unsafe {
+                        cancel_overlapped_preserving_error(handles.port.raw(), &ov, &mut read_n)
+                    };
                     if wait == WAIT_OBJECT_0 + 1 {
                         return Err(None);
                     }
-                    return Err(Some(io::Error::last_os_error()));
+                    return Err(Some(wait_err));
                 }
             }
             ERROR_OPERATION_ABORTED if stop.load(Ordering::Acquire) => return Err(None),
@@ -164,13 +164,11 @@ pub(super) fn reader_loop(
                     }
                 } else {
                     let mut dummy = 0u32;
-                    unsafe {
-                        CancelIoEx(handles.port.raw(), &ov);
-                        let _ = GetOverlappedResult(handles.port.raw(), &ov, &mut dummy, 1);
-                    }
+                    let wait_err = unsafe {
+                        cancel_overlapped_preserving_error(handles.port.raw(), &ov, &mut dummy)
+                    };
                     if wait != WAIT_OBJECT_0 + 1 {
-                        let err = io::Error::last_os_error();
-                        emit_read_error(&stop, &err, &mut on_event);
+                        emit_read_error(&stop, &wait_err, &mut on_event);
                     }
                     break;
                 }
