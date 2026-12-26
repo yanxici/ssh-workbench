@@ -1,5 +1,12 @@
 import { describe, test, expect } from 'vitest'
-import { analyzePaste, stripMarkdownFence } from '@/lib/pasteGuard'
+import {
+  analyzePaste,
+  isTerminalBufferSensitive,
+  looksLikeSecretPrompt,
+  shouldRecordTerminalInput,
+  stripMarkdownFence
+} from '@/lib/pasteGuard'
+import { createInputTracker } from '@/lib/shellCwd'
 import { decideDropAction, countDraggedFiles } from '@/lib/terminalDrop'
 
 const DANGER = ['rm -rf', 'mkfs', 'dd if=', 'shutdown', 'reboot', 'poweroff']
@@ -146,5 +153,72 @@ describe('terminalDrop: countDraggedFiles', () => {
 
   test('C5: files 非空时 items 不参与计数', () => {
     expect(countDraggedFiles({ files: [1], items: [{ kind: 'file' }, { kind: 'file' }] })).toBe(1)
+  })
+})
+
+describe('pasteGuard: 敏感提示行与备用屏粘贴保护', () => {
+  test('识别密码/口令/密钥短语/令牌提示行，且不误伤普通 shell 提示符', () => {
+    for (const prompt of [
+      '[sudo] password for alice: ',
+      'root@10.0.0.1 password:',
+      "Enter passphrase for key '/root/.ssh/id_ed25519': ",
+      'Enter passwd: ',
+      'Enter secret: ',
+      'API-Token: ',
+      'OTP: ',
+      'PIN: ',
+      'Verification code: ',
+      '请输入密码: ',
+      '请输入口令：'
+    ]) {
+      expect(looksLikeSecretPrompt(prompt), prompt).toBe(true)
+      expect(shouldRecordTerminalInput(false, prompt), prompt).toBe(false)
+    }
+
+    for (const safe of [
+      'root@web01:~# ',
+      'dev@secret-host:/etc/passwd$ ',
+      'user@token-box:~$ ',
+      '[ops@db01 /var/log]$ '
+    ]) {
+      expect(looksLikeSecretPrompt(safe), safe).toBe(false)
+      expect(shouldRecordTerminalInput(false, safe), safe).toBe(true)
+    }
+  })
+
+  test('备用屏（vim/top/less）无论当前行内容均禁止记录历史', () => {
+    expect(shouldRecordTerminalInput(true, 'root@web01:~# ')).toBe(false)
+    expect(
+      isTerminalBufferSensitive({
+        active: {
+          type: 'alternate',
+          baseY: 0,
+          cursorY: 0,
+          length: 1,
+          getLine: () => ({ translateToString: () => 'root@web01:~# ' })
+        }
+      })
+    ).toBe(true)
+  })
+
+  test('正常缓冲命中敏感提示行时判定敏感，且 InputTracker.reset 清空行缓冲', () => {
+    expect(
+      isTerminalBufferSensitive({
+        active: {
+          type: 'normal',
+          baseY: 0,
+          cursorY: 0,
+          length: 1,
+          getLine: () => ({ translateToString: () => '[sudo] password for ops: ' })
+        }
+      })
+    ).toBe(true)
+
+    const tracker = createInputTracker()
+    tracker.feed('cd /var/secret-draft')
+    expect(tracker.line).toBe('cd /var/secret-draft')
+    tracker.reset()
+    expect(tracker.line).toBe('')
+    expect(tracker.feed('\r')).toBeNull()
   })
 })

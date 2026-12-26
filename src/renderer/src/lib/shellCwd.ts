@@ -43,6 +43,8 @@ const PASTE_END = '\x1b[201~'
 export interface InputTracker {
   /** 送入一段用户输入（xterm onData 的原始字节）；返回整行命令，或 null */
   feed(data: string): string | null
+  /** 立即清空未回车行缓冲与中间转义态（敏感提示行 / 备用屏粘贴保护用） */
+  reset(): void
   /** 当前尚未回车的缓冲（诊断 / 测试用） */
   readonly line: string
 }
@@ -71,6 +73,13 @@ export function createInputTracker(): InputTracker {
   return {
     get line(): string {
       return buf
+    },
+
+    reset(): void {
+      buf = ''
+      unknown = false
+      esc = ''
+      paste = false
     },
 
     feed(data: string): string | null {

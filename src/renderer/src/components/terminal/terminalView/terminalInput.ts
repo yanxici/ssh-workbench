@@ -1,8 +1,9 @@
 import type { Terminal } from '@xterm/xterm'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
-import { feedTerminalInput } from '@/stores/cwdStore'
+import { clearTerminalInputBuffer, feedTerminalInput } from '@/stores/cwdStore'
 import { useSplitStore } from '@/stores/splitStore'
 import { paneOwnerOf } from '@/lib/paneRegistry'
+import { shouldRecordTerminalInput } from '@/lib/pasteGuard'
 import { resolveSyncTargets } from '@/lib/tabUnread'
 
 /**
@@ -35,6 +36,16 @@ export function readActiveNormalLine(term: Terminal): string | null {
 }
 
 /**
+ * 判断终端当前是否处于敏感提示行（密码/口令/密钥短语/令牌）或备用屏（全屏程序）。
+ * 命中时输入与粘贴均应清空行缓冲并阻断写入命令历史。
+ */
+export function isTerminalSensitiveContext(term: Terminal): boolean {
+  const altScreen = term.buffer.active.type !== 'normal'
+  if (altScreen) return true
+  return !shouldRecordTerminalInput(false, readActiveNormalLine(term))
+}
+
+/**
  * 同步输入：把「一次按键该发给谁」算出来并投递。
  *
  * 三个必守的边界（都是设计文档 Review Focus #5 点名的地方）：
@@ -61,6 +72,10 @@ export function sendTerminalInput(sessionId: string, data: string): void {
     for (const targetId of targets) {
       if (targetId === sessionId) continue
       const peerTerm = terminalRegistry.get(targetId)?.term
+      if (peerTerm && isTerminalSensitiveContext(peerTerm)) {
+        clearTerminalInputBuffer(targetId)
+        continue
+      }
       const peerLine = peerTerm && hasEnter ? readActiveNormalLine(peerTerm) : null
       feedTerminalInput(targetId, data, peerLine)
     }

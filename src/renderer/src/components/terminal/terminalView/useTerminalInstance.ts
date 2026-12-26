@@ -1,12 +1,21 @@
 import { useEffect } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import { terminalRegistry, useSessionStore } from '@/stores/sessionStore'
-import { applyOsc7, applyOscTitle, feedTerminalInput } from '@/stores/cwdStore'
+import {
+  applyOsc7,
+  applyOscTitle,
+  clearTerminalInputBuffer,
+  feedTerminalInput
+} from '@/stores/cwdStore'
 import { useSplitStore } from '@/stores/splitStore'
 import { forgetSessionData, markSessionReady } from '@/lib/sessionDataBus'
 import { createTerminal } from './createTerminal'
 import { attachInputGuards } from './inputGuards'
-import { readActiveNormalLine, sendTerminalInput } from './terminalInput'
+import {
+  isTerminalSensitiveContext,
+  readActiveNormalLine,
+  sendTerminalInput
+} from './terminalInput'
 import type { MutableRef, ReadonlyRef, SearchCount } from './types'
 
 interface TerminalInstanceOptions {
@@ -103,13 +112,15 @@ export function useTerminalInstance({
         return
       }
       /*
-       * 顺手把用户敲的这一行喂给 cwd 追踪器（见 @/lib/shellCwd）。
-       * 放在发送之前：侧栏跟随的目标以「用户想去的目录」为准，
-       * 不必等远端命令真的执行完 —— 失败了也会由后续 OSC 0/7 校正。
-       * 回车时附带正常缓冲区当前逻辑行，让 Tab 补全与方向键翻历史也能识别。
+       * 终端处于密码/口令提示行或备用屏（vim/less/htop 等全屏程序）时，
+       * 严禁将输入/粘贴内容送入本地行缓冲或历史追踪，并立即清空旧缓冲。
        */
-      const activeLine = /[\r\n]/.test(data) ? readActiveNormalLine(term) : null
-      feedTerminalInput(sessionId, data, activeLine)
+      if (isTerminalSensitiveContext(term)) {
+        clearTerminalInputBuffer(sessionId)
+      } else {
+        const activeLine = /[\r\n]/.test(data) ? readActiveNormalLine(term) : null
+        feedTerminalInput(sessionId, data, activeLine)
+      }
       sendTerminalInput(sessionId, data)
     })
 

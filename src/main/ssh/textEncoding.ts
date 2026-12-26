@@ -11,30 +11,50 @@ import { loadIconv } from '../util/iconvLoader'
 export interface StreamTextDecoder {
   write: (buf: Buffer) => string
   end: () => string
+  /** 解码过程中是否遇到非法字节序列（lossy decode） */
+  readonly decodeErrors: boolean
 }
 
-export function detectTextEncoding(buf: Buffer): { content: string; encoding: TextEncoding } {
+export function detectTextEncoding(buf: Buffer): {
+  content: string
+  encoding: TextEncoding
+  decodeErrors: boolean
+} {
   if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
-    return { content: buf.subarray(3).toString('utf-8'), encoding: 'utf-8' }
+    const body = buf.subarray(3)
+    try {
+      const content = new TextDecoder('utf-8', { fatal: true }).decode(body)
+      return { content, encoding: 'utf-8', decodeErrors: false }
+    } catch {
+      return { content: body.toString('utf-8'), encoding: 'utf-8', decodeErrors: true }
+    }
   }
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
-    return { content: buf.subarray(2).toString('utf-16le'), encoding: 'utf-16le' }
+    const bodyLen = buf.length - 2
+    const oddTrailing = (bodyLen & 1) === 1
+    return {
+      content: buf.subarray(2, 2 + (bodyLen & ~1)).toString('utf-16le'),
+      encoding: 'utf-16le',
+      decodeErrors: oddTrailing
+    }
   }
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
     /*
      * Node 没有 utf-16be，用字节交换绕过去。
      * 截断的文件（奇数个字节）会让 swap16() 抛 RangeError，直接崩在打开文件上；
-     * 丢掉最后那个孤立字节，把剩下的照常显示出来。
+     * 丢掉最后那个孤立字节，把剩下的照常显示出来，并标记 decodeErrors 提示风险。
      */
-    const pairs = buf.length >= 3 ? buf.subarray(2, 2 + ((buf.length - 2) & ~1)) : Buffer.alloc(0)
+    const bodyLen = buf.length - 2
+    const oddTrailing = (bodyLen & 1) === 1
+    const pairs = buf.length >= 3 ? buf.subarray(2, 2 + (bodyLen & ~1)) : Buffer.alloc(0)
     const swapped = Buffer.from(pairs)
     swapped.swap16()
-    return { content: swapped.toString('utf-16le'), encoding: 'utf-16be' }
+    return { content: swapped.toString('utf-16le'), encoding: 'utf-16be', decodeErrors: oddTrailing }
   }
   try {
     // fatal 模式：遇到非法序列直接抛，不会静默替换成 U+FFFD
     const content = new TextDecoder('utf-8', { fatal: true }).decode(buf)
-    return { content, encoding: 'utf-8' }
+    return { content, encoding: 'utf-8', decodeErrors: false }
   } catch {
     /* 不是合法 UTF-8，继续往下猜 */
   }
@@ -42,25 +62,62 @@ export function detectTextEncoding(buf: Buffer): { content: string; encoding: Te
   try {
     const content = loadIconv().decode(buf, 'gb18030')
     // 解出来还带替换字符说明也不是 GB18030，别硬认
-    if (!content.includes('�')) return { content, encoding: 'gb18030' }
+    if (!content.includes('\uFFFD')) return { content, encoding: 'gb18030', decodeErrors: false }
   } catch {
     /* 走兜底 */
   }
-  return { content: buf.toString('utf-8'), encoding: 'utf-8' }
+  return { content: buf.toString('utf-8'), encoding: 'utf-8', decodeErrors: true }
 }
 
 export function createStreamDecoder(encoding: TextEncoding): StreamTextDecoder {
+  let hadError = false
   if (encoding === 'gb18030') {
     const decoder = loadIconv().getDecoder('gb18030')
     return {
-      write: (buf) => decoder.write(buf) ?? '',
-      end: () => decoder.end() ?? ''
+      get decodeErrors() {
+        return hadError
+      },
+      write: (buf) => {
+        const out = decoder.write(buf) ?? ''
+        if (out.includes('\uFFFD')) hadError = true
+        return out
+      },
+      end: () => {
+        const out = decoder.end() ?? ''
+        if (out.includes('\uFFFD')) hadError = true
+        return out
+      }
     }
   }
   const decoder = new TextDecoder(encoding)
+  let fatalChecker: TextDecoder | null =
+    encoding === 'utf-8' ? new TextDecoder('utf-8', { fatal: true }) : null
   return {
-    write: (buf) => decoder.decode(buf, { stream: true }),
-    end: () => decoder.decode()
+    get decodeErrors() {
+      return hadError
+    },
+    write: (buf) => {
+      if (fatalChecker) {
+        try {
+          fatalChecker.decode(buf, { stream: true })
+        } catch {
+          hadError = true
+          fatalChecker = null
+        }
+      }
+      return decoder.decode(buf, { stream: true })
+    },
+    end: () => {
+      if (fatalChecker) {
+        try {
+          fatalChecker.decode()
+        } catch {
+          hadError = true
+          fatalChecker = null
+        }
+      }
+      return decoder.decode()
+    }
   }
 }
 
@@ -75,9 +132,11 @@ export function decodeStreamStart(first: Buffer): {
   encoding: TextEncoding
   decoder: StreamTextDecoder
   content: string
+  decodeErrors: boolean
 } {
   let encoding: TextEncoding
   let body = first
+  let initialDecodeErrors = false
   if (first.length >= 3 && first[0] === 0xef && first[1] === 0xbb && first[2] === 0xbf) {
     encoding = 'utf-8'
     body = first.subarray(3)
@@ -99,15 +158,22 @@ export function decodeStreamStart(first: Buffer): {
       try {
         // 流式 decoder 会把不完整的多字节尾巴留在内部，不会误报 U+FFFD
         const probe = loadIconv().getDecoder('gb18030').write(first)
-        gbk = !probe.includes('�')
+        gbk = !probe.includes('\uFFFD')
       } catch {
         gbk = false
       }
       encoding = gbk ? 'gb18030' : 'utf-8'
+      if (!gbk) initialDecodeErrors = true
     }
   }
   const decoder = createStreamDecoder(encoding)
-  return { encoding, decoder, content: decoder.write(body) }
+  const content = decoder.write(body)
+  return {
+    encoding,
+    decoder,
+    content,
+    decodeErrors: initialDecodeErrors || decoder.decodeErrors
+  }
 }
 
 /**
@@ -127,4 +193,3 @@ export function encodeText(content: string, encoding: TextEncoding): Buffer {
   }
   return loadIconv().encode(content, 'gb18030')
 }
-

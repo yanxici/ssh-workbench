@@ -89,6 +89,13 @@ export interface RemoteText {
   encoding: TextEncoding
   /** 实际读取到的原始字节数；编码可能让字符数不同，冲突检测要用它对齐远端大小 */
   bytes?: number
+  /** 解码过程中存在无法识别的乱码字节（lossy decode） */
+  decodeErrors?: boolean
+}
+
+export interface RemoteWriteOptions {
+  /** 确认覆盖含乱码文件时保留远端备份副本（不清理 .portix-bak-*） */
+  preserveBackup?: boolean
 }
 
 /** 流式读取实际采用的通道类型 */
@@ -115,6 +122,8 @@ export interface RemoteTextStreamStart {
   mode?: RemoteTextReadMode
   /** 本次从 gzip 回退到 sftp 时的简短原因代码（未回退则省略） */
   fallbackReason?: string
+  /** 解码过程中存在无法识别的乱码字节（lossy decode） */
+  decodeErrors?: boolean
 }
 
 /** 流式读取的后续分块 */
@@ -122,6 +131,8 @@ export interface RemoteTextStreamChunk {
   content: string
   received: number
   done: boolean
+  /** 截至本分块解码过程中是否出现无法识别的乱码字节 */
+  decodeErrors?: boolean
 }
 
 /** 只读大文件查看：按字节窗口读取的一段文本。 */

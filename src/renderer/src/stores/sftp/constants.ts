@@ -20,6 +20,8 @@ export interface EditorConflict extends EditorTabMeta {
   editSeq: number
   close: boolean
   open?: EditorTabMeta
+  /** 冲突原因：缺省为远端被外部修改；'decode-errors' 表示打开时含无法解码的乱码字节 */
+  reason?: 'remote-changed' | 'decode-errors'
 }
 
 /** 一次「选本地 → 上传」的结果：入队数 + 实际落点 */

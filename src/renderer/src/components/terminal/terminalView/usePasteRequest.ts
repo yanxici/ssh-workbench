@@ -1,11 +1,15 @@
 import { useCallback, useState } from 'react'
 import { terminalRegistry } from '@/stores/sessionStore'
+import { clearTerminalInputBuffer } from '@/stores/cwdStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { analyzePaste, type PasteAnalysis } from '@/lib/pasteGuard'
+import { isTerminalSensitiveContext } from './terminalInput'
 
 export interface PasteRequest {
   text: string
   analysis: PasteAnalysis
+  /** 当前终端正处于密码/口令提示行或备用屏 */
+  sensitiveContext: boolean
 }
 
 /**
@@ -15,9 +19,8 @@ export interface PasteRequest {
  * 不抢焦点。只有 pasteGuard 判定需要确认时才会拦下来 —— 拦截本身必须
  * 便宜，因为它挂在每一次 Ctrl+V 上。
  *
- * 设置用 getState() 现取而非闭包捕获：快捷键处理器注册在 init effect 里
- * （只依赖 sessionId），捕获的 settings 会一直是首次渲染那份，用户改了
- * 「多行确认」开关后不重启终端就永远不生效。
+ * 终端处于密码/口令提示行或备用屏时，无论是否弹出确认框，均立即清空本地行缓冲，
+ * 避免敏感粘贴内容落入命令行追踪或历史记录。
  */
 export function usePasteRequest(sessionId: string): {
   pasteRequest: PasteRequest | null
@@ -30,6 +33,9 @@ export function usePasteRequest(sessionId: string): {
   const requestPaste = useCallback(
     (raw: string): void => {
       if (!raw) return
+      const entry = terminalRegistry.get(sessionId)
+      const sensitiveContext = entry ? isTerminalSensitiveContext(entry.term) : false
+      if (sensitiveContext) clearTerminalInputBuffer(sessionId)
       const { terminal, dangerPatterns } = useSettingsStore.getState().settings
       const analysis = analyzePaste(raw, dangerPatterns, terminal.confirmMultilinePaste !== false)
       if (!analysis.shouldConfirm) {
@@ -38,12 +44,11 @@ export function usePasteRequest(sessionId: string): {
          * onData，而那条路已经统一走 sendTerminalInput —— 同步开启时自然
          * 跟着广播。在这里补一次广播等于每个字符发两遍。
          */
-        const entry = terminalRegistry.get(sessionId)
         entry?.term.paste(raw)
         entry?.term.focus()
         return
       }
-      setPasteRequest({ text: raw, analysis })
+      setPasteRequest({ text: raw, analysis, sensitiveContext })
     },
     [sessionId]
   )

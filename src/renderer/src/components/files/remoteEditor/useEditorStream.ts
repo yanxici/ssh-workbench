@@ -124,6 +124,9 @@ export function useEditorStream({
         }
         stream.machine = verdict.state
         seq += 1
+        if (chunk.decodeErrors) {
+          useSftpStore.getState().markEditorDecodeErrors(streamId)
+        }
         if (chunk.content) {
           savedDocRef.current = savedDocRef.current?.append(view.state.toText(chunk.content)) ?? null
           view.dispatch({

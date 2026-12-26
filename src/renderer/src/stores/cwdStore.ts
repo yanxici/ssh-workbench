@@ -144,6 +144,14 @@ function trackerOf(sessionId: string): InputTracker {
 }
 
 /**
+ * 立刻清空某会话的未提交命令行缓冲（终端处于密码/口令提示行或备用屏时调用，
+ * 防止敏感粘贴字节残留在本地行缓冲或被后续回车拼成历史记录）。
+ */
+export function clearTerminalInputBuffer(sessionId: string): void {
+  trackers.get(sessionId)?.reset()
+}
+
+/**
  * 把用户输入喂给追踪器；遇到回车且这一行能确定是 `cd <已知路径>` 时更新 cwd。
  *
  * @param data       xterm onData 的原始字节（也允许调用方把「程序代发的一条命令 + \r」塞进来）

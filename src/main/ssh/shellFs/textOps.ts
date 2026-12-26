@@ -80,20 +80,31 @@ export async function shellReadRange(
   return res.stdout
 }
 
-/** 保留原文件的权限和链接，正文失败时由独立备份回滚。 */
-export async function shellWriteText(client: Client, path: string, content: Buffer): Promise<void> {
-  await commitShellFile(client, path, async () => {
-    const result = await execChannel(client, 'cat > ' + shQuote(path), {
-      timeoutMs: TRANSFER_TIMEOUT_MS,
-      onStdin: (h) => {
-        // write 返回 false 也已经接收了整块数据，等待 drain 后只需结束输入。
-        if (!content.length || h.write(content)) h.end()
-        else void h.waitDrain().then(h.end, h.close)
+/** 保留原文件的权限和链接，正文失败时由独立备份回滚；preserveBackup=true 时覆盖成功后保留备份副本。 */
+export async function shellWriteText(
+  client: Client,
+  path: string,
+  content: Buffer,
+  options?: { preserveBackup?: boolean }
+): Promise<void> {
+  await commitShellFile(
+    client,
+    path,
+    async () => {
+      const result = await execChannel(client, 'cat > ' + shQuote(path), {
+        timeoutMs: TRANSFER_TIMEOUT_MS,
+        onStdin: (h) => {
+          // write 返回 false 也已经接收了整块数据，等待 drain 后只需结束输入。
+          if (!content.length || h.write(content)) h.end()
+          else void h.waitDrain().then(h.end, h.close)
+        }
+      })
+      if (result.code !== 0) {
+        throw new Error('写入远端文件失败：' + (result.stderr || 'exit ' + String(result.code)))
       }
-    })
-    if (result.code !== 0) {
-      throw new Error('写入远端文件失败：' + (result.stderr || 'exit ' + String(result.code)))
-    }
-    checkSize(await shellSize(client, path), content.length)
-  })
+      checkSize(await shellSize(client, path), content.length)
+    },
+    undefined,
+    options
+  )
 }

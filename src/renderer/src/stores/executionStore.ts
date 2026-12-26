@@ -3,10 +3,11 @@ import type { Command, CommandVariable } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { tNow } from '@/i18n/core'
 import { useCommandStore } from './commandStore'
-import { feedTerminalInput } from './cwdStore'
-import { useSessionStore } from './sessionStore'
+import { clearTerminalInputBuffer, feedTerminalInput } from './cwdStore'
+import { terminalRegistry, useSessionStore } from './sessionStore'
 import { useSettingsStore } from './settingsStore'
 import { useToastStore } from './toastStore'
+import { isTerminalBufferSensitive } from '@/lib/pasteGuard'
 
 /**
  * 执行流水线（常用命令模块的核心）：
@@ -101,11 +102,18 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
       return
     }
 
+    const termEntry = terminalRegistry.get(session.id)
+    const sensitiveContext = termEntry ? isTerminalBufferSensitive(termEntry.term.buffer) : false
+
     const written = await call(window.api.session.write(session.id, `${finalText}\r`), {
       errorTitle: tNow('cmd.exec.sendFailed')
     })
     if (written === null) return
-    feedTerminalInput(session.id, `${finalText}\r`)
+    if (sensitiveContext) {
+      clearTerminalInputBuffer(session.id)
+    } else {
+      feedTerminalInput(session.id, `${finalText}\r`)
+    }
 
     // 热度打点：「最近 / 最常用」的数据全靠这里。
     // 先本地自增让命令中心的排序立刻反映本次执行，再异步落盘（不阻塞发送）。
@@ -114,19 +122,21 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
       void call(window.api.command.touch(request.snippetId), { silent: true })
     }
 
-    void call(
-      window.api.history.add({
-        sessionId: session.id,
-        connectionId: session.connectionId,
-        connectionName: session.connectionName,
-        command: finalText,
-        variables: Object.keys(values).length > 0 ? values : undefined,
-        source: request.source,
-        snippetId: request.snippetId,
-        executedAt: Date.now()
-      }),
-      { silent: true }
-    )
+    if (!sensitiveContext) {
+      void call(
+        window.api.history.add({
+          sessionId: session.id,
+          connectionId: session.connectionId,
+          connectionName: session.connectionName,
+          command: finalText,
+          variables: Object.keys(values).length > 0 ? values : undefined,
+          source: request.source,
+          snippetId: request.snippetId,
+          executedAt: Date.now()
+        }),
+        { silent: true }
+      )
+    }
   }
 
   /** 变量已齐备（或无需变量）后的下一步：危险检查 → 发送 */

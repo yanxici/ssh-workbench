@@ -7,6 +7,7 @@ import type {
   RemoteTextRange,
   RemoteTextStreamChunk,
   RemoteTextStreamStart,
+  RemoteWriteOptions,
   NativeEditorSearchResult,
   SessionLogFile,
   SessionLogChunk,
@@ -45,7 +46,10 @@ export interface IpcInvokeFilesContract {
   'sftp:read-begin': { args: [string, string]; result: RemoteTextStreamStart }
   'sftp:read-next': { args: [string]; result: RemoteTextStreamChunk }
   'sftp:read-cancel': { args: [string]; result: void }
-  'sftp:write': { args: [string, string, string, TextEncoding?]; result: void }
+  'sftp:write': {
+    args: [string, string, string, TextEncoding?, RemoteWriteOptions?]
+    result: void
+  }
   'sftp:upload': { args: [string, string[], string, SftpUploadOptions?]; result: string[] }
   'sftp:download': { args: [string, string[], string, SftpDownloadOptions?]; result: string[] }
   'sftp:upload-dialog': { args: [string, string, boolean?]; result: SftpDialogResult }

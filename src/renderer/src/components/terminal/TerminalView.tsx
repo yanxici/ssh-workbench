@@ -5,6 +5,8 @@ import '@xterm/xterm/css/xterm.css'
 import type { Terminal } from '@xterm/xterm'
 import type { SessionUi } from '@/stores/sessionStore'
 import { terminalRegistry } from '@/stores/sessionStore'
+import { clearTerminalInputBuffer } from '@/stores/cwdStore'
+import { isTerminalSensitiveContext } from './terminalView/terminalInput'
 import { ContextMenu } from '@/components/ui'
 import { PasteConfirmDialog } from './PasteConfirmDialog'
 import { SerialBootBar } from './SerialBootBar'
@@ -125,6 +127,9 @@ export function TerminalView({
           onConfirm={(finalText) => {
             setPasteRequest(null)
             const entry = terminalRegistry.get(sessionId)
+            if (pasteRequest.sensitiveContext || (entry && isTerminalSensitiveContext(entry.term))) {
+              clearTerminalInputBuffer(sessionId)
+            }
             entry?.term.paste(finalText)
             entry?.term.focus()
           }}

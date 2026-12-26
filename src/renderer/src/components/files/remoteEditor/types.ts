@@ -41,6 +41,8 @@ export interface RemoteEditorProps {
   path: string
   content: string
   encoding?: TextEncoding
+  /** 打开或流式解码过程中出现无法识别的乱码字节 */
+  decodeErrors?: boolean
   active: boolean
   /** 切回带未保存草稿的标签时为 true */
   initialDirty?: boolean

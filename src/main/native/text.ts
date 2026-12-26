@@ -32,7 +32,11 @@ export function gbPendingBlockNative(states: Buffer, block: Buffer): NativeGbPen
 /**
  * 编码检测（纯 JS）：Rust 实现已实测慢于 V8 且已完全旁路。
  */
-export function detectTextEncoding(buf: Buffer): { content: string; encoding: TextEncoding } {
+export function detectTextEncoding(buf: Buffer): {
+  content: string
+  encoding: TextEncoding
+  decodeErrors: boolean
+} {
   return jsDetectTextEncoding(buf)
 }
 
@@ -57,6 +61,7 @@ export function decodeStreamStart(first: Buffer): {
   encoding: TextEncoding
   decoder: StreamTextDecoder
   content: string
+  decodeErrors: boolean
 } {
   return jsDecodeStreamStart(first)
 }

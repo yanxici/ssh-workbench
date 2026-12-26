@@ -38,6 +38,7 @@ export type TryOpenGzipResult =
       encoding: TextEncoding
       textDecoder: StreamTextDecoder
       content: string
+      decodeErrors: boolean
       eof: boolean
       reader: GzipTextReader
       execMs: number
@@ -224,6 +225,7 @@ export class GzipSessionTracker {
         encoding: decoded.encoding,
         textDecoder: decoded.decoder,
         content: decoded.content,
+        decodeErrors: decoded.decodeErrors,
         eof: first.eof,
         reader,
         execMs,

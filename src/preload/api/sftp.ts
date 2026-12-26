@@ -7,6 +7,7 @@ import type {
   RemoteTextRange,
   RemoteTextStreamChunk,
   RemoteTextStreamStart,
+  RemoteWriteOptions,
   SessionLogFile,
   SessionLogChunk,
   SessionLogReadRequest,
@@ -66,8 +67,10 @@ export const sftpApi = {
     sessionId: string,
     path: string,
     content: string,
-    encoding?: TextEncoding
-  ): Promise<IpcResult<void>> => invoke(IPC.SFTP_WRITE, sessionId, path, content, encoding),
+    encoding?: TextEncoding,
+    options?: RemoteWriteOptions
+  ): Promise<IpcResult<void>> =>
+    invoke(IPC.SFTP_WRITE, sessionId, path, content, encoding, options),
   upload: (
     sessionId: string,
     localPaths: string[],

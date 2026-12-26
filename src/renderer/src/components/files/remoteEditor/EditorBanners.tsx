@@ -7,7 +7,7 @@ import { formatBytes } from '@/lib/utils'
 import { percentOf } from '@/lib/progress'
 import { ProgressBar } from '@/components/ui'
 
-/** 保存前远端已变更：覆盖 / 重新加载 / 取消 三态确认条 */
+/** 保存前远端已变更或含解码乱码：覆盖 / 重新加载 / 取消 三态确认条 */
 export function EditorConflictBar({
   path,
   conflict,
@@ -20,17 +20,30 @@ export function EditorConflictBar({
   onResolveConflict: (mode: 'reload' | 'cancel', expected: EditorConflict) => void
 }): React.JSX.Element {
   const { t } = useI18n()
+  const isDecodeError = conflict.reason === 'decode-errors'
   return (
     <div
       data-editor-conflict-bar=""
-      className="flex h-8 shrink-0 items-center gap-2 border-b border-warning/50 bg-warning/10 px-3 text-2xs text-warning"
+      data-editor-conflict-reason={conflict.reason ?? 'remote-changed'}
+      className={
+        isDecodeError
+          ? 'flex h-8 shrink-0 items-center gap-2 border-b border-danger/60 bg-danger/10 px-3 text-2xs text-danger'
+          : 'flex h-8 shrink-0 items-center gap-2 border-b border-warning/50 bg-warning/10 px-3 text-2xs text-warning'
+      }
     >
       <AlertTriangle size={12} className="shrink-0" />
       <span className="min-w-0 flex-1 truncate">
-        {t('files.ui.editor.conflictConfirm', { path })}
+        {isDecodeError
+          ? t('editor.decodeSaveConfirm', { path })
+          : t('files.ui.editor.conflictConfirm', { path })}
       </span>
-      <button className="btn h-6 px-2 text-2xs" onClick={() => onOverwrite(conflict)}>
-        {t('files.ui.editor.conflictOverwrite')}
+      <button
+        className={isDecodeError ? 'btn btn-danger h-6 px-2 text-2xs' : 'btn h-6 px-2 text-2xs'}
+        onClick={() => onOverwrite(conflict)}
+      >
+        {isDecodeError
+          ? t('editor.decodeOverwriteWithBackup')
+          : t('files.ui.editor.conflictOverwrite')}
       </button>
       <button className="btn h-6 px-2 text-2xs" onClick={() => onResolveConflict('reload', conflict)}>
         {t('files.ui.editor.conflictReload')}

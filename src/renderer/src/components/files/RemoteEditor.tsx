@@ -51,6 +51,7 @@ export function RemoteEditor({
   path,
   content,
   encoding = 'utf-8',
+  decodeErrors = false,
   active,
   initialDirty = false,
   readMs = 0,
@@ -443,6 +444,7 @@ export function RemoteEditor({
         loadError={loadError}
         received={received}
         initialBytes={initialBytes}
+        decodeErrors={decodeErrors}
         dirty={dirty}
         justSaved={justSaved}
         saving={saving}

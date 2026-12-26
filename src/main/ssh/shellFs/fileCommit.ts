@@ -16,7 +16,8 @@ export async function commitShellFile(
   client: Client,
   target: string,
   source: string | (() => Promise<void>),
-  guard?: (rename: () => Promise<void>) => Promise<void>
+  guard?: (rename: () => Promise<void>) => Promise<void>,
+  options?: { preserveBackup?: boolean }
 ): Promise<void> {
   const path = shQuote(target)
   const probe = await execChannel(client, `[ -e ${path} ] && { [ ! -d ${path} ] || exit 2; }`, { timeoutMs: SMALL_OP_TIMEOUT_MS })
@@ -30,13 +31,14 @@ export async function commitShellFile(
   if (probe.code === 1) return guarded(write)
   const backup = backupPath(target)
   const quoted = shQuote(backup)
+  const keepBackup = options?.preserveBackup === true
   await guarded(() =>
     withFileBackup(
       backup,
       () => run(upload ? `mv -f -- ${path} ${quoted}` : `cp -f -- ${path} ${quoted}`),
       write,
       () => run(upload ? `mv -f -- ${quoted} ${path}` : `cat ${quoted} > ${path}`),
-      () => cleanupQuiet(client, `rm -f -- ${quoted}`)
+      () => (keepBackup ? Promise.resolve() : cleanupQuiet(client, `rm -f -- ${quoted}`))
     )
   )
 }

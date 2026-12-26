@@ -19,6 +19,7 @@ export type SftpEditorSaveSlice = Pick<
   | 'setEditorDirty'
   | 'noteEditorEdit'
   | 'finishEditorStream'
+  | 'markEditorDecodeErrors'
   | 'requestCloseEditor'
   | 'confirmPendingEditorOpen'
   | 'cancelPendingEditorOpen'
@@ -53,6 +54,17 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
       const editor = s.editorsByKey[key]
       return {
         editorsByKey: { ...s.editorsByKey, [key]: { ...editor, loading: false, streamId: null } }
+      }
+    }),
+
+  markEditorDecodeErrors: (streamId) =>
+    set((s) => {
+      const key = Object.keys(s.editorsByKey).find((k) => s.editorsByKey[k].streamId === streamId)
+      if (!key) return s
+      const editor = s.editorsByKey[key]
+      if (editor.decodeErrors) return s
+      return {
+        editorsByKey: { ...s.editorsByKey, [key]: { ...editor, decodeErrors: true } }
       }
     }),
 
@@ -123,6 +135,13 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
       await previousWrite
       if (!ownsDocument() || get().editorEditSeq !== editSeq) return false
     }
+    const confirmedDecodeOverwrite = Boolean(
+      opts?.overwrite &&
+        opts.overwrite === editorConflict &&
+        editorConflict.reason === 'decode-errors' &&
+        editorConflict.rev === editing.rev &&
+        editorConflict.editSeq === editSeq
+    )
     if (opts?.overwrite) {
       if (
         opts.overwrite !== editorConflict ||
@@ -130,6 +149,20 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
         editorConflict.editSeq !== editSeq
       ) return false
       set({ editorConflict: null })
+    } else if (editing.decodeErrors) {
+      // 文件存在无法解码的乱码字节：常规保存必须先经高风险覆盖确认，绝不静默覆盖原始字节
+      set({
+        editorConflict: {
+          sessionId,
+          path: editing.path,
+          rev: editing.rev,
+          editSeq,
+          open: opts?.open,
+          close: opts?.close === true,
+          reason: 'decode-errors'
+        }
+      })
+      return false
     } else if (editing.mtime !== undefined) {
       const remoteStat = await call(window.api.sftp.stat(sessionId, editing.path), {
         errorTitle: tNow('files.ui.err.save')
@@ -147,14 +180,36 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
             rev: editing.rev,
             editSeq,
             open: opts?.open,
-            close: opts?.close === true
+            close: opts?.close === true,
+            reason: 'remote-changed'
           }
         })
         return false
       }
     }
+    if (editing.decodeErrors && !confirmedDecodeOverwrite) {
+      // 刚确认完远端变更冲突，但文件仍含乱码字节：再过一次乱码高风险确认，确保保留备份
+      set({
+        editorConflict: {
+          sessionId,
+          path: editing.path,
+          rev: editing.rev,
+          editSeq,
+          open: opts?.open,
+          close: opts?.close === true,
+          reason: 'decode-errors'
+        }
+      })
+      return false
+    }
     const writing = call(
-      window.api.sftp.writeText(sessionId, editing.path, content, editing.encoding),
+      window.api.sftp.writeText(
+        sessionId,
+        editing.path,
+        content,
+        editing.encoding,
+        confirmedDecodeOverwrite ? { preserveBackup: true } : undefined
+      ),
       { errorTitle: tNow('files.ui.err.save') }
     )
     pendingEditorWrites.set(key, writing)
@@ -168,7 +223,9 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
     })
     useToastStore.getState().push({
       kind: 'success',
-      title: tNow('files.ui.toast.savedRemote'),
+      title: tNow(
+        confirmedDecodeOverwrite ? 'editor.savedRemoteWithBackup' : 'files.ui.toast.savedRemote'
+      ),
       detail: editing.path
     })
     if (ownsDocument()) {
@@ -176,10 +233,17 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
         // 以 store 里的最新文档为底，不用开头抓的快照，否则会抹掉保存期间的 dirty 变化
         const latest = s.editorsByKey[editorKey]
         if (!latest || latest.rev !== editing.rev) return s
+        const nextDecodeErrors = confirmedDecodeOverwrite ? false : latest.decodeErrors
         // 保存成功后即使 stat 失败也要同步更新基线内容，防止切换重开时回显旧内容
         const updated = savedStat
-          ? { ...latest, content, size: savedStat.size, mtime: savedStat.mtime }
-          : { ...latest, content }
+          ? {
+              ...latest,
+              content,
+              size: savedStat.size,
+              mtime: savedStat.mtime,
+              decodeErrors: nextDecodeErrors
+            }
+          : { ...latest, content, decodeErrors: nextDecodeErrors }
         return { editorsByKey: { ...s.editorsByKey, [editorKey]: updated } }
       })
     }
@@ -219,7 +283,7 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
     for (const key of keys) {
       const doc = get().editorsByKey[key]
       if (!doc || !doc.dirty) continue
-      if (doc.loading) {
+      if (doc.loading || doc.decodeErrors) {
         allSaved = false
         continue
       }

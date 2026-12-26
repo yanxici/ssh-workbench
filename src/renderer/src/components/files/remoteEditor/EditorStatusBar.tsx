@@ -16,6 +16,7 @@ export function EditorStatusBar({
   loadError,
   received,
   initialBytes,
+  decodeErrors = false,
   dirty,
   justSaved,
   saving,
@@ -33,6 +34,7 @@ export function EditorStatusBar({
   loadError: boolean
   received: number
   initialBytes: number
+  decodeErrors?: boolean
   dirty: boolean
   justSaved: boolean
   saving: boolean
@@ -88,6 +90,15 @@ export function EditorStatusBar({
         {t('files.ui.editor.bakPrefix')}
         <span className="font-mono">.bak</span>
       </span>
+      {decodeErrors && (
+        <span
+          data-editor-decode-warning=""
+          className="shrink-0 text-warning"
+          title={t('editor.decodeWarningHint')}
+        >
+          {t('editor.decodeWarningBadge')}
+        </span>
+      )}
       {dirty && <span className="shrink-0 text-warning">{t('files.ui.editor.unsaved')}</span>}
       {!dirty && justSaved && <span className="shrink-0 text-success">{t('editor.saved')}</span>}
       <button type="button" className="btn h-6 px-2 text-2xs" disabled={saving} onClick={onRequestClose}>

@@ -99,7 +99,8 @@ export class RemoteReadController {
           content: read.content,
           received: size,
           done: true,
-          mode: 'shell'
+          mode: 'shell',
+          decodeErrors: read.decodeErrors === true
         }
       }
 
@@ -142,7 +143,8 @@ export class RemoteReadController {
           content: decoded.content,
           received: buf.length,
           done: true,
-          mode: 'small'
+          mode: 'small',
+          decodeErrors: decoded.decodeErrors
         }
       }
 
@@ -161,7 +163,8 @@ export class RemoteReadController {
             content: gzip.content + gzip.textDecoder.end(),
             received: Math.min(size, gzip.first.length),
             done: true,
-            mode: 'gzip'
+            mode: 'gzip',
+            decodeErrors: gzip.decodeErrors || gzip.textDecoder.decodeErrors
           }
         }
         const streamId = randomUUID()
@@ -191,7 +194,8 @@ export class RemoteReadController {
           content: gzip.content,
           received: gzip.first.length,
           done: false,
-          mode: 'gzip'
+          mode: 'gzip',
+          decodeErrors: gzip.decodeErrors
         }
       }
 
@@ -230,7 +234,8 @@ export class RemoteReadController {
             received: first.length,
             done: true,
             mode: 'sftp',
-            fallbackReason: gzip.reason
+            fallbackReason: gzip.reason,
+            decodeErrors: decoded.decodeErrors || decoded.decoder.decodeErrors
           }
         }
         const streamId = randomUUID()
@@ -263,7 +268,8 @@ export class RemoteReadController {
           received: first.length,
           done: false,
           mode: 'sftp',
-          fallbackReason: gzip.reason
+          fallbackReason: gzip.reason,
+          decodeErrors: decoded.decodeErrors
         }
       } catch (err) {
         await pClose(sftp, handle)
@@ -336,7 +342,7 @@ export class RemoteReadController {
           console.log(`[editor-stream] mode=${state.kind} size=${state.size} wire=${wire} chunks=${state.chunks} total=${Math.round(performance.now() - state.startedAt)}ms path=${state.path}`)
         }
         this.finishReadStream(streamId)
-        return { content, received: state.received, done: true }
+        return { content, received: state.received, done: true, decodeErrors: state.textDecoder.decodeErrors }
       }
 
       const step = acceptChunk(state.chunkState, streamId, state.chunks + 1, prefetched.buf.length)
@@ -359,7 +365,7 @@ export class RemoteReadController {
         }
         this.finishReadStream(streamId)
       }
-      return { content, received: state.received, done }
+      return { content, received: state.received, done, decodeErrors: state.textDecoder.decodeErrors }
     } catch (err) {
       const cancelled = state.cancelled
       this.finishReadStream(streamId)

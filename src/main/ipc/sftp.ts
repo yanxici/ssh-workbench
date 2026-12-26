@@ -4,7 +4,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { IPC } from '@shared/ipc'
 import type { SftpDownloadOptions } from '@shared/ipcContract/types'
-import type { TextEncoding } from '@shared/types'
+import type { RemoteWriteOptions, TextEncoding } from '@shared/types'
 import { assertRemotePath } from '@shared/remotePath'
 import { assertSafeReadPaths, assertSafeWriteDir } from '../store/pathGuard'
 import { showOpenDialog } from '../windowRef'
@@ -90,12 +90,19 @@ export function registerSftpIpc(): void {
   handle(IPC.SFTP_READ_CANCEL, (streamId: string) => sftpManager.cancelReadText(streamId))
   handle(
     IPC.SFTP_WRITE,
-    (sessionId: string, path: string, content: string, encoding?: TextEncoding) =>
+    (
+      sessionId: string,
+      path: string,
+      content: string,
+      encoding?: TextEncoding,
+      options?: RemoteWriteOptions
+    ) =>
       sftpManager.writeText(
         sessionId,
         assertRemotePath(path, '写入文件'),
         content,
-        encoding
+        encoding,
+        options ? { preserveBackup: options.preserveBackup === true } : undefined
       )
   )
 

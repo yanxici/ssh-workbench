@@ -8,6 +8,7 @@ import type {
   RemoteText,
   RemoteTextStreamChunk,
   RemoteTextStreamStart,
+  RemoteWriteOptions,
   SftpBackendMode,
   SftpModeEvent,
   TextEncoding,
@@ -207,9 +208,10 @@ export class SftpManager {
     sessionId: string,
     path: string,
     content: string,
-    encoding: TextEncoding = 'utf-8'
+    encoding: TextEncoding = 'utf-8',
+    options?: RemoteWriteOptions
   ): Promise<void> {
-    return writeRemoteText(this.backendCtx, sessionId, path, content, encoding)
+    return writeRemoteText(this.backendCtx, sessionId, path, content, encoding, options)
   }
 
   upload(

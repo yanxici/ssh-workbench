@@ -69,6 +69,11 @@ export const zhSettingsEditor = {
   'editor.partialReadonly': '文件未完整载入，已禁止保存，避免截断远端内容',
   'editor.changedWhileSaving': '保存期间又有新输入，这部分还未写入远端，请再次保存',
   'editor.loadError': '剩余内容载入失败，当前仅显示已读取部分',
+  'editor.decodeWarningBadge': '含乱码字节',
+  'editor.decodeWarningHint': '原文件包含无法按当前编码还原的字节，保存前需二次确认并会保留远端备份副本',
+  'editor.decodeSaveConfirm': '文件 {path} 含无法解码的乱码字节，直接保存可能破坏原内容；确认覆盖将在远端保留 .portix-bak-* 备份副本。',
+  'editor.decodeOverwriteWithBackup': '确认覆盖并保留备份',
+  'editor.savedRemoteWithBackup': '已覆盖保存（远端原文件已保留备份）',
   'conn.legacyAlgo.label': '兼容老旧设备算法',
   'conn.legacyAlgo.hint':
     '老设备（老版本 dropbear / 老式路由器 / 嵌入式 BusyBox）可能只支持 3des-cbc、aes-cbc、diffie-hellman-group1-sha1 这类已废弃算法。开启后现代算法仍优先协商，只有对端不支持时才回退。',
@@ -173,6 +178,11 @@ export const enSettingsEditor: Record<keyof typeof zhSettingsEditor, string> = {
   'editor.partialReadonly': 'The file did not fully load. Saving is disabled to avoid truncating it.',
   'editor.changedWhileSaving': 'New edits were made while saving. They are not saved yet, please save again.',
   'editor.loadError': 'The remaining content failed to load. Only the loaded part is shown.',
+  'editor.decodeWarningBadge': 'Lossy decode',
+  'editor.decodeWarningHint': 'This file contains bytes that could not be decoded cleanly. Saving requires confirmation and preserves a remote backup.',
+  'editor.decodeSaveConfirm': '{path} contains undecodable bytes. Overwriting may corrupt original data; confirming keeps a remote .portix-bak-* backup copy.',
+  'editor.decodeOverwriteWithBackup': 'Overwrite & keep backup',
+  'editor.savedRemoteWithBackup': 'Saved remotely (backup retained)',
   'conn.legacyAlgo.label': 'Legacy device algorithms',
   'conn.legacyAlgo.hint':
     'Old devices (dropbear-era firmware, legacy routers, embedded BusyBox) may only support retired algorithms such as 3des-cbc, aes-cbc and diffie-hellman-group1-sha1. Modern algorithms stay first in line; the legacy ones only kick in when the far end rejects them.',

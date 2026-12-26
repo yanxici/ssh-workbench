@@ -97,3 +97,90 @@ export function stripMarkdownFence(text: string): string {
   while (inner.length > 0 && inner[inner.length - 1].trim() === '') inner.pop()
   return inner.join('\n')
 }
+
+const SECRET_SUBSTRINGS = [
+  'password',
+  'passphrase',
+  'passcode',
+  '[sudo]',
+  'enter pin',
+  'enter secret',
+  'verification code',
+  'one-time code',
+  '2fa code',
+  'auth code'
+]
+
+const SECRET_COLON_KEYWORDS = ['passwd', 'secret', 'token', 'pin', 'otp', 'totp']
+
+function hasColonSecretKeyword(trimmedLower: string, keyword: string): boolean {
+  let head: string
+  if (trimmedLower.endsWith(':')) head = trimmedLower.slice(0, -1).trimEnd()
+  else if (trimmedLower.endsWith('\uff1a')) head = trimmedLower.slice(0, -1).trimEnd()
+  else return false
+  if (!head.endsWith(keyword)) return false
+  const prevIdx = head.length - keyword.length - 1
+  if (prevIdx < 0) return true
+  const prev = head[prevIdx]
+  return !/[a-z0-9_]/i.test(prev)
+}
+
+/**
+ * 判断终端当前提示行是否疑似密码/口令/密钥短语/令牌输入提示。
+ *
+ * 避免误伤普通 shell 提示符（如 `dev@secret-host:/etc/passwd$ `）：
+ * 仅对显式密码/口令短语，或以冒号结尾且前接词边界的敏感词返回 true。
+ */
+export function looksLikeSecretPrompt(line: string): boolean {
+  if (!line) return false
+  // 匹配远端终端常见的中英文密码/口令提示符（\u5bc6\u7801 = 密码，\u53e3\u4ee4 = 口令）
+  if (line.includes('\u5bc6\u7801') || line.includes('\u53e3\u4ee4')) return true
+  const lower = line.toLowerCase()
+  if (SECRET_SUBSTRINGS.some((kw) => lower.includes(kw))) return true
+  const trimmed = lower.trimEnd()
+  return SECRET_COLON_KEYWORDS.some((kw) => hasColonSecretKeyword(trimmed, kw))
+}
+
+/**
+ * 判断当前终端屏幕上下文是否允许记录输入历史/行缓冲。
+ * 备用屏（vim / top / less 等全屏程序）或敏感提示行一律禁止记录。
+ */
+export function shouldRecordTerminalInput(
+  altScreen: boolean,
+  cursorLine: string | null | undefined
+): boolean {
+  if (altScreen) return false
+  return !looksLikeSecretPrompt(cursorLine ?? '')
+}
+
+export interface XtermBufferLike {
+  active: {
+    type: string
+    baseY: number
+    cursorY: number
+    length: number
+    getLine: (
+      y: number
+    ) => { isWrapped?: boolean; translateToString: (trimRight?: boolean) => string } | undefined
+  }
+}
+
+/** 直接从 xterm buffer 判断是否处于备用屏或敏感提示行（零 store/组件依赖） */
+export function isTerminalBufferSensitive(buffer: XtermBufferLike | undefined): boolean {
+  if (!buffer) return false
+  const buf = buffer.active
+  if (buf.type !== 'normal') return true
+  const cursorRow = buf.baseY + buf.cursorY
+  if (cursorRow < 0 || cursorRow >= buf.length) return false
+  let start = cursorRow
+  while (start > 0 && cursorRow - start < 16 && buf.getLine(start)?.isWrapped === true) start--
+  let end = cursorRow
+  while (end + 1 < buf.length && end - start < 16 && buf.getLine(end + 1)?.isWrapped === true) end++
+  let out = ''
+  for (let y = start; y <= end; y++) {
+    const line = buf.getLine(y)
+    if (!line) break
+    out += line.translateToString(y === end)
+  }
+  return !shouldRecordTerminalInput(false, out)
+}

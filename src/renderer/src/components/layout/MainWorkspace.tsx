@@ -232,6 +232,7 @@ export function MainWorkspace({
                   path={doc.path}
                   content={doc.content}
                   encoding={doc.encoding}
+                  decodeErrors={doc.decodeErrors === true}
                   active={active}
                   initialDirty={doc.dirty === true}
                   readMs={editorReadMs}
