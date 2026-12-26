@@ -4,8 +4,18 @@
 // 文案与拆分前发布库 settings.ts 逐字一致，改动请同步核对 CHANGELOG 用语。
 
 export const zhSettingsUpdateChannel = {
-  'settings.ext.errorLog.exportBundleTitle': '导出诊断包（应用信息 + 错误日志 + 设置 + 启动日志）',
+  'settings.ext.errorLog.exportBundleTitle':
+    '导出诊断包（应用信息 + 错误日志 + 运行日志 + 设置 + 启动日志）',
   'settings.ext.errorLog.exportBundleDone': '诊断包已导出',
+  'settings.ext.errorLog.tabEntries': '错误记录',
+  'settings.ext.errorLog.tabRuntime': '运行日志',
+  'settings.ext.errorLog.runtimeSummary': 'runtime.log {active} / 上限 {max}（滚动备份 {prev}）',
+  'settings.ext.errorLog.runtimeTruncated': '· 仅展示末尾 128 KB',
+  'settings.ext.errorLog.runtimeEmpty': '运行日志为空（异常与关键诊断事件会自动脱敏写入 runtime.log）',
+  'settings.ext.errorLog.runtimeCopy': '复制运行日志',
+  'settings.ext.errorLog.runtimeClear': '清空运行日志',
+  'settings.ext.errorLog.runtimeCleared': '已清空运行日志',
+  'settings.ext.errorLog.runtimeSearchPlaceholder': '按关键词过滤运行日志行…',
   'settings.ext.exp.motionSystemReduced': '（当前系统已开启「减少动态效果」，动效实际处于关闭状态）',
   'update.download': '下载更新',
   'update.restartInstall': '重启并安装',
@@ -51,8 +61,18 @@ export const zhSettingsUpdateChannel = {
 
 export const enSettingsUpdateChannel: Record<keyof typeof zhSettingsUpdateChannel, string> = {
   'settings.ext.errorLog.exportBundleTitle':
-    'Export diagnostics bundle (app info + error log + settings + boot log)',
+    'Export diagnostics bundle (app info + error log + runtime log + settings + boot log)',
   'settings.ext.errorLog.exportBundleDone': 'Diagnostics bundle exported',
+  'settings.ext.errorLog.tabEntries': 'Error entries',
+  'settings.ext.errorLog.tabRuntime': 'Runtime log',
+  'settings.ext.errorLog.runtimeSummary': 'runtime.log {active} / cap {max} (prev {prev})',
+  'settings.ext.errorLog.runtimeTruncated': '· showing last 128 KB',
+  'settings.ext.errorLog.runtimeEmpty':
+    'Runtime log is empty (errors and diagnostics are auto-redacted and appended to runtime.log)',
+  'settings.ext.errorLog.runtimeCopy': 'Copy runtime log',
+  'settings.ext.errorLog.runtimeClear': 'Clear runtime log',
+  'settings.ext.errorLog.runtimeCleared': 'Runtime log cleared',
+  'settings.ext.errorLog.runtimeSearchPlaceholder': 'Filter runtime log lines…',
   'settings.ext.exp.motionSystemReduced': ' (Windows "Reduce motion" is active; motion is off)',
   'update.download': 'Download update',
   'update.restartInstall': 'Restart & install',

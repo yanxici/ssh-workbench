@@ -5,7 +5,9 @@ import type { ErrorEntry } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { useToastStore } from '@/stores/toastStore'
 import { cn } from '@/lib/utils'
+import { Segmented } from '@/components/ui'
 import { useI18n } from '@/i18n'
+import { RuntimeLogView } from './RuntimeLogView'
 
 /**
  * 错误日志面板（设置 → 错误日志）。
@@ -17,6 +19,7 @@ import { useI18n } from '@/i18n'
  */
 export function ErrorLogSection(): React.JSX.Element {
   const { t } = useI18n()
+  const [tab, setTab] = useState<'entries' | 'runtime'>('entries')
   const [entries, setEntries] = useState<ErrorEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
@@ -89,7 +92,20 @@ export function ErrorLogSection(): React.JSX.Element {
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-1.5">
+      <Segmented
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'entries', label: t('settings.ext.errorLog.tabEntries') },
+          { value: 'runtime', label: t('settings.ext.errorLog.tabRuntime') }
+        ]}
+      />
+
+      {tab === 'runtime' ? (
+        <RuntimeLogView />
+      ) : (
+        <>
+          <div className="flex items-center gap-1.5">
         <div className="relative min-w-0 flex-1">
           <Search
             size={11}
@@ -254,7 +270,9 @@ export function ErrorLogSection(): React.JSX.Element {
             </div>
           )
         })}
-      </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }

@@ -5,6 +5,7 @@ import { IPC } from '@shared/ipc'
 import { getSettings } from '../app/settingsService'
 import { dataDir } from '../store/jsonStore'
 import { exportErrorsText } from '../store/errorLog'
+import { readRuntimeLogFiles } from '../store/runtimeLog'
 import { buildSupportZip } from '../store/supportBundle'
 import { showSaveDialog } from '../windowRef'
 import { dialogDefaultPath, rememberDialogPick } from '../util/dialogDirs'
@@ -34,6 +35,9 @@ async function readBootLog(): Promise<string | undefined> {
 
 export function registerSupportIpc(): void {
   handle(IPC.SUPPORT_BUNDLE, async () => {
+    const runtimeLogs: { active?: string; prev?: string } = await readRuntimeLogFiles().catch(
+      () => ({})
+    )
     const zip = buildSupportZip({
       version: app.getVersion(),
       appInfo: {
@@ -48,7 +52,9 @@ export function registerSupportIpc(): void {
       },
       settingsJson: JSON.stringify(await getSettings()),
       errorText: await exportErrorsText(),
-      bootLog: await readBootLog()
+      bootLog: await readBootLog(),
+      runtimeLog: runtimeLogs.active,
+      runtimePrevLog: runtimeLogs.prev
     })
 
     const stamp = new Date()

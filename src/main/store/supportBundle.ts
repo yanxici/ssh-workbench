@@ -1,4 +1,5 @@
 import { createZip, type ZipEntry } from '../util/zip'
+import { redactSecrets } from './redact'
 
 /**
  * 一键诊断包的内容组装（纯函数，不碰 electron，可独立测试）。
@@ -19,6 +20,10 @@ export interface SupportBundleInput {
   errorText: string
   /** 启动期诊断日志，可能不存在 */
   bootLog?: string
+  /** 有界滚动运行日志（runtime.log），已自动脱敏 */
+  runtimeLog?: string
+  /** 轮转前的上一份运行日志（runtime.prev.log），可能不存在 */
+  runtimePrevLog?: string
   now?: number
 }
 
@@ -36,6 +41,7 @@ app-info.txt   应用与运行环境（版本 / Electron / 系统 / 架构 / 语
 error-log.txt  应用内错误日志（时间、来源、标题、详情，口令类字段已脱敏）
 settings.json  应用设置（口令 / 密钥 / 令牌类字段已剔除）
 boot.log       启动期诊断日志（仅当本机存在该文件时打包，只保留最近 200KB）
+runtime.log    有界脱敏运行日志（单文件上限 512KB，连同 runtime.prev.log 一并打包）
 
 不包含内容
 ----------
@@ -125,6 +131,19 @@ export function buildSupportEntries(input: SupportBundleInput): ZipEntry[] {
         ? redacted.subarray(redacted.length - MAX_BOOT_LOG_BYTES)
         : redacted
     entries.push({ name: 'boot.log', data: tail })
+  }
+
+  if (input.runtimeLog && input.runtimeLog.trim()) {
+    entries.push({
+      name: 'runtime.log',
+      data: Buffer.from(redactSecrets(input.runtimeLog), 'utf-8')
+    })
+  }
+  if (input.runtimePrevLog && input.runtimePrevLog.trim()) {
+    entries.push({
+      name: 'runtime.prev.log',
+      data: Buffer.from(redactSecrets(input.runtimePrevLog), 'utf-8')
+    })
   }
 
   return entries

@@ -20,6 +20,8 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ErrorEntry, ErrorLogStats } from '@shared/types'
 import { JsonStore, dataDir, onStoreCorrupt, onStoreNotice } from './jsonStore'
+import { redactSecrets } from './redact'
+import { recordRuntimeLog } from './runtimeLog'
 
 /** 最多保留条数 */
 const MAX_ENTRIES = 500
@@ -30,76 +32,7 @@ const DEDUPE_WINDOW_MS = 5 * 60 * 1000
 
 const store = new JsonStore<ErrorEntry[]>(join(dataDir(), 'error-log.json'), () => [])
 
-/**
- * 脱敏：把可能混进 detail 的敏感值替换掉。
- *
- * 为什么要在这一层做：调用方可能把整个 ConnectConfig、命令行参数、
- * 甚至私钥内容塞进 error.message。日志是会被用户复制发给别人的东西，
- * 一旦带上明文密码就是安全事故。
- */
-/**
- * 敏感键名。三处规则共用同一份清单 —— 以前 JSON 分支和带引号分支各写一份，
- * 结果 pwd / proxy_password / apiKey 只在其中一条里生效，换个写法就漏。
- */
-const SECRET_KEY =
-  'password|passwd|pwd|passphrase|proxyPassword|proxy_passwd|proxy_password|secret|token|apikey|api_key'
-
-/*
- * 三条规则预先编译到模块级。
- *
- * 关键在 Rule 1 的两个分支必须**严格互斥**：旧写法 (?:\\.|(?!\2).)* 里，一个反斜杠
- * 同时能被「转义对」和「普通字符」两条路吃掉，回溯成 Fibonacci O(phi^n)：n=45 个
- * 反斜杠能让主进程卡死 30 秒以上（错误日志本来是救火用的，不能被一行日志打死）。
- * 现在分支一是「反斜杠 + 任意字符」，分支二是「非反斜杠」，互斥后线性；
- * 顺带用 [\s\S] 让多行引号密码也能整段吃掉。
- */
-const QUOTED_VALUE_RE = new RegExp(
-  `((?:${SECRET_KEY})\\s*[=:]\\s*)(['"])(?:\\\\[\\s\\S]|(?!\\2)[^\\\\])*\\2`,
-  'gi'
-)
-/** 无引号 KV：口令到空白/分隔符为止 */
-const PLAIN_VALUE_RE = new RegExp(`((?:${SECRET_KEY})\\s*[=:]\\s*)([^\\s,;'"\x60\\]}]+)`, 'gi')
-/** JSON 片段："password":"xxx"，引号内的 \\" 不能让匹配提前结束 */
-const JSON_VALUE_RE = new RegExp(
-  `("(?:${SECRET_KEY})"\\s*:\\s*")((?:\\\\[\\s\\S]|[^"\\\\])*)(")`,
-  'gi'
-)
-
-function redact(text: string): string {
-  return (
-    text
-      /*
-       * 普通 KV：password=xxx / proxy_passwd: xxx。
-       * 先处理**带引号**的值，否则含空格或分号的口令会在空格处被截断，
-       * 剩下半截照样明文留在日志里。
-       */
-      .replace(QUOTED_VALUE_RE, '$1$2***$2')
-      .replace(PLAIN_VALUE_RE, '$1***')
-      /* JSON 片段："password":"xxx" */
-      .replace(JSON_VALUE_RE, '$1***$3')
-      /*
-       * URL 里的凭据：http://user:pass@host:port。
-       * 用户名里可能带 : 或 /（百分号编码），旧写法 [^\s/:@]+ 漏掉这些；
-       * 这里整体吃掉 @ 之前的所有非空白字符，只保留协议头。
-       */
-      /*
-       * 但必须在 ? / # 之前停下：旧写法 [^\s/]* 会把
-       * https://<host>?email=a@b.com 截成 https://***@b.com ——
-       * 该脱的没脱，有用的 URL 还毁了。
-       */
-      .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, '$1***@')
-      // PRIVATE KEY 块整体抹掉
-      .replace(
-        /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-        '[PRIVATE KEY REDACTED]'
-      )
-      /*
-       * 被 clip() 截断的半截私钥：没有 END 行，上面的块匹配不到，
-       * 于是前几行 base64 原样留在日志里。OPENSSH 与 PEM 两种头都要认。
-       */
-      .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/g, '[PRIVATE KEY REDACTED]')
-  )
-}
+const redact = redactSecrets
 
 function clip(text: string, max: number): string {
   if (text.length <= max) return text
@@ -171,6 +104,12 @@ export async function recordError(input: RecordErrorInput): Promise<ErrorEntry |
       saved = entry
       // 新的排前面，超限从尾部（最旧）裁掉
       return [entry, ...list].slice(0, MAX_ENTRIES)
+    })
+
+    // 同步落盘一份脱敏纯文本行至有界滚动运行日志（512 KB），失败显式打 stderr 不静默吞错
+    const runtimeLine = detail ? `${title} — ${detail}` : title
+    void recordRuntimeLog(level, input.source, runtimeLine, now).catch((err) => {
+      console.error('[runtime-log] append failed:', err instanceof Error ? err.message : String(err))
     })
 
     return saved

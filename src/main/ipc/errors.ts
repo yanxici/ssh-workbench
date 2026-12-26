@@ -11,6 +11,7 @@ import {
   listErrors,
   recordError
 } from '../store/errorLog'
+import { clearRuntimeLog, readRuntimeLogSnapshot } from '../store/runtimeLog'
 import { sessionManager } from '../ssh/sessionManager'
 
 /**
@@ -25,6 +26,8 @@ export function registerErrorIpc(): void {
   handle(IPC.ERR_STATS, () => errorStats())
   handle(IPC.ERR_CLEAR, () => clearErrors())
   handle(IPC.ERR_DELETE, (id: string) => deleteError(id))
+  handle(IPC.ERR_RUNTIME_READ, () => readRuntimeLogSnapshot())
+  handle(IPC.ERR_RUNTIME_CLEAR, () => clearRuntimeLog())
 
   handle(IPC.ERR_EXPORT, async () => {
     const text = await exportErrorsText()

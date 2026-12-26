@@ -148,6 +148,8 @@ const CHANNEL_TITLES: Record<IpcInvokeChannel, string> = {
   'err:clear': '清空错误日志失败',
   'err:delete': '删除错误日志失败',
   'err:export': '导出错误日志失败',
+  'err:runtime-read': '读取运行日志失败',
+  'err:runtime-clear': '清空运行日志失败',
   'err:report': '上报错误失败',
 
   'tunnel:list': '读取隧道列表失败',

@@ -240,6 +240,9 @@ export const IPC = {
   ERR_CLEAR: 'err:clear',
   ERR_DELETE: 'err:delete',
   ERR_EXPORT: 'err:export',
+  /** 有界滚动运行日志（runtime.log / runtime.prev.log）读取与清空 */
+  ERR_RUNTIME_READ: 'err:runtime-read',
+  ERR_RUNTIME_CLEAR: 'err:runtime-clear',
   /** 渲染层把自身异常上报给主进程（窗口崩溃、React 错误等） */
   ERR_REPORT: 'err:report',
   /**

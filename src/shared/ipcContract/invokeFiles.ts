@@ -8,6 +8,7 @@ import type {
   RemoteTextStreamChunk,
   RemoteTextStreamStart,
   RemoteWriteOptions,
+  RuntimeLogSnapshot,
   NativeEditorSearchResult,
   SessionLogFile,
   SessionLogChunk,
@@ -123,6 +124,8 @@ export interface IpcInvokeFilesContract {
   'err:clear': { args: []; result: void }
   'err:delete': { args: [string]; result: void }
   'err:export': { args: []; result: SessionExportBufferResult }
+  'err:runtime-read': { args: []; result: RuntimeLogSnapshot }
+  'err:runtime-clear': { args: []; result: void }
   'err:report': {
     args: [{ source: string; title: string; detail?: string }]
     result: ErrorEntry | null

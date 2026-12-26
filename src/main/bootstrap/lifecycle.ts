@@ -5,6 +5,7 @@ import { tftpServer } from '../tftp/server'
 import { sessionManager } from '../ssh/sessionManager'
 import { recorder } from '../ssh/recorder'
 import { JsonStore } from '../store/jsonStore'
+import { flushRuntimeLog } from '../store/runtimeLog'
 import { getSerialWatcher } from '../transport/serialWatcherHolder'
 import { needsCloseApproval } from '../window/closeGuard'
 import { getMainWindow } from '../windowRef'
@@ -125,7 +126,7 @@ export function registerQuitLifecycle(): void {
       let timer: NodeJS.Timeout | undefined
       try {
         await Promise.race([
-          Promise.all([recFlush, JsonStore.flushAll()]),
+          Promise.all([recFlush, JsonStore.flushAll(), flushRuntimeLog().catch(() => undefined)]),
           new Promise<void>((resolve) => {
             timer = setTimeout(resolve, 1500)
           })

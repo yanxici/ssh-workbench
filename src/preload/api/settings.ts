@@ -8,6 +8,7 @@ import type {
   ImportHighlightRulesResult,
   IpcResult,
   NativeEditorSearchResult,
+  RuntimeLogSnapshot,
   StorePaths,
   TaskNotifyPayload,
   UpdateStatus,
@@ -35,6 +36,8 @@ export const errorsApi = {
   export: (): Promise<
     IpcResult<{ canceled: true } | { canceled: false; path: string; bytes: number }>
   > => invoke(IPC.ERR_EXPORT),
+  readRuntimeLog: (): Promise<IpcResult<RuntimeLogSnapshot>> => invoke(IPC.ERR_RUNTIME_READ),
+  clearRuntimeLog: (): Promise<IpcResult<void>> => invoke(IPC.ERR_RUNTIME_CLEAR),
   /** 渲染层异常上报：窗口崩溃、React 渲染错误、未捕获 Promise 等 */
   report: (input: { source: string; title: string; detail?: string }): Promise<IpcResult<unknown>> =>
     invoke(IPC.ERR_REPORT, input)

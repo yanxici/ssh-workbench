@@ -166,6 +166,15 @@ export interface ErrorLogStats {
   bySource: Array<{ source: string; count: number }>
 }
 
+/** 有界滚动运行日志（runtime.log / runtime.prev.log）读取快照 */
+export interface RuntimeLogSnapshot {
+  content: string
+  activeBytes: number
+  prevBytes: number
+  maxBytes: number
+  truncated: boolean
+}
+
 /* ------------------------------------------------------------------ *
  *  会话日志录制
  * ------------------------------------------------------------------ */
