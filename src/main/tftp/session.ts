@@ -2,6 +2,7 @@ import type dgram from 'node:dgram'
 import type { promises as fs } from 'node:fs'
 import type { TftpLogEvent } from '@shared/types'
 import {
+  DEFAULT_WINDOW_SIZE,
   ERR_UNKNOWN_TID,
   formatSize,
   MAX_RETRIES,
@@ -16,6 +17,8 @@ import {
   type TftpPacketCodec
 } from './packet'
 
+const DUP_ACK_THRESHOLD = 3
+
 export interface Transfer {
   socket: dgram.Socket
   address: string
@@ -24,27 +27,25 @@ export interface Transfer {
   mode: TftpIoMode
   size: number
   blockSize: number
-  /** 最近发出的块号；OACK 阶段为 0 */
-  block: number
-  /** 最近一次发出的包，重传时原样再发 */
-  lastPacket: Buffer
-  /** lastPacket 的有效长度；复用发包缓冲后不能再靠底层 Buffer.length */
-  lastPacketLen: number
-  /** 最近一个 DATA 包的实际 payload 长度，末块判断只看它 */
-  lastPayloadLen: number
+  windowSize: number
+  /** 内部保留绝对块号，只在收发时转换为 16 位。 */
+  ackedBlock: number
+  sentEndBlock: number
+  finalBlock: number
+  /** 协商期间只缓存 OACK，之后按块号顺序缓存未确认的 DATA。 */
+  pending: Buffer[]
+  dupAckCount: number
   retries: number
   timer?: NodeJS.Timeout
   /** OACK 已发、还没收到 ACK 0 */
   negotiating: boolean
-  /** 正在读盘/发包：重复 ACK 与超时重传都会触发 sendBlock，串行化避免乱序 */
+  /** 只允许一个读盘循环，循环中每次重新检查可用窗口。 */
   sending: boolean
   closed: boolean
   /** buffered 模式：512 KB 滑动预读窗口 */
   readWindow: Buffer | null
   windowStart: number
   windowLength: number
-  /** buffered 模式：单个 4 + blockSize 发包缓冲 */
-  packet: Buffer | null
   readCalls: number
   readBytes: number
   windowRefills: number
@@ -68,7 +69,8 @@ export function createTransfer(
   handle: fs.FileHandle,
   size: number,
   blockSize: number,
-  negotiating: boolean
+  negotiating: boolean,
+  windowSize = DEFAULT_WINDOW_SIZE
 ): Transfer {
   const transfer: Transfer = {
     socket,
@@ -78,10 +80,12 @@ export function createTransfer(
     mode: resolveTftpIoMode(),
     size,
     blockSize,
-    block: 0,
-    lastPacket: Buffer.alloc(0),
-    lastPacketLen: 0,
-    lastPayloadLen: 0,
+    windowSize,
+    ackedBlock: 0,
+    sentEndBlock: 0,
+    finalBlock: Math.floor(size / blockSize) + 1,
+    pending: [],
+    dupAckCount: 0,
     retries: 0,
     negotiating,
     sending: false,
@@ -89,7 +93,6 @@ export function createTransfer(
     readWindow: null,
     windowStart: 0,
     windowLength: 0,
-    packet: null,
     readCalls: 0,
     readBytes: 0,
     windowRefills: 0,
@@ -97,7 +100,6 @@ export function createTransfer(
   }
   if (transfer.mode === 'buffered') {
     transfer.readWindow = Buffer.allocUnsafe(READ_WINDOW_BYTES)
-    transfer.packet = Buffer.allocUnsafe(4 + blockSize)
   }
   return transfer
 }
@@ -154,17 +156,26 @@ export function handleTransferMessage(
   if (transfer.negotiating) {
     if (acked !== 0) return
     transfer.negotiating = false
-    transfer.retries = 0
-    void sendBlock(transfer, 1, hooks)
-    return
+    transfer.pending.length = 0
+  } else {
+    const advance = (acked - transfer.ackedBlock) & 0xffff
+    if (advance > transfer.pending.length) return
+    if (advance === 0) {
+      if (!transfer.pending.length) return
+      transfer.dupAckCount += 1
+      if (transfer.dupAckCount >= DUP_ACK_THRESHOLD) {
+        retransmit(transfer, hooks)
+      }
+      return
+    }
+    transfer.pending.splice(0, advance)
+    transfer.ackedBlock += advance
   }
 
-  // 重复 ACK（网络重复包）不推进
-  if (acked !== (transfer.block & 0xffff)) return
-
-  const payloadLen = transfer.lastPayloadLen
-  if (payloadLen < transfer.blockSize) {
-    // 最后一块（含刚好整除时补的 0 字节块）已被确认
+  transfer.retries = 0
+  transfer.dupAckCount = 0
+  if (transfer.timer) clearTimeout(transfer.timer)
+  if (transfer.ackedBlock === transfer.finalBlock) {
     const fileSize = hooks.getFileSize()
     hooks.log(
       'info',
@@ -175,51 +186,45 @@ export function handleTransferMessage(
     return
   }
 
-  transfer.retries = 0
-  void sendBlock(transfer, transfer.block + 1, hooks)
+  if (transfer.pending.length) armTimer(transfer, hooks)
+  void fillWindow(transfer, hooks)
 }
 
-export async function sendBlock(
-  transfer: Transfer,
-  block: number,
-  hooks: TransferSessionHooks
-): Promise<void> {
-  if (transfer.closed) return
-  /*
-   * 串行化：重复 ACK 与超时重传都会再进来一次，两次 read 并发会读到
-   * 同一段偏移并把包发出两遍，板子那边看着像丢包重传，实际是乱序覆盖。
-   */
-  if (transfer.sending) return
+export async function fillWindow(transfer: Transfer, hooks: TransferSessionHooks): Promise<void> {
+  if (transfer.closed || transfer.sending || transfer.negotiating) return
   transfer.sending = true
   try {
-    const offset = (block - 1) * transfer.blockSize
-    let payload: Buffer = Buffer.alloc(0)
-    if (offset < transfer.size) {
-      const want = Math.min(transfer.blockSize, transfer.size - offset)
+    while (transfer.pending.length < transfer.windowSize && transfer.sentEndBlock < transfer.finalBlock) {
+      const block = transfer.sentEndBlock + 1
+      const offset = (block - 1) * transfer.blockSize
+      let payload: Buffer = Buffer.alloc(0)
+      if (offset < transfer.size) {
+        const want = Math.min(transfer.blockSize, transfer.size - offset)
+        if (transfer.mode === 'legacy') {
+          const buf = Buffer.alloc(want)
+          const { bytesRead } = await transfer.handle.read(buf, 0, want, offset)
+          transfer.readCalls += 1
+          transfer.readBytes += bytesRead
+          if (bytesRead !== want) throw new Error('读取固件提前结束')
+          payload = buf
+        } else {
+          payload = await readWindowPayload(transfer, offset, want)
+        }
+      }
+      if (transfer.closed) return
+      transfer.sentEndBlock = block
+      hooks.setTransferred(Math.min(offset + payload.length, transfer.size))
       if (transfer.mode === 'legacy') {
-        const buf = Buffer.alloc(want)
-        const { bytesRead } = await transfer.handle.read(buf, 0, want, offset)
-        transfer.readCalls += 1
-        transfer.readBytes += bytesRead
-        payload = buf.subarray(0, bytesRead)
+        sendPacket(transfer, hooks.codec.dataPacket(block, payload), hooks)
       } else {
-        payload = await readWindowPayload(transfer, offset, want)
+        // 预读区会在跨界时被覆盖，在途包必须独立持有数据直到确认。
+        const packet = Buffer.allocUnsafe(4 + payload.length)
+        packet.writeUInt16BE(OP_DATA, 0)
+        packet.writeUInt16BE(block & 0xffff, 2)
+        payload.copy(packet, 4)
+        sendPacket(transfer, packet, hooks)
       }
     }
-    if (transfer.closed) return
-    transfer.block = block
-    hooks.setTransferred(Math.min(offset + payload.length, transfer.size))
-    if (transfer.mode === 'legacy') {
-      const packet = hooks.codec.dataPacket(block, payload)
-      sendPacket(transfer, packet, hooks, payload.length)
-    } else {
-      const packet = transfer.packet as Buffer
-      packet.writeUInt16BE(OP_DATA, 0)
-      packet.writeUInt16BE(block & 0xffff, 2)
-      payload.copy(packet, 4)
-      sendPacket(transfer, packet.subarray(0, 4 + payload.length), hooks, payload.length)
-    }
-    hooks.captureStats(snapshotTransferStats(transfer))
   } catch (err) {
     // read 失败以前是裸 rejection（void 掉的 Promise），进程会直接崩。
     // 但旧传输的 read 失败不能把已经开始的下一轮传输关掉。
@@ -231,19 +236,22 @@ export async function sendBlock(
   }
 }
 
-/** 发包并排一次超时重传；收到 ACK 后由 handleTransferMessage 重排 */
-export function sendPacket(
-  transfer: Transfer,
-  packet: Buffer,
-  hooks: TransferSessionHooks,
-  payloadLen: number = Math.max(0, packet.length - 4)
-): void {
+export function sendPacket(transfer: Transfer, packet: Buffer, hooks: TransferSessionHooks): void {
   if (transfer.closed) return
-  transfer.lastPacket = packet
-  transfer.lastPacketLen = packet.length
-  transfer.lastPayloadLen = payloadLen
-  transfer.sendCalls += 1
+  transfer.pending.push(packet)
   transfer.socket.send(packet, transfer.port, transfer.address)
+  transfer.sendCalls += 1
+  hooks.captureStats(snapshotTransferStats(transfer))
+  if (transfer.pending.length === 1) armTimer(transfer, hooks)
+}
+
+function retransmit(transfer: Transfer, hooks: TransferSessionHooks): void {
+  transfer.dupAckCount = 0
+  for (const packet of transfer.pending) {
+    transfer.socket.send(packet, transfer.port, transfer.address)
+    transfer.sendCalls += 1
+  }
+  hooks.captureStats(snapshotTransferStats(transfer))
   armTimer(transfer, hooks)
 }
 
@@ -260,14 +268,9 @@ function armTimer(transfer: Transfer, hooks: TransferSessionHooks): void {
       hooks.closeTransfer('超时')
       return
     }
-    hooks.log('info', `等待确认超时，重传第 ${transfer.retries} 次（块 ${transfer.block}）`)
-    transfer.sendCalls += 1
-    transfer.socket.send(
-      transfer.lastPacket.subarray(0, transfer.lastPacketLen),
-      transfer.port,
-      transfer.address
-    )
-    armTimer(transfer, hooks)
+    const first = transfer.negotiating ? 0 : (transfer.ackedBlock + 1) & 0xffff
+    hooks.log('info', `等待确认超时，重传第 ${transfer.retries} 次（块 ${first}）`)
+    retransmit(transfer, hooks)
   }, RETRY_TIMEOUT_MS)
 }
 

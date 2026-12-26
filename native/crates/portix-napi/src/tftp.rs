@@ -33,6 +33,11 @@ pub fn tftp_clamp_block_size(raw: Option<String>) -> u16 {
 }
 
 #[napi]
+pub fn tftp_clamp_window_size(raw: Option<String>) -> u16 {
+    portix_core::tftp::clamp_window_size(raw.as_deref())
+}
+
+#[napi]
 pub fn tftp_error_packet(code: u16, message: String) -> Buffer {
     portix_core::tftp::error_packet(code, &message).into()
 }

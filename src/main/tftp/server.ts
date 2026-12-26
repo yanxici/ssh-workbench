@@ -4,6 +4,7 @@ import { basename, dirname, resolve } from 'node:path'
 import type { TftpLogEvent, TftpServerState } from '@shared/types'
 import {
   tftpClampBlockSizeNative,
+  tftpClampWindowSizeNative,
   tftpDataPacketNative,
   tftpErrorPacketNative,
   tftpOackPacketNative,
@@ -27,7 +28,7 @@ import {
 import {
   createTransfer,
   handleTransferMessage,
-  sendBlock,
+  fillWindow,
   sendPacket,
   snapshotTransferStats,
   type Transfer,
@@ -47,7 +48,7 @@ import {
  *   - 只做**读**（RRQ）。WRQ 一律回 ERROR —— 板子往本机写文件是绝不能开的口子。
  *   - 只服务**一个**文件：启动时指定，RRQ 名字对不上就回 File not found。
  *     不做目录浏览、不做通配。
- *   - 支持 U-Boot 会发的三个选项：blksize / tsize / timeout。不回 OACK 的话，
+ *   - 支持 U-Boot 会发的选项：blksize / windowsize / tsize / timeout。不回 OACK 的话，
  *     新版本 U-Boot 会认为协商失败并直接报错，现场表现是「固件在服务器上、
  *     板子就是拉不动」。
  *
@@ -57,6 +58,7 @@ import {
 
 const codec = createTftpPacketCodec({
   tftpClampBlockSizeNative,
+  tftpClampWindowSizeNative,
   tftpDataPacketNative,
   tftpErrorPacketNative,
   tftpOackPacketNative,
@@ -64,7 +66,7 @@ const codec = createTftpPacketCodec({
 })
 
 export { localAddresses, resolveTftpIoMode, type TftpIoMode, type TftpIoStats, type TftpLogHandler }
-export const { clampBlockSize, dataPacket, errorPacket, oackPacket, parseRrq } = codec
+export const { clampBlockSize, clampWindowSize, dataPacket, errorPacket, oackPacket, parseRrq } = codec
 
 export class TftpServer {
   private socket: dgram.Socket | null = null
@@ -176,6 +178,7 @@ export class TftpServer {
       throw err
     })
 
+    this.port = socket.address().port
     this.socket = socket
     socket.on('message', (msg, rinfo) => this.handleRequest(msg, rinfo))
     socket.on('error', (err) => {
@@ -186,7 +189,7 @@ export class TftpServer {
     const ips = localAddresses()
     this.log(
       'info',
-      `TFTP 已启动：${ips.length ? ips.join(' / ') : '未检测到可用网卡'}:${port} 提供 ${this.file}（${formatSize(this.fileSize)}）`
+      `TFTP 已启动：${ips.length ? ips.join(' / ') : '未检测到可用网卡'}:${this.port} 提供 ${this.file}（${formatSize(this.fileSize)}）`
     )
     return this.state()
   }
@@ -263,19 +266,22 @@ export class TftpServer {
     this.closeTransfer('新的请求到达，放弃旧传输')
 
     const blockSize = clampBlockSize(req.options.get('blksize'))
+    const windowSize = clampWindowSize(req.options.get('windowsize'))
     const accepted: Array<[string, string]> = []
     if (req.options.has('blksize')) accepted.push(['blksize', String(blockSize)])
+    if (req.options.has('windowsize')) accepted.push(['windowsize', String(windowSize)])
     if (req.options.has('tsize')) accepted.push(['tsize', String(this.fileSize)])
     if (req.options.has('timeout')) accepted.push(['timeout', String(RETRY_TIMEOUT_MS / 1000)])
 
     this.client = `${rinfo.address}:${rinfo.port}`
     this.transferred = 0
-    void this.beginTransfer(rinfo, blockSize, accepted.length > 0 ? accepted : null)
+    void this.beginTransfer(rinfo, blockSize, windowSize, accepted.length > 0 ? accepted : null)
   }
 
   private async beginTransfer(
     rinfo: dgram.RemoteInfo,
     blockSize: number,
+    windowSize: number,
     accepted: Array<[string, string]> | null
   ): Promise<void> {
     const filePath = this.filePath
@@ -331,7 +337,7 @@ export class TftpServer {
       return
     }
 
-    const transfer = createTransfer(socket, rinfo, handle, size, blockSize, accepted !== null)
+    const transfer = createTransfer(socket, rinfo, handle, size, blockSize, accepted !== null, windowSize)
     this.transfer = transfer
     this.transferred = 0
 
@@ -350,9 +356,9 @@ export class TftpServer {
 
     if (accepted) {
       sendPacket(transfer, oackPacket(accepted), this.sessionHooks)
-      this.lastIoStats = snapshotTransferStats(transfer)
+    } else {
+      void fillWindow(transfer, this.sessionHooks)
     }
-    else void sendBlock(transfer, 1, this.sessionHooks)
   }
 
   private closeTransfer(reason: string | null): void {

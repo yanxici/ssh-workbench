@@ -29,6 +29,16 @@ export function tftpClampBlockSizeNative(raw: string | undefined): number | null
   )
 }
 
+export function tftpClampWindowSizeNative(raw: string | undefined): number | null {
+  return withNative(
+    (native) =>
+      typeof native.tftpClampWindowSize === 'function'
+        ? native.tftpClampWindowSize(raw)
+        : null,
+    () => null
+  )
+}
+
 export function tftpErrorPacketNative(code: number, message: string): Buffer | null {
   return withNative(
     (native) =>

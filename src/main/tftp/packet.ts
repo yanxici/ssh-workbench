@@ -18,6 +18,9 @@ export const DEFAULT_BLOCK_SIZE = 512
 /** blksize 上限：以太网 MTU 1500 - IP/UDP 头 28 - TFTP 头 4 */
 export const MAX_BLOCK_SIZE = 1468
 export const MIN_BLOCK_SIZE = 8
+export const DEFAULT_WINDOW_SIZE = 1
+export const MIN_WINDOW_SIZE = 1
+export const MAX_WINDOW_SIZE = 16
 /** 重传间隔与次数：现场网线直连，2 秒足够；超过 5 次基本就是网线/网口不对 */
 export const RETRY_TIMEOUT_MS = 2000
 export const MAX_RETRIES = 5
@@ -60,6 +63,7 @@ export interface TftpNativeCodec {
   tftpDataPacketNative: (block: number, payload: Buffer) => Buffer | null
   tftpOackPacketNative: (options: Array<[string, string]>) => Buffer | null
   tftpClampBlockSizeNative: (raw: string | undefined) => number | null
+  tftpClampWindowSizeNative: (raw: string | undefined) => number | null
 }
 
 export interface TftpPacketCodec {
@@ -68,6 +72,7 @@ export interface TftpPacketCodec {
   dataPacket: (block: number, payload: Buffer) => Buffer
   oackPacket: (options: Array<[string, string]>) => Buffer
   clampBlockSize: (raw: string | undefined) => number
+  clampWindowSize: (raw: string | undefined) => number
 }
 
 export function createTftpPacketCodec(nativeCodec: TftpNativeCodec): TftpPacketCodec {
@@ -137,12 +142,21 @@ export function createTftpPacketCodec(nativeCodec: TftpNativeCodec): TftpPacketC
     return n
   }
 
+  function clampWindowSize(raw: string | undefined): number {
+    const native = nativeCodec.tftpClampWindowSizeNative(raw)
+    if (native !== null) return native
+    const size = Number.parseInt(raw ?? '', 10)
+    if (Number.isNaN(size)) return DEFAULT_WINDOW_SIZE
+    return Math.min(MAX_WINDOW_SIZE, Math.max(MIN_WINDOW_SIZE, size))
+  }
+
   return {
     parseRrq,
     errorPacket,
     dataPacket,
     oackPacket,
-    clampBlockSize
+    clampBlockSize,
+    clampWindowSize
   }
 }
 

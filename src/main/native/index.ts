@@ -42,6 +42,7 @@ export {
   listSerialPortsNative,
   openSerialPortNative,
   tftpClampBlockSizeNative,
+  tftpClampWindowSizeNative,
   tftpDataPacketNative,
   tftpErrorPacketNative,
   tftpOackPacketNative,

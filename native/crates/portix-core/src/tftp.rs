@@ -11,6 +11,10 @@ pub const DEFAULT_BLOCK_SIZE: u16 = 512;
 pub const MAX_BLOCK_SIZE: u16 = 1468;
 pub const MIN_BLOCK_SIZE: u16 = 8;
 
+pub const DEFAULT_WINDOW_SIZE: u16 = 1;
+pub const MIN_WINDOW_SIZE: u16 = 1;
+pub const MAX_WINDOW_SIZE: u16 = 16;
+
 pub struct Rrq {
     pub filename: String,
     pub mode: String,
@@ -57,17 +61,23 @@ pub fn parse_rrq(payload: &[u8]) -> Option<Rrq> {
 /// 现场 Rommon 与 U-Boot 的 blksize 选项五花八门，同一份 RRQ 在两套实现下
 /// 协商出不同块大小，会让「回退到 JS」变成一次真实的行为变化。
 pub fn clamp_block_size(raw: Option<&str>) -> u16 {
-    raw.and_then(parse_int_prefix)
+    raw.map(str::trim_start)
+        .and_then(parse_int_prefix)
         .map(|n| n.clamp(MIN_BLOCK_SIZE as i64, MAX_BLOCK_SIZE as i64) as u16)
         .unwrap_or(DEFAULT_BLOCK_SIZE)
+}
+
+pub fn clamp_window_size(raw: Option<&str>) -> u16 {
+    // JS 空白包含 BOM，但不包含 Rust 视为空白的 NEXT LINE。
+    raw.map(|s| s.trim_start_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())))
+        .and_then(parse_int_prefix)
+        .map(|n| n.clamp(MIN_WINDOW_SIZE as i64, MAX_WINDOW_SIZE as i64) as u16)
+        .unwrap_or(DEFAULT_WINDOW_SIZE)
 }
 
 /// parseInt 的十进制前缀解析：溢出时饱和到 i64 边界（随后一律被夹到块大小范围）。
 fn parse_int_prefix(text: &str) -> Option<i64> {
     let mut chars = text.chars().peekable();
-    while matches!(chars.peek(), Some(c) if c.is_whitespace()) {
-        chars.next();
-    }
     let negative = match chars.peek() {
         Some('-') => {
             chars.next();
@@ -135,6 +145,19 @@ mod tests {
         let req = parse_rrq(&payload).unwrap();
         assert_eq!(req.filename, "fw.bin");
         assert_eq!(req.options[0], ("blksize".to_string(), "1024".to_string()));
+    }
+
+    #[test]
+    fn clamps_window_size() {
+        assert_eq!(clamp_window_size(None), DEFAULT_WINDOW_SIZE);
+        assert_eq!(clamp_window_size(Some("0")), MIN_WINDOW_SIZE);
+        assert_eq!(clamp_window_size(Some("-5")), MIN_WINDOW_SIZE);
+        assert_eq!(clamp_window_size(Some("4.9")), 4);
+        assert_eq!(clamp_window_size(Some("\u{feff}4")), 4);
+        assert_eq!(clamp_window_size(Some("\u{85}4")), DEFAULT_WINDOW_SIZE);
+        assert_eq!(clamp_window_size(Some("64")), MAX_WINDOW_SIZE);
+        assert_eq!(clamp_window_size(Some("bad")), DEFAULT_WINDOW_SIZE);
+        assert_eq!(clamp_window_size(Some("  +12x")), 12);
     }
 
     #[test]

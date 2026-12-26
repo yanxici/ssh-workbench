@@ -255,6 +255,7 @@ export interface NativeModule {
   gbPendingBlock?: (states: Buffer, block: Buffer) => NativeGbPendingResult
   tftpParseRrq?: (payload: Buffer) => NativeTftpRrq | null
   tftpClampBlockSize?: (raw?: string | null) => number
+  tftpClampWindowSize?: (raw?: string | null) => number
   tftpErrorPacket?: (code: number, message: string) => Buffer
   tftpDataPacket?: (block: number, payload: Buffer) => Buffer
   tftpOackPacket?: (options: NativeTftpOption[]) => Buffer
