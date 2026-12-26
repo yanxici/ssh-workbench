@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react'
 import { AlertTriangle, Braces, Folder, Pin } from 'lucide-react'
 import type { Command } from '@shared/types'
 import { DynamicIcon } from '@/lib/icons'
+import { commandPreviewText, nonEmptySteps } from '@/lib/commandMacro'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import { WALL_COLS } from './constants'
@@ -107,7 +108,7 @@ export function WallView({
                    * w-full 同 CommandPanel：UA 的 align-items:flex-start 会让长命令撑出卡片
                    */}
                   <span className="w-full min-w-0 truncate font-mono text-3xs leading-tight text-ink-3">
-                    {c.command}
+                    {commandPreviewText(c)}
                   </span>
                   {/*
                    * 右上角一个槽：平时是角标，悬停换成收藏操作。
@@ -116,6 +117,14 @@ export function WallView({
                    */}
                   <span className="pointer-events-none absolute right-1 top-1 flex items-center gap-0.5">
                     <span className="flex items-center gap-0.5 transition-opacity duration-fast group-hover:opacity-0">
+                      {nonEmptySteps(c.steps).length > 0 && (
+                        <span
+                          data-macro-badge=""
+                          className="rounded-sm bg-warning/15 px-1 text-3xs font-medium leading-3.5 text-warning"
+                        >
+                          {t('cmd.macro.badge', { count: nonEmptySteps(c.steps).length })}
+                        </span>
+                      )}
                       {r.contextMatched && (
                         <span
                           data-context-badge=""

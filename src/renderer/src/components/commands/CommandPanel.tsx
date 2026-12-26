@@ -153,6 +153,7 @@ export function CommandPanel({
       confirmRequired: c.confirmRequired,
       envs: c.envs,
       contextMatch: c.contextMatch,
+      steps: c.steps,
       variables: c.variables
     })
   }

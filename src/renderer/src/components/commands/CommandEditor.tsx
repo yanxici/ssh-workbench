@@ -12,6 +12,15 @@ import { cn } from '@/lib/utils'
 import { Combobox, Field, Modal, Segmented, Toggle } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import { syncCommandVariables } from '@/lib/commandVariables'
+import {
+  collectMacroTemplatesAndVars,
+  encodeStepLine,
+  isMacroCommand,
+  nextStepDraftId,
+  parseStepDrafts,
+  type MacroStepDraft
+} from '@/lib/commandMacro'
+import { MacroStepEditor } from './MacroStepEditor'
 
 /**
  * 命令编辑器：命令文本中写 {{变量名}} 会自动生成变量表，
@@ -34,7 +43,9 @@ export function CommandEditor({
   const commands = useCommandStore((s) => s.commands)
 
   const [name, setName] = useState('')
+  const [editorMode, setEditorMode] = useState<'plain' | 'macro'>('plain')
   const [command, setCommand] = useState('')
+  const [stepDrafts, setStepDrafts] = useState<MacroStepDraft[]>([])
   const [description, setDescription] = useState('')
   const [group, setGroup] = useState('')
   const [icon, setIcon] = useState('Terminal')
@@ -48,22 +59,68 @@ export function CommandEditor({
 
   useEffect(() => {
     if (!open) return
+    const macroMode = Boolean(initial && isMacroCommand(initial))
     setName(initial?.name ?? '')
+    setEditorMode(macroMode ? 'macro' : 'plain')
     setCommand(initial?.command ?? '')
+    setStepDrafts(macroMode ? parseStepDrafts(initial?.steps) : [])
     setDescription(initial?.description ?? '')
-    /*
-     * 预填的是「要落库的分组名」，所以用数据常量而不是译文：
-     * 否则英文界面下不填分组会存成 'Default'，与主进程兜底的 '默认' 分成两组。
-     */
     setGroup(initial?.group ?? presetGroup ?? DEFAULT_COMMAND_GROUP)
     setIcon(initial?.icon ?? 'Terminal')
     setColor(initial?.color ?? '')
     setConfirmRequired(initial?.confirmRequired ?? false)
     setEnvs(normalizeEnvs(initial?.envs))
     setContextMatch(initial?.contextMatch ?? '')
-    setVariables(syncCommandVariables(initial?.command ?? '', initial?.variables ?? []))
+    const initialVarSource = macroMode
+      ? collectMacroTemplatesAndVars(useCommandStore.getState().commands, {
+          id: initial?.id,
+          command: initial?.command ?? '',
+          steps: initial?.steps
+        }).templateText
+      : (initial?.command ?? '')
+    setVariables(syncCommandVariables(initialVarSource, initial?.variables ?? []))
     setSaving(false)
   }, [open, initial, presetGroup])
+
+  const syncFromStepDrafts = (drafts: MacroStepDraft[]): void => {
+    const encoded: string[] = []
+    for (const d of drafts) {
+      const res = encodeStepLine(d.kind, d.value, d.unit)
+      if (res.ok && res.line) encoded.push(res.line)
+    }
+    const collected = collectMacroTemplatesAndVars(commands, {
+      id: initial?.id,
+      command: '',
+      steps: encoded
+    })
+    setVariables((prev) => syncCommandVariables(collected.templateText, prev))
+  }
+
+  const switchMode = (nextMode: 'plain' | 'macro'): void => {
+    if (nextMode === editorMode) return
+    setEditorMode(nextMode)
+    if (nextMode === 'macro') {
+      const seedDrafts =
+        stepDrafts.length > 0
+          ? stepDrafts
+          : command.trim()
+            ? command
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line) => ({
+                  id: nextStepDraftId(),
+                  kind: 'send' as const,
+                  value: line,
+                  unit: 'ms' as const
+                }))
+            : [{ id: nextStepDraftId(), kind: 'send' as const, value: '', unit: 'ms' as const }]
+      setStepDrafts(seedDrafts)
+      syncFromStepDrafts(seedDrafts)
+    } else {
+      setVariables((prev) => syncCommandVariables(command, prev))
+    }
+  }
 
   const updateVar = (varName: string, patch: Partial<CommandVariable>): void => {
     setVariables((prev) => prev.map((v) => (v.name === varName ? { ...v, ...patch } : v)))
@@ -74,7 +131,23 @@ export function CommandEditor({
       useToastStore.getState().push({ kind: 'warning', title: t('cmd.editor.nameRequired') })
       return
     }
-    if (!command.trim()) {
+    let encodedSteps: string[] | undefined
+    if (editorMode === 'macro') {
+      const lines: string[] = []
+      for (const draft of stepDrafts) {
+        const res = encodeStepLine(draft.kind, draft.value, draft.unit)
+        if (!res.ok) {
+          useToastStore.getState().push({ kind: 'warning', title: t(res.errorKey) })
+          return
+        }
+        if (res.line) lines.push(res.line)
+      }
+      if (lines.length === 0) {
+        useToastStore.getState().push({ kind: 'warning', title: t('cmd.macro.stepsRequired') })
+        return
+      }
+      encodedSteps = lines
+    } else if (!command.trim()) {
       useToastStore.getState().push({ kind: 'warning', title: t('cmd.editor.cmdRequired') })
       return
     }
@@ -82,7 +155,8 @@ export function CommandEditor({
     const input: CommandInput = {
       id: initial?.id,
       name: name.trim(),
-      command,
+      command: editorMode === 'macro' ? '' : command,
+      steps: encodedSteps,
       description: description.trim() || undefined,
       group: group.trim() || DEFAULT_COMMAND_GROUP,
       icon,
@@ -159,19 +233,52 @@ export function CommandEditor({
           />
         </Field>
 
-        <Field label={t('cmd.editor.cmdLabel')} hint={t('cmd.editor.cmdHint')} className="col-span-2">
-          <textarea
-            className="input scroll-thin h-20 resize-none selectable py-2 font-mono text-xs leading-relaxed"
-            value={command}
-            onChange={(e) => {
-              const next = e.target.value
-              setCommand(next)
-              setVariables((prev) => syncCommandVariables(next, prev))
-            }}
-            placeholder={t('cmd.editor.cmdPlaceholder')}
-            spellCheck={false}
+        <Field
+          label={t('cmd.macro.modeLabel')}
+          hint={t('cmd.macro.modeHint')}
+          className="col-span-2"
+        >
+          <Segmented
+            value={editorMode}
+            onChange={switchMode}
+            options={[
+              { value: 'plain', label: t('cmd.macro.modePlain') },
+              { value: 'macro', label: t('cmd.macro.modeMacro') }
+            ]}
           />
         </Field>
+
+        {editorMode === 'plain' ? (
+          <Field label={t('cmd.editor.cmdLabel')} hint={t('cmd.editor.cmdHint')} className="col-span-2">
+            <textarea
+              className="input scroll-thin h-20 resize-none selectable py-2 font-mono text-xs leading-relaxed"
+              value={command}
+              onChange={(e) => {
+                const next = e.target.value
+                setCommand(next)
+                setVariables((prev) => syncCommandVariables(next, prev))
+              }}
+              placeholder={t('cmd.editor.cmdPlaceholder')}
+              spellCheck={false}
+            />
+          </Field>
+        ) : (
+          <Field
+            label={t('cmd.macro.stepsLabel')}
+            hint={t('cmd.macro.stepsHint')}
+            className="col-span-2"
+          >
+            <MacroStepEditor
+              steps={stepDrafts}
+              commands={commands}
+              currentCommandId={initial?.id}
+              onChange={(nextDrafts) => {
+                setStepDrafts(nextDrafts)
+                syncFromStepDrafts(nextDrafts)
+              }}
+            />
+          </Field>
+        )}
 
         <Field label={t('cmd.editor.descLabel')} className="col-span-2">
           <input

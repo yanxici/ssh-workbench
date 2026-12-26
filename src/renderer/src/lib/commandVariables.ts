@@ -1,31 +1,67 @@
 import type { CommandVariable } from '@shared/types'
 
-const VAR_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g
+/** 支持 {{var}} 与 {{var:default}} 两种模板写法 */
+const VAR_RE = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*([^}]*))?\s*\}\}/g
 
-/** 从命令文本提取变量名（按出现顺序去重） */
-export function extractVarNames(text: string): string[] {
-  const found: string[] = []
+export interface ExtractedVarSpec {
+  name: string
+  inlineDefault?: string
+}
+
+/** 从命令文本提取变量规格（按出现顺序去重，保留首次出现的行内默认值） */
+export function extractVarSpecs(text: string): ExtractedVarSpec[] {
+  const found: ExtractedVarSpec[] = []
+  const byName = new Map<string, ExtractedVarSpec>()
   for (const m of text.matchAll(VAR_RE)) {
-    if (!found.includes(m[1])) found.push(m[1])
+    const name = m[1]
+    const inlineDefault = m[2] !== undefined ? m[2].trim() : undefined
+    const existing = byName.get(name)
+    if (!existing) {
+      const spec: ExtractedVarSpec =
+        inlineDefault !== undefined ? { name, inlineDefault } : { name }
+      byName.set(name, spec)
+      found.push(spec)
+    } else if (existing.inlineDefault === undefined && inlineDefault !== undefined) {
+      existing.inlineDefault = inlineDefault
+    }
   }
   return found
 }
 
+/** 从命令文本提取变量名（按出现顺序去重） */
+export function extractVarNames(text: string): string[] {
+  return extractVarSpecs(text).map((v) => v.name)
+}
+
 /**
  * 按命令文本重建变量表：保留同名变量的 defaultValue / required 等配置，
- * 新增的补默认项，删掉的移除。
- *
- * 为什么必须是显式调用而不是 effect：编辑弹窗打开时，hydration effect
- * 会先 setCommand，但同一次 commit 里的同步 effect 仍拿着**上一次渲染的
- * command**。它会先按「空命令」把 variables 冲成 []，下一轮再按新命令
- * 重建 —— 此时 defaultValue / required 已经丢了。
+ * 新增的补默认项（带 {{var:default}} 时自动填入默认值），删掉的移除。
  */
 export function syncCommandVariables(
   text: string,
   previous: CommandVariable[]
 ): CommandVariable[] {
   const byName = new Map(previous.map((v) => [v.name, v]))
-  return extractVarNames(text).map(
-    (name) => byName.get(name) ?? { name, type: 'text' as const, required: false }
-  )
+  return extractVarSpecs(text).map(({ name, inlineDefault }) => {
+    const existing = byName.get(name)
+    if (existing) return existing
+    const next: CommandVariable = { name, type: 'text', required: false }
+    if (inlineDefault !== undefined) next.defaultValue = inlineDefault
+    return next
+  })
+}
+
+/** 渲染模板中的 {{var}} 与 {{var:default}} 占位符 */
+export function renderCommandTemplate(
+  template: string,
+  values: Record<string, string>,
+  variables: readonly CommandVariable[] = []
+): string {
+  const defaults = new Map(variables.map((v) => [v.name, v.defaultValue ?? '']))
+  return template.replace(VAR_RE, (_, name: string, inlineDefault?: string) => {
+    const provided = values[name]
+    if (provided !== undefined && provided !== '') return provided
+    if (inlineDefault !== undefined) return inlineDefault.trim()
+    return defaults.get(name) ?? ''
+  })
 }

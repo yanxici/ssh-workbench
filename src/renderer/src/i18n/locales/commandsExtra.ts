@@ -5,7 +5,32 @@ export const zhCommandsExtra = {
   'cmd.editor.contextMatchLabel': '上下文匹配',
   'cmd.editor.contextMatchHint':
     '逗号分隔（如 serial, ssh, nano, 生产）；命中当前会话时自动置顶并显示「匹配」徽章',
-  'cmd.editor.contextMatchPlaceholder': 'serial, ssh, 主机名或分组关键字（可选）'
+  'cmd.editor.contextMatchPlaceholder': 'serial, ssh, 主机名或分组关键字（可选）',
+  'cmd.macro.badge': '宏·{count}步',
+  'cmd.macro.modePlain': '普通命令',
+  'cmd.macro.modeMacro': '宏流程',
+  'cmd.macro.modeLabel': '命令形态',
+  'cmd.macro.modeHint': '普通多行命令原样直发；宏流程按步骤执行，支持等待间隔与 @命令引用',
+  'cmd.macro.stepsLabel': '宏步骤',
+  'cmd.macro.stepsHint': '支持 {{var}} 跨步骤统一填参、wait/sleep（上限 30s）与引用已有命令（深度上限 8 层）',
+  'cmd.macro.stepKindSend': '命令',
+  'cmd.macro.stepKindWait': '等待',
+  'cmd.macro.stepKindRef': '引用',
+  'cmd.macro.addSend': '添加命令',
+  'cmd.macro.addWait': '添加等待',
+  'cmd.macro.addRef': '引用命令',
+  'cmd.macro.sendPlaceholder': '输入命令，支持 {{var}}',
+  'cmd.macro.waitPlaceholder': '毫秒/秒（最大 30s）',
+  'cmd.macro.refPlaceholder': '选择或输入命令名称 / ID',
+  'cmd.macro.moveUp': '上移步骤',
+  'cmd.macro.moveDown': '下移步骤',
+  'cmd.macro.removeStep': '删除步骤',
+  'cmd.macro.stepsRequired': '请至少添加一条有效宏步骤',
+  'cmd.macro.waitInvalid': '等待时长必须是非负数字（上限 30 秒）',
+  'cmd.macro.emptySteps': '尚未添加步骤，点击下方按钮添加命令、等待或引用已有命令',
+  'cmd.macro.abortedDisconnected': '终端已断开，宏执行已立即中止',
+  'cmd.macro.abortedDetail': '已完成 {sent} / {total} 条命令发送，剩余步骤未执行',
+  'cmd.macro.cycleWarn': '检测到循环或超深引用，已自动截断保护'
 } as const
 
 export const enCommandsExtra: Record<keyof typeof zhCommandsExtra, string> = {
@@ -14,5 +39,32 @@ export const enCommandsExtra: Record<keyof typeof zhCommandsExtra, string> = {
   'cmd.editor.contextMatchLabel': 'Context match',
   'cmd.editor.contextMatchHint':
     'Comma-separated (e.g. serial, ssh, nano, prod); floats to top with a Match badge on matching sessions',
-  'cmd.editor.contextMatchPlaceholder': 'serial, ssh, host or group keywords (optional)'
+  'cmd.editor.contextMatchPlaceholder': 'serial, ssh, host or group keywords (optional)',
+  'cmd.macro.badge': 'Macro·{count}',
+  'cmd.macro.modePlain': 'Plain command',
+  'cmd.macro.modeMacro': 'Macro flow',
+  'cmd.macro.modeLabel': 'Mode',
+  'cmd.macro.modeHint':
+    'Plain commands (including multi-line) send as-is; Macro flows run step by step with waits and @references',
+  'cmd.macro.stepsLabel': 'Macro steps',
+  'cmd.macro.stepsHint':
+    'Unified {{var}} prompts across steps, wait/sleep up to 30s, and @command references (max depth 8)',
+  'cmd.macro.stepKindSend': 'Send',
+  'cmd.macro.stepKindWait': 'Wait',
+  'cmd.macro.stepKindRef': 'Ref',
+  'cmd.macro.addSend': 'Add command',
+  'cmd.macro.addWait': 'Add wait',
+  'cmd.macro.addRef': 'Reference command',
+  'cmd.macro.sendPlaceholder': 'Command line, supports {{var}}',
+  'cmd.macro.waitPlaceholder': 'Duration (max 30s)',
+  'cmd.macro.refPlaceholder': 'Select or type command name / ID',
+  'cmd.macro.moveUp': 'Move step up',
+  'cmd.macro.moveDown': 'Move step down',
+  'cmd.macro.removeStep': 'Remove step',
+  'cmd.macro.stepsRequired': 'Add at least one valid macro step',
+  'cmd.macro.waitInvalid': 'Wait duration must be a non-negative number (max 30s)',
+  'cmd.macro.emptySteps': 'No steps yet — use the buttons below to add a command, wait, or reference',
+  'cmd.macro.abortedDisconnected': 'Terminal disconnected — macro execution aborted',
+  'cmd.macro.abortedDetail': 'Sent {sent} of {total} command step(s); remaining steps skipped',
+  'cmd.macro.cycleWarn': 'Cycle or max reference depth detected — truncated safely'
 }

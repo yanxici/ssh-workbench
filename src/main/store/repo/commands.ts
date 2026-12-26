@@ -34,6 +34,15 @@ export async function listCommands(): Promise<Command[]> {
   return cmdStore.read()
 }
 
+function normalizeSteps(steps: unknown): string[] | undefined {
+  if (!Array.isArray(steps)) return undefined
+  const clean = steps
+    .filter((s): s is string => typeof s === 'string')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return clean.length > 0 ? clean : undefined
+}
+
 export async function saveCommand(input: CommandInput): Promise<Command> {
   const now = Date.now()
   let saved!: Command
@@ -49,6 +58,7 @@ export async function saveCommand(input: CommandInput): Promise<Command> {
       confirmRequired: input.confirmRequired,
       envs: normalizeEnvs(input.envs),
       contextMatch: input.contextMatch?.trim() || undefined,
+      steps: normalizeSteps(input.steps),
       variables: input.variables ?? []
     }
 
@@ -152,14 +162,16 @@ export async function importCommands(
 
   for (const item of rawList) {
     const it = item as Partial<Command>
-    if (typeof it?.name !== 'string' || typeof it?.command !== 'string') {
+    const steps = normalizeSteps(it?.steps)
+    const cmdText = typeof it?.command === 'string' ? it.command : steps ? '' : null
+    if (typeof it?.name !== 'string' || cmdText === null) {
       skipped += 1
       continue
     }
     normalized.push({
       id: randomUUID(),
       name: it.name,
-      command: it.command,
+      command: cmdText,
       description: typeof it.description === 'string' ? it.description : undefined,
       group: typeof it.group === 'string' && it.group ? it.group : '导入',
       icon: typeof it.icon === 'string' ? it.icon : undefined,
@@ -170,6 +182,7 @@ export async function importCommands(
         typeof it.contextMatch === 'string' && it.contextMatch.trim()
           ? it.contextMatch.trim()
           : undefined,
+      steps,
       variables: Array.isArray(it.variables) ? it.variables : [],
       sortOrder: typeof it.sortOrder === 'number' ? it.sortOrder : normalized.length,
       useCount: 0,
@@ -189,10 +202,12 @@ export async function importCommands(
 
   let imported = 0
   await cmdStore.update((list) => {
-    const seen = new Set(list.map((c) => `${c.name}\u0000${c.command}`))
+    const seen = new Set(
+      list.map((c) => `${c.name}\u0000${c.command}\u0000${(c.steps ?? []).join('\n')}`)
+    )
     const next = [...list]
     for (const c of normalized) {
-      const key = `${c.name}\u0000${c.command}`
+      const key = `${c.name}\u0000${c.command}\u0000${(c.steps ?? []).join('\n')}`
       if (seen.has(key)) {
         skipped += 1
         continue

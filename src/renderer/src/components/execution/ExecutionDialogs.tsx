@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import { AlertTriangle, Braces, Send } from 'lucide-react'
 import { useSessionStore } from '@/stores/sessionStore'
-import { renderTemplate, useExecutionStore } from '@/stores/executionStore'
+import { previewExecutionRequest, useExecutionStore } from '@/stores/executionStore'
 import { Field } from '@/components/ui'
 import { isImeComposing } from '@/lib/ime'
 import { useOverlayEscape } from '@/lib/overlayKeys'
@@ -88,8 +88,8 @@ export function VariablePromptDialog(): React.JSX.Element | null {
 
           <div>
             <div className="field-label">{t('cmd.varDialog.preview')}</div>
-            <div className="selectable rounded-md border border-edge-soft bg-app px-2.5 py-2 font-mono text-2xs leading-relaxed text-ink-2">
-              {renderTemplate(pending.template, values)}
+            <div className="selectable scroll-thin max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-md border border-edge-soft bg-app px-2.5 py-2 font-mono text-2xs leading-relaxed text-ink-2">
+              {previewExecutionRequest(pending, values)}
             </div>
           </div>
         </div>
@@ -154,7 +154,7 @@ export function DangerConfirmDialog(): React.JSX.Element | null {
             {t('cmd.dangerDialog.willRunSuffix')}
           </div>
 
-          <div className="selectable rounded-md border border-warning/30 bg-warning/5 px-3 py-2.5 font-mono text-xs leading-relaxed text-warning">
+          <div className="selectable scroll-thin max-h-48 overflow-y-auto whitespace-pre-wrap break-all rounded-md border border-warning/30 bg-warning/5 px-3 py-2.5 font-mono text-xs leading-relaxed text-warning">
             {danger.finalText}
           </div>
 

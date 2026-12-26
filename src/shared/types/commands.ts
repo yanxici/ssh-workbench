@@ -39,6 +39,8 @@ export interface Command {
   envs?: ConnKind[]
   /** 可选上下文匹配关键词（如 serial / ssh / 主机名或分组关键字），命中当前活跃会话时自动置顶 */
   contextMatch?: string
+  /** 可选多步宏序列（非空时视为真多步宏：支持 wait/sleep、@命令引用与跨步骤 {{var}}） */
+  steps?: string[]
   variables: CommandVariable[]
   sortOrder: number
   /** 使用次数，用于「最常用」排序 */
@@ -77,6 +79,8 @@ export interface CommandInput {
   envs?: ConnKind[]
   /** 可选上下文匹配关键词，见 Command.contextMatch */
   contextMatch?: string
+  /** 可选多步宏序列，见 Command.steps */
+  steps?: string[]
   variables: CommandVariable[]
 }
 

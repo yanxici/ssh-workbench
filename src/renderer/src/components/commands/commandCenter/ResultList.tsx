@@ -4,6 +4,7 @@ import { CornerDownLeft, Pin } from 'lucide-react'
 import type { Command } from '@shared/types'
 import type { RankedCommand } from '@/lib/commandSearch'
 import { DynamicIcon } from '@/lib/icons'
+import { commandPreviewText, nonEmptySteps } from '@/lib/commandMacro'
 import { cn, formatRelativeTime } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import { Highlight } from '../Highlight'
@@ -62,6 +63,14 @@ export function ResultList({
                 <span className="truncate text-xs font-medium text-ink">
                   <Highlight text={c.name} indices={r.nameIndices} />
                 </span>
+                {nonEmptySteps(c.steps).length > 0 && (
+                  <span
+                    data-macro-badge=""
+                    className="shrink-0 rounded-sm bg-warning/15 px-1 text-3xs font-medium leading-4 text-warning"
+                  >
+                    {t('cmd.macro.badge', { count: nonEmptySteps(c.steps).length })}
+                  </span>
+                )}
                 {r.contextMatched && (
                   <span
                     data-context-badge=""
@@ -86,7 +95,7 @@ export function ResultList({
                 )}
               </div>
               <div className="truncate font-mono text-2xs text-ink-3">
-                <Highlight text={c.command} indices={r.cmdIndices} />
+                <Highlight text={commandPreviewText(c)} indices={r.cmdIndices} />
               </div>
             </div>
 

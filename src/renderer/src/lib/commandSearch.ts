@@ -19,6 +19,7 @@ import { tNow } from '../i18n/core'
 import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
 import { SYNONYMS } from '../i18n/synonyms'
 import { matchesCommandContext, type SessionContext } from './commandContext'
+import { commandPreviewText } from './commandMacro'
 import { fuzzyMatch, type FuzzyMatch } from './fuzzy'
 import { matchPinyinInitials } from './pinyin'
 
@@ -165,7 +166,7 @@ export function searchCommands({
       demandDirect: boolean
     ): { score: number; nameIndices: number[]; cmdIndices: number[]; hit: RankedCommand['hit'] } | null => {
       const nameM = matchField(c.name, term, demandDirect)
-      const cmdM = matchField(c.command, term, demandDirect)
+      const cmdM = matchField(commandPreviewText(c), term, demandDirect)
       const descM = matchField(c.description ?? '', term, demandDirect)
       const groupM = matchField(c.group || DEFAULT_COMMAND_GROUP, term, demandDirect)
       const ctxM = c.contextMatch ? matchField(c.contextMatch, term, demandDirect) : null

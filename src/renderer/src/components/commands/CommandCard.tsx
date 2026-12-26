@@ -5,6 +5,7 @@ import { Pencil, Pin } from 'lucide-react'
 import type { Command } from '@shared/types'
 import { cn } from '@/lib/utils'
 import { accentClass, accentTone } from '@/lib/commandWall'
+import { commandPreviewText, nonEmptySteps } from '@/lib/commandMacro'
 import { useI18n } from '@/i18n'
 import { Highlight } from './Highlight'
 import { CommandCardTip } from './CommandCardTip'
@@ -67,6 +68,9 @@ export function CommandCard({
 }): React.JSX.Element {
   const { t } = useI18n()
   const tone = accentTone(c, pinned)
+  const macroSteps = nonEmptySteps(c.steps)
+  const isMacro = macroSteps.length > 0
+  const previewText = commandPreviewText(c)
   const [anchor, setAnchor] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const btnRef = useRef<HTMLButtonElement>(null)
   const timerRef = useRef<number | null>(null)
@@ -194,16 +198,28 @@ export function CommandCard({
 
         {showCommandLine && (
           <span className="mt-0.5 w-full min-w-0 truncate font-mono text-3xs leading-none text-ink-3">
-            <Highlight text={c.command} indices={hit?.cmdIndices ?? []} />
+            <Highlight text={previewText} indices={hit?.cmdIndices ?? []} />
           </span>
         )}
 
-        {contextMatched && (
-          <span
-            data-context-badge=""
-            className="pointer-events-none absolute right-1 top-0.5 rounded-sm bg-accent/15 px-1 text-3xs font-medium leading-3.5 text-accent transition-opacity duration-fast group-hover:opacity-0"
-          >
-            {t('cmd.context.badge')}
+        {(contextMatched || isMacro) && (
+          <span className="pointer-events-none absolute right-1 top-0.5 flex items-center gap-0.5 transition-opacity duration-fast group-hover:opacity-0">
+            {isMacro && (
+              <span
+                data-macro-badge=""
+                className="rounded-sm bg-warning/15 px-1 text-3xs font-medium leading-3.5 text-warning"
+              >
+                {t('cmd.macro.badge', { count: macroSteps.length })}
+              </span>
+            )}
+            {contextMatched && (
+              <span
+                data-context-badge=""
+                className="rounded-sm bg-accent/15 px-1 text-3xs font-medium leading-3.5 text-accent"
+              >
+                {t('cmd.context.badge')}
+              </span>
+            )}
           </span>
         )}
 
@@ -253,7 +269,8 @@ export function CommandCard({
           <CommandCardTip
             anchor={anchor}
             name={c.name}
-            command={c.command}
+            command={previewText}
+            macroStepCount={isMacro ? macroSteps.length : undefined}
             useCount={c.useCount}
             envs={c.envs}
           />,

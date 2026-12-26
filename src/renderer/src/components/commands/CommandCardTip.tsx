@@ -25,6 +25,7 @@ export function CommandCardTip({
   anchor,
   name,
   command,
+  macroStepCount,
   useCount,
   envs
 }: {
@@ -32,6 +33,8 @@ export function CommandCardTip({
   anchor: { x: number; y: number; w: number; h: number } | null
   name: string
   command: string
+  /** 仅配置了 steps 的真宏传入步骤数，在浮层标题旁展示「宏·N步」 */
+  macroStepCount?: number
   useCount: number
   /** 适用环境；缺省 = 两者都适用，此时不显示这一行，避免满屏都是「全部环境」 */
   envs?: ConnKind[]
@@ -77,7 +80,17 @@ export function CommandCardTip({
        * 名称单独一个块 + 命令单独一个块。
        * 短命令用 break-all 完整预览；多行/超长脚本改为单行提示，避免浮层撑满半屏遮挡终端。
        */}
-      <div className="text-xs font-medium leading-snug text-ink">{name}</div>
+      <div className="flex items-center gap-1.5 text-xs font-medium leading-snug text-ink">
+        <span>{name}</span>
+        {macroStepCount && macroStepCount > 0 ? (
+          <span
+            data-macro-badge=""
+            className="shrink-0 rounded-sm bg-warning/15 px-1 text-3xs font-medium leading-3.5 text-warning"
+          >
+            {t('cmd.macro.badge', { count: macroStepCount })}
+          </span>
+        ) : null}
+      </div>
       {isLongCommand ? (
         <div className="mt-1 text-3xs italic text-ink-3">
           {lineCount > 1

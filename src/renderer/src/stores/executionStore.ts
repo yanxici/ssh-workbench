@@ -2,26 +2,37 @@ import { create } from 'zustand'
 import type { Command, CommandVariable } from '@shared/types'
 import { call } from '@/lib/ipc'
 import { tNow } from '@/i18n/core'
+import { isTerminalBufferSensitive } from '@/lib/pasteGuard'
+import { extractVarSpecs, renderCommandTemplate } from '@/lib/commandVariables'
+import {
+  collectMacroTemplatesAndVars,
+  executeMacroActions,
+  formatMacroPreview,
+  isMacroCommand,
+  resolveMacroActions,
+  type MacroAction
+} from '@/lib/commandMacro'
 import { useCommandStore } from './commandStore'
 import { clearTerminalInputBuffer, feedTerminalInput } from './cwdStore'
 import { terminalRegistry, useSessionStore } from './sessionStore'
 import { useSettingsStore } from './settingsStore'
 import { useToastStore } from './toastStore'
-import { isTerminalBufferSensitive } from '@/lib/pasteGuard'
 
 /**
- * 执行流水线（常用命令模块的核心）：
+ * 执行流水线（常用命令与多步宏的核心）：
  *
  *   单击命令 → 无活动终端？提示先连接
- *            → 含变量？弹窗填写
- *            → 危险命令（标记 或 命中全局关键词）？二次确认
- *            → 发送命令 + 回车，并写入历史
+ *            → 含变量（含宏所有步骤与 @引用 目标）？弹窗统一填写
+ *            → 危险命令（自身标记 / 引用危险命令 / 任意展开行命中全局关键词）？预览二次确认
+ *            → 普通命令单次发送 / 宏按步执行（中途断线立即中止），并写入历史
  */
 
 export interface ExecutionRequest {
   name: string
-  /** 命令模板，支持 {{var}} */
+  /** 命令模板，支持 {{var}} / {{var:default}} */
   template: string
+  /** 可选多步宏序列（非空时走真多步宏引擎） */
+  steps?: string[]
   variables: CommandVariable[]
   snippetId?: string
   confirmRequired: boolean
@@ -29,26 +40,13 @@ export interface ExecutionRequest {
 }
 
 interface ExecutionState {
-  /** 等待变量填写 */
   pending: ExecutionRequest | null
   pendingValues: Record<string, string>
-  /**
-   * 弹窗弹出时锁定的目标会话。
-   *
-   * 没有它的话，填变量的几秒里切标签（点系统通知、Ctrl+Tab）就会把命令
-   * 打到新活动主机上 —— 与 danger.sessionId 同一个坑，只是这条路径更隐蔽：
-   * 变量框的「发送到终端」看起来永远发往「这台」机器。
-   */
   pendingSessionId: string | null
-  /** 等待危险确认 */
-  /**
-   * danger.sessionId 锁定「弹窗弹出时的那台主机」。
-   * 没有它的话，确认时用的是最新 activeId —— 弹窗期间按 Ctrl+Tab 或点系统通知
-   * 切了标签，rm -rf / reboot 就会直接打到另一台机器上。
-   */
   danger: {
     request: ExecutionRequest
     finalText: string
+    actions?: MacroAction[]
     values: Record<string, string>
     sessionId: string
   } | null
@@ -61,9 +59,36 @@ interface ExecutionState {
   cancelDanger: () => void
 }
 
-/** 变量替换：{{ name }} → 值 */
-export function renderTemplate(template: string, values: Record<string, string>): string {
-  return template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name: string) => values[name] ?? '')
+/** 变量替换：支持 {{ name }} 与 {{ name:default }} */
+export function renderTemplate(
+  template: string,
+  values: Record<string, string>,
+  variables: readonly CommandVariable[] = []
+): string {
+  return renderCommandTemplate(template, values, variables)
+}
+
+/** 为变量弹窗提供实时预览：普通命令替换模板，宏命令展开所有步骤与 [wait Nms] */
+export function previewExecutionRequest(
+  request: ExecutionRequest,
+  values: Record<string, string>
+): string {
+  if (isMacroCommand({ steps: request.steps })) {
+    const allCommands = useCommandStore.getState().commands
+    const resolved = resolveMacroActions(
+      allCommands,
+      {
+        id: request.snippetId,
+        command: request.template,
+        steps: request.steps,
+        variables: request.variables,
+        confirmRequired: request.confirmRequired
+      },
+      values
+    )
+    return formatMacroPreview(resolved.actions)
+  }
+  return renderTemplate(request.template, values, request.variables)
 }
 
 /** 危险命令检测：命令自身标记 或 命中全局关键词 */
@@ -74,9 +99,13 @@ export function isDangerous(finalText: string, confirmRequired: boolean): boolea
   return patterns.some((p) => p.trim() && lower.includes(p.trim().toLowerCase()))
 }
 
+function isSessionConnected(sessionId: string): boolean {
+  const s = useSessionStore.getState().sessions.find((x) => x.id === sessionId)
+  return Boolean(s && s.status === 'connected')
+}
+
 export const useExecutionStore = create<ExecutionState>()((set, get) => {
-  /** 真正发送到活动终端 */
-  const send = async (
+  const sendPlain = async (
     sessionId: string,
     request: ExecutionRequest,
     finalText: string,
@@ -115,8 +144,6 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
       feedTerminalInput(session.id, `${finalText}\r`)
     }
 
-    // 热度打点：「最近 / 最常用」的数据全靠这里。
-    // 先本地自增让命令中心的排序立刻反映本次执行，再异步落盘（不阻塞发送）。
     if (request.snippetId) {
       useCommandStore.getState().bumpUseCount(request.snippetId)
       void call(window.api.command.touch(request.snippetId), { silent: true })
@@ -139,18 +166,138 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
     }
   }
 
-  /** 变量已齐备（或无需变量）后的下一步：危险检查 → 发送 */
+  const sendMacro = async (
+    sessionId: string,
+    request: ExecutionRequest,
+    actions: readonly MacroAction[],
+    values: Record<string, string>
+  ): Promise<void> => {
+    const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId)
+    if (!session) {
+      useToastStore.getState().push({
+        kind: 'warning',
+        title: tNow('cmd.exec.noSession'),
+        detail: tNow('cmd.exec.noSessionHint')
+      })
+      return
+    }
+    if (session.status !== 'connected') {
+      useToastStore.getState().push({
+        kind: 'warning',
+        title: tNow('cmd.exec.notConnected'),
+        detail: tNow('cmd.exec.sessionStatus', { title: session.title, status: session.status })
+      })
+      return
+    }
+
+    const totalSends = actions.filter((a) => a.type === 'send').length
+    const sentLines: string[] = []
+    let blockedHistory = false
+
+    const result = await executeMacroActions({
+      actions,
+      isConnected: () => isSessionConnected(sessionId),
+      writeLine: async (line) => {
+        const entry = terminalRegistry.get(sessionId)
+        const sensitive = entry ? isTerminalBufferSensitive(entry.term.buffer) : false
+        if (sensitive) blockedHistory = true
+        const written = await call(window.api.session.write(sessionId, `${line}\r`), {
+          errorTitle: tNow('cmd.exec.sendFailed')
+        })
+        if (written === null) return false
+        if (sensitive) clearTerminalInputBuffer(sessionId)
+        else feedTerminalInput(sessionId, `${line}\r`)
+        sentLines.push(line)
+        return true
+      }
+    })
+
+    if (request.snippetId && result.sentCount > 0) {
+      useCommandStore.getState().bumpUseCount(request.snippetId)
+      void call(window.api.command.touch(request.snippetId), { silent: true })
+    }
+
+    if (result.abortedReason === 'disconnected') {
+      useToastStore.getState().push({
+        kind: 'warning',
+        title: tNow('cmd.macro.abortedDisconnected'),
+        detail: tNow('cmd.macro.abortedDetail', { sent: result.sentCount, total: totalSends })
+      })
+    }
+
+    if (!blockedHistory && sentLines.length > 0) {
+      void call(
+        window.api.history.add({
+          sessionId: session.id,
+          connectionId: session.connectionId,
+          connectionName: session.connectionName,
+          command: sentLines.join('\n'),
+          variables: Object.keys(values).length > 0 ? values : undefined,
+          source: request.source,
+          snippetId: request.snippetId,
+          executedAt: Date.now()
+        }),
+        { silent: true }
+      )
+    }
+  }
+
+  /** 变量已齐备（或无需变量）后的下一步：宏展开 / 危险检查 → 发送 */
   const proceed = (
     sessionId: string,
     request: ExecutionRequest,
     values: Record<string, string>
   ): void => {
-    const finalText = renderTemplate(request.template, values)
+    if (isMacroCommand({ steps: request.steps })) {
+      const allCommands = useCommandStore.getState().commands
+      const resolved = resolveMacroActions(
+        allCommands,
+        {
+          id: request.snippetId,
+          command: request.template,
+          steps: request.steps,
+          variables: request.variables,
+          confirmRequired: request.confirmRequired
+        },
+        values
+      )
+      if (resolved.cycleDetected || resolved.depthExceeded) {
+        useToastStore.getState().push({
+          kind: 'warning',
+          title: tNow('cmd.macro.cycleWarn')
+        })
+      }
+      if (resolved.actions.length === 0) return
+      const preview = formatMacroPreview(resolved.actions)
+      const sendTexts = resolved.actions
+        .filter((a): a is { type: 'send'; text: string } => a.type === 'send')
+        .map((a) => a.text)
+      const needDangerConfirm =
+        request.confirmRequired ||
+        resolved.referencedDanger ||
+        sendTexts.some((line) => isDangerous(line, false))
+      if (needDangerConfirm) {
+        set({
+          danger: {
+            request,
+            finalText: preview,
+            actions: resolved.actions,
+            values,
+            sessionId
+          }
+        })
+        return
+      }
+      void sendMacro(sessionId, request, resolved.actions, values)
+      return
+    }
+
+    const finalText = renderTemplate(request.template, values, request.variables)
     if (isDangerous(finalText, request.confirmRequired)) {
       set({ danger: { request, finalText, values, sessionId } })
       return
     }
-    void send(sessionId, request, finalText, values)
+    void sendPlain(sessionId, request, finalText, values)
   }
 
   return {
@@ -172,15 +319,32 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
         return
       }
 
-      // 提取模板中实际出现的变量（定义中未声明但模板里用到的，也纳入询问）
-      const declared = new Map(request.variables.map((v) => [v.name, v]))
-      const used = new Set<string>()
-      for (const m of request.template.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g)) {
-        used.add(m[1])
-      }
-      const variables: CommandVariable[] = [...used].map(
-        (name) => declared.get(name) ?? { name, type: 'text', required: true }
-      )
+      const isMacro = isMacroCommand({ steps: request.steps })
+      const collected = isMacro
+        ? collectMacroTemplatesAndVars(useCommandStore.getState().commands, {
+            id: request.snippetId,
+            command: request.template,
+            steps: request.steps,
+            variables: request.variables
+          })
+        : { templateText: request.template, variables: request.variables }
+
+      const declared = new Map(collected.variables.map((v) => [v.name, v]))
+      const specs = extractVarSpecs(collected.templateText)
+      const variables: CommandVariable[] = specs.map(({ name, inlineDefault }) => {
+        const hit = declared.get(name)
+        if (hit) {
+          return hit.defaultValue === undefined && inlineDefault !== undefined
+            ? { ...hit, defaultValue: inlineDefault }
+            : hit
+        }
+        return {
+          name,
+          type: 'text',
+          defaultValue: inlineDefault,
+          required: inlineDefault === undefined
+        }
+      })
 
       const effective: ExecutionRequest = { ...request, variables }
       const sessionId = session.id
@@ -216,10 +380,6 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
         set({ pending: null, pendingValues: {}, pendingSessionId: null })
         return
       }
-      /*
-       * 目标会话已经关了（或掉线）就放弃，绝不退回 activeId：
-       * 那正是这条锁定要防的事 —— 把命令发给「此刻恰好在前台」的机器。
-       */
       const target = useSessionStore.getState().sessions.find((s) => s.id === pendingSessionId)
       if (!target || target.status !== 'connected') {
         set({ pending: null, pendingValues: {}, pendingSessionId: null })
@@ -240,12 +400,7 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
       const { danger } = get()
       if (!danger) return
       set({ danger: null })
-      /*
-       * 发往触发弹窗时锁定的那台主机，而不是此刻的 activeId。
-       * 目标已经不在线时宁可放弃，也不能「就近」打到别的机器上。
-       */
-      const store = useSessionStore.getState()
-      const target = store.sessions.find((s) => s.id === danger.sessionId)
+      const target = useSessionStore.getState().sessions.find((s) => s.id === danger.sessionId)
       if (!target || target.status !== 'connected') {
         useToastStore.getState().push({
           kind: 'warning',
@@ -254,14 +409,17 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
         })
         return
       }
-      void send(danger.sessionId, danger.request, danger.finalText, danger.values)
+      if (danger.actions && danger.actions.length > 0) {
+        void sendMacro(danger.sessionId, danger.request, danger.actions, danger.values)
+        return
+      }
+      void sendPlain(danger.sessionId, danger.request, danger.finalText, danger.values)
     },
 
     cancelDanger: () => set({ danger: null })
   }
 })
 
-/** 近期执行记录：防止快速双击同一命令造成重复发送 */
 let lastSnippetRun = { id: '', ts: 0 }
 
 /** 从常用命令发起执行（面板单击入口） */
@@ -272,6 +430,7 @@ export function runCommand(command: Command): void {
   useExecutionStore.getState().requestRun({
     name: command.name,
     template: command.command,
+    steps: command.steps,
     variables: command.variables,
     snippetId: command.id,
     confirmRequired: command.confirmRequired,
