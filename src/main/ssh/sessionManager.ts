@@ -8,6 +8,7 @@ import { LocalPtyTransport } from '../transport/localPtyTransport'
 import { listSerialPorts } from '../transport/serialPorts'
 import { listLocalShells } from '../native'
 import { getConnection, getSettings } from '../store/repository'
+import { sshConnectionPool } from './connectionPool'
 import { recorder } from './recorder'
 import { trzszManager, type TrzszSession } from './trzszBridge'
 import { zmodemManager } from './zmodemBridge'
@@ -351,6 +352,7 @@ class SessionManager {
         console.error(`[session] close ${id} on quit failed:`, e)
       }
     }
+    sshConnectionPool.closeAll()
   }
 
   private teardown(

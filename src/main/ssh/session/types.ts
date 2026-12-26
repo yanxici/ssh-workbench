@@ -1,3 +1,4 @@
+import type { SshPoolLease } from '../connectionPool'
 import type { Client } from 'ssh2'
 import type {
   ConnKind,
@@ -52,8 +53,8 @@ export interface SessionRecord {
   transport?: Transport
   /** 底层 SSH 连接，仅 kind='ssh' 时有值 */
   client?: Client
-  /** 跳板链上所有中间连接，关闭时一并清理 */
-  jumpClients: Client[]
+  lease?: SshPoolLease
+  prewarmTimer?: NodeJS.Timeout
   /** 串口参数快照，仅 kind='serial' 时有值 */
   serialConfig?: SerialConfig
   /** 本地终端 Shell 快照，仅 kind='local' 时有值 */
@@ -72,14 +73,10 @@ export interface SessionRecord {
   probedAt?: number
   probing?: boolean
   closedByUser: boolean
-  /** 同一 SSH 连接上的终端（shell）共享的引用计数：归零才真正断开连接 */
-  shared: { refs: number }
   /** 已拆除：client 的 close/error 可能在 shell close 之后再触发，防止重复 teardown */
   closed: boolean
   /** cleanup 已执行（失败路径与 teardown 都会调用，需幂等） */
   cleaned: boolean
-  /** 解绑本记录挂在共享 client 上的监听 */
-  offClient?: () => void
 }
 
 /** 就绪等待者：会话进入 connected 时 resolve，失败/断开/超时时 reject */
@@ -234,7 +231,6 @@ export function createSessionRecord(init: SessionRecordInit): SessionRecord {
     cols: init.cols,
     rows: init.rows,
     latencyMs: init.latencyMs,
-    jumpClients: [],
     serialConfig: init.serialConfig,
     shell: init['shell'],
     pendingText: [],
@@ -243,7 +239,6 @@ export function createSessionRecord(init: SessionRecordInit): SessionRecord {
     tail: '',
     handshakeTail: '',
     closedByUser: false,
-    shared: { refs: 1 },
     closed: false,
     cleaned: false
   }

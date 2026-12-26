@@ -1,7 +1,7 @@
-import type { Client, ConnectConfig } from 'ssh2'
+import { sshConnectionPool, type SshHop, type SshPoolLease } from '../connectionPool'
 import type { AppSettings, ConnStatus, Connection } from '@shared/types'
 import { SshTransport } from '../../transport/sshTransport'
-import { getConnection, getSettings, touchConnection } from '../../store/repository'
+import { getConnection, getKnownHost, getSettings, touchConnection } from '../../store/repository'
 import { recordError } from '../../store/errorLog'
 import { getSecret } from '../../store/vault'
 import { recorder } from '../recorder'
@@ -9,9 +9,6 @@ import { trzszManager } from '../trzszBridge'
 import { zmodemManager } from '../zmodemBridge'
 import {
   buildConnectConfig,
-  connectClient,
-  connectWithOptionalProxy,
-  forwardThrough,
   humanizeConnectError,
   takeHostKeyMismatch
 } from '../connectConfig'
@@ -48,7 +45,7 @@ export function hostKeyMismatchMessage(
 
 export function describeError(err: unknown, conn: Connection): string {
   const raw = err instanceof Error ? err.message : String(err)
-  // 跳板机指纹冲突已在 connectThroughJumps 里成文，别再套一层目标机的措辞
+  // 跳板机指纹冲突已在 jumpError 里成文，别再套一层目标机的措辞
   if (raw.startsWith(HOSTKEY_MESSAGE_PREFIX)) return raw
   if (/host key|verif|Host denied/i.test(raw)) {
     const mismatch = takeHostKeyMismatch(conn.host, conn.port)
@@ -60,128 +57,77 @@ export function describeError(err: unknown, conn: Connection): string {
   return humanizeConnectError(raw)
 }
 
-/**
- * 关掉主连接与整条跳板链。
- * client 允许为空：跳到一半失败时 record.client 还是 undefined，
- * 但 jumpClients 里已经有连上的跳板机，必须照样关掉。
- */
-export function endQuietly(client: Client | null | undefined, jumps: Client[]): void {
-  for (const c of [...(client ? [client] : []), ...jumps]) {
-    try {
-      // end() 之后 ssh2 仍可能派发迟到的 'error'，监听为 0 会触发 uncaughtException
-      if (c.listenerCount('error') === 0) c.on('error', () => {})
-      c.end()
-    } catch {
-      /* ignore */
+function jumpError(hop: SshHop, error: unknown): Error {
+  const raw = error instanceof Error ? error.message : String(error)
+  if (/host key|verif|Host denied/i.test(raw)) {
+    const mismatch = takeHostKeyMismatch(hop.host, hop.port)
+    if (mismatch) return new Error(hostKeyMismatchMessage(hop, mismatch, true))
+  }
+  return new Error(`跳板机 ${hop.host}:${hop.port} 连接失败：${humanizeConnectError(raw)}`)
+}
+
+async function buildHop(
+  conn: Connection,
+  secret: Awaited<ReturnType<typeof getSecret>>,
+  settings: AppSettings
+): Promise<SshHop> {
+  // hostVerifier 会长期持有 target，只传校验所需的连接字段，避免捕获代理密码。
+  const { host, port, username, authType, privateKeyPath, legacyAlgorithms } = conn
+  const target = { host, port, username, authType, privateKeyPath, legacyAlgorithms }
+  const hostKey = {
+    fingerprint: settings.strictHostKey ? (await getKnownHost(host, port))?.fingerprint : undefined,
+    async refresh() {
+      hostKey.fingerprint = (await getKnownHost(host, port))?.fingerprint
     }
+  }
+  const config = await buildConnectConfig(target, secret, settings, fingerprint => {
+    hostKey.fingerprint = fingerprint
+  })
+  return {
+    ...target,
+    hostKey,
+    config,
+    strictHostKey: settings.strictHostKey,
+    // 主线严格模式首次信任会写入已知主机，关闭校验时则仅本次有效。
+    acceptOnce: !settings.strictHostKey
   }
 }
 
-/** 逐跳建立 ProxyJump 链，返回最终到目标主机的连接 */
-export async function connectThroughJumps(
+async function openChannel(
   ctx: ConnectOpsContext,
   record: SessionRecord,
-  target: Connection,
-  targetCfg: ConnectConfig,
-  settings: AppSettings,
-  targetProxyPassword?: string
-): Promise<Client> {
-  let prev: Client | null = null
-
-  for (const jumpId of target.proxyJump ?? []) {
-    // 每一跳开始前先看标签还在不在（R-H16），避免中途关标签后继续建链泄漏 Client
-    if (record.closed) throw new Error('会话已关闭')
-    const jumpConn = await getConnection(jumpId)
-    if (!jumpConn) throw new Error(`跳板机连接不存在（id: ${jumpId}）`)
-    const jumpSecret = await getSecret(jumpId)
-    const jumpCfg = await buildConnectConfig(jumpConn, jumpSecret, settings)
-
-    let client: Client
-    try {
-      if (!prev) {
-        // 第一跳：目标连接配置的代理作用于它（后续跳走 SSH 隧道）
-        client = await connectWithOptionalProxy(jumpCfg, {
-          host: jumpConn.host,
-          port: jumpConn.port,
-          proxy: target.proxy,
-          proxyPassword: targetProxyPassword
-        })
-      } else {
-        const tunnel = await forwardThrough(prev, jumpConn.host, jumpConn.port)
-        client = await connectClient(jumpCfg, tunnel)
-      }
-    } catch (err) {
-      // 仅在错误文本像主机密钥校验失败时才查跳板机冲突表，避免把超时/密码错误报成指纹冲突
-      const raw = err instanceof Error ? err.message : String(err)
-      if (/host key|verif|Host denied/i.test(raw)) {
-        const hint = takeHostKeyMismatch(jumpConn.host, jumpConn.port)
-        if (hint) {
-          throw new Error(hostKeyMismatchMessage(jumpConn, hint, true))
-        }
-      }
-      // 建链失败时，已建立的跳板机连接必须被清理（调用方的 openSsh 会 endQuietly）
-      throw new Error(`跳板机 ${jumpConn.host}:${jumpConn.port} 连接失败：${humanizeConnectError(raw)}`)
-    }
-    // 跳板机 Client 必须绑 'error'，避免网络抖动时 ssh2 抛出未捕获异常（R-C4）
-    client.on('error', (err: Error) => {
-      if (record.closed || record.closedByUser) return
-      void recordError({
-        level: 'warn',
-        source: 'session',
-        title: `跳板机 ${jumpConn.host}:${jumpConn.port} 运行期异常`,
-        detail: err.message
-      })
-      // 跳板机运行期错误会导致整条链路不可用，触发主连接清理
-      ctx.teardown(record, 'error', `跳板机 ${jumpConn.host}:${jumpConn.port} 异常：${err.message}`)
-    })
-    client.on('close', () => {
-      // 只报意外掉线；用户主动关或会话已 teardown 属于正常收尾
-      if (record.closedByUser || record.closed) return
-      void recordError({
-        level: 'warn',
-        source: 'session',
-        title: `跳板机 ${jumpConn.host}:${jumpConn.port} 连接已关闭`
-      })
-      // 跳板机意外断开会导致整条链路不可用，触发主连接清理
-      ctx.teardown(record, 'disconnected', `跳板机 ${jumpConn.host}:${jumpConn.port} 已断开`)
-    })
-    if (record.closed) {
-      endQuietly(client, [])
-      throw new Error('会话已关闭')
-    }
-    record.jumpClients.push(client)
-    prev = client
-  }
-
-  if (!prev) {
-    return connectWithOptionalProxy(targetCfg, {
-      host: target.host,
-      port: target.port,
-      proxy: target.proxy,
-      proxyPassword: targetProxyPassword
-    })
-  }
-  const tunnel = await forwardThrough(prev, target.host, target.port)
-  return connectClient(targetCfg, tunnel)
+  lease: SshPoolLease
+): Promise<void> {
+  record.lease = lease
+  const client = lease.client
+  record.client = client
+  const transport = new SshTransport(
+    { getClient: () => Promise.resolve(client) },
+    ctx.transportEvents(record)
+  )
+  record.transport = transport
+  // 握手期间的断线交给本次 open 处理，避免 teardown 抢先安排自动重连。
+  if (lease.isDead()) throw new Error('SSH 连接已断开')
+  const disconnected = new Promise<never>((_, reject) => {
+    lease.observe((error) => reject(error ?? new Error('SSH 连接已断开')))
+  })
+  await Promise.race([transport.open({ cols: record.cols, rows: record.rows }), disconnected])
+  if (record.closed) return
+  if (lease.isDead()) throw new Error('SSH 连接已断开')
+  lease.observe((error) => {
+    if (!record.closed) ctx.teardown(record, error ? 'error' : 'disconnected', error?.message)
+  })
 }
 
-/** 连接建立后的掉线处理 */
-export function wireClientEvents(ctx: ConnectOpsContext, record: SessionRecord): void {
-  const client = record.client
-  if (!client) return
-  const onClose = (): void => {
-    if (!record.closedByUser) ctx.teardown(record, 'disconnected')
-  }
-  const onError = (err: Error): void => {
-    if (!record.closedByUser) ctx.teardown(record, 'error', err.message)
-  }
-  client.on('close', onClose)
-  client.on('error', onError)
-  record.offClient = () => {
-    client.off('close', onClose)
-    client.off('error', onError)
-  }
+function releaseChannel(record: SessionRecord): void {
+  record.transport?.close()
+  record.lease?.release()
+  record.lease = undefined
+  record.client = undefined
+  record.transport = undefined
 }
+
+const CHANNEL_FAILURE = /MaxSessions|channel open fail|open failed|administratively prohibited|not connected|connection (?:lost|closed|reset)|ECONNRESET|EPIPE/i
 
 /** 建立 SSH 会话与交互式 shell */
 export async function openSsh(
@@ -209,42 +155,56 @@ export async function openSsh(
   ctx.emitStatus(record, 'connecting', undefined, 'tcp')
 
   try {
-    const cfg = await buildConnectConfig(conn, secret, settings)
+    const target = await buildHop(conn, secret, settings)
+    if (record.closed) return
     ctx.emitStatus(record, 'connecting', undefined, 'handshake')
-    const useJump = conn.proxyJump && conn.proxyJump.length > 0
-    if (useJump) ctx.emitStatus(record, 'connecting', undefined, 'jump')
-    const client = useJump
-      ? await connectThroughJumps(ctx, record, conn, cfg, settings, secret.proxyPassword)
-      : await connectWithOptionalProxy(cfg, {
-          host: conn.host,
-          port: conn.port,
-          proxy: conn.proxy,
-          proxyPassword: secret.proxyPassword
-        })
-
-    if (record.closed) {
-      endQuietly(client, record.jumpClients)
-      record.jumpClients = []
-      return
+    const chain: SshHop[] = []
+    if (conn.proxyJump?.length) ctx.emitStatus(record, 'connecting', undefined, 'jump')
+    for (const id of conn.proxyJump ?? []) {
+      if (record.closed) return
+      const jump = await getConnection(id)
+      if (!jump) throw new Error(`跳板机连接不存在（id: ${id}）`)
+      chain.push(await buildHop(jump, await getSecret(id), settings))
     }
+    chain.push(target)
+    chain[0].proxy = conn.proxy
+    chain[0].proxyPassword = secret.proxyPassword
 
-    client.setMaxListeners(0)
-    record.client = client
-    wireClientEvents(ctx, record)
-    ctx.emitStatus(record, 'connecting', undefined, 'shell')
-
-    const transport = new SshTransport(
-      { getClient: () => Promise.resolve(client) },
-      ctx.transportEvents(record)
-    )
-    record.transport = transport
-    await transport.open({ cols: record.cols, rows: record.rows })
+    for (const forceFresh of [false, true]) {
+      const lease = await sshConnectionPool.acquire(chain, {
+        forceFresh,
+        cancelled: () => record.closed,
+        jumpError
+      })
+      if (record.closed) {
+        lease.release()
+        return
+      }
+      ctx.emitStatus(record, 'connecting', undefined, 'shell')
+      try {
+        await openChannel(ctx, record, lease)
+        break
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        if (record.closed || !lease.isReused() || (!lease.isDead() && !CHANNEL_FAILURE.test(detail))) {
+          throw error
+        }
+        releaseChannel(record)
+        void recordError({
+          level: 'warn',
+          source: 'session',
+          title: '复用 SSH 通道失败，改用独立连接重试',
+          detail
+        })
+      }
+    }
+    if (record.closed) return
     ctx.emitStatus(record, 'connected')
     // 交互式提示符绝对优先：等 connected 广播出去并让出 300ms 后再在后台预热 SFTP
-    const prewarmTimer = setTimeout(() => {
+    record.prewarmTimer = setTimeout(() => {
       if (!record.closed) void ctx.prewarmSftp(record.id)
     }, 300)
-    prewarmTimer.unref?.()
+    record.prewarmTimer.unref?.()
     ctx.getOnConnected()?.(record.id, connectionId, ctx.reconnectState.has(record.id))
 
     await touchConnection(connectionId)
@@ -261,12 +221,7 @@ export async function openSsh(
     }
   } catch (err) {
     const message = describeError(err, conn)
-    if (record.closed) {
-      endQuietly(record.client, record.jumpClients)
-      record.client = undefined
-      record.jumpClients = []
-      throw new Error(message)
-    }
+    if (record.closed) throw new Error(message)
     ctx.failRecord(record, message)
     throw new Error(message)
   }
@@ -303,22 +258,13 @@ export async function openShell(
     rows,
     latencyMs: host.latencyMs
   })
-  record.client = host.client
-  record.jumpClients = host.jumpClients
-  record.shared = host.shared
-  record.shared.refs++
+  if (!host.lease) throw new Error('所属会话未连接')
   ctx.sessions.set(sessionId, record)
   ctx.emitStatus(record, 'connecting')
 
   try {
-    wireClientEvents(ctx, record)
-    const client = host.client
-    const transport = new SshTransport(
-      { getClient: () => Promise.resolve(client) },
-      ctx.transportEvents(record)
-    )
-    record.transport = transport
-    await transport.open({ cols: record.cols, rows: record.rows })
+    await openChannel(ctx, record, host.lease.clone())
+    if (record.closed) return
     ctx.emitStatus(record, 'connected')
     void ctx.prewarmSftp(record.id)
 
@@ -404,6 +350,7 @@ export function cleanupRecord(
 ): void {
   if (record.cleaned) return
   record.cleaned = true
+  clearTimeout(record.prewarmTimer)
   zmodemManager.drop(record.id)
   trzszManager.drop(record.id)
   if (record.flushTimer) clearTimeout(record.flushTimer)
@@ -414,13 +361,5 @@ export function cleanupRecord(
   for (const r of sessions.values()) if (!r.closed) live++
   if (live === 0) stopProbe()
 
-  record.transport?.close()
-  record.shared.refs--
-  if (record.shared.refs > 0) {
-    record.offClient?.()
-  } else {
-    endQuietly(record.client, record.jumpClients)
-    record.jumpClients.length = 0
-  }
-  record.jumpClients = []
+  releaseChannel(record)
 }
