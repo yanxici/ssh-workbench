@@ -1,4 +1,4 @@
-import type { ConnectConfig } from 'ssh2'
+import type { ConnectConfig, PublicKeyAuthMethod } from 'ssh2'
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +12,13 @@ import {
   isLegacyFingerprint,
   legacyHostKeyFingerprint
 } from './connectConfig/hostKey'
-import { LEGACY_ALGORITHMS } from './connectConfig/legacyAlgorithms'
+import {
+  readDefaultOpenSshKnownHosts,
+  verifyOpenSshHostCert,
+  verifyOpenSshKnownHostsKey
+} from './connectConfig/knownHostsOpenSsh'
+import { buildSshAlgorithms } from './connectConfig/legacyAlgorithms'
+import { loadMatchingSidecarCert, parseOpenSshCertBlob } from './connectConfig/opensshCert'
 import { READY_TIMEOUT_MS } from './connectConfig/transport'
 
 export {
@@ -31,7 +37,27 @@ export {
   probeHostFingerprint,
   takeHostKeyMismatch
 } from './connectConfig/hostKey'
-export { isNegotiationError, LEGACY_ALGORITHMS } from './connectConfig/legacyAlgorithms'
+export {
+  formatOpenSshHostAddress,
+  matchCertPrincipal,
+  matchKnownHostPatterns,
+  parseOpenSshKnownHosts,
+  readDefaultOpenSshKnownHosts,
+  verifyOpenSshHostCert,
+  verifyOpenSshKnownHostsKey
+} from './connectConfig/knownHostsOpenSsh'
+export {
+  buildSshAlgorithms,
+  isNegotiationError,
+  LEGACY_ALGORITHMS
+} from './connectConfig/legacyAlgorithms'
+export {
+  loadMatchingSidecarCert,
+  parseOpenSshCertBlob,
+  parseOpenSshCertText,
+  sidecarCertPath,
+  verifyOpenSshCertSignature
+} from './connectConfig/opensshCert'
 export {
   connectClient,
   connectWithOptionalProxy,
@@ -54,6 +80,8 @@ export interface ConnectTarget {
   legacyAlgorithms?: boolean
   /** 启用 SSH Agent 转发（默认关闭） */
   forwardAgent?: boolean
+  /** 启用 OpenSSH 延迟压缩 zlib@openssh.com（默认关闭） */
+  compression?: boolean
 }
 
 /** 展开路径中的 ~ */
@@ -73,7 +101,13 @@ export async function buildConnectConfig(
   settings: AppSettings,
   onFingerprint?: (fingerprint: string) => void,
   /** 用户已确认「更新指纹」：本次直接放行并把新指纹写回记录 */
-  options: { trustNewHostKey?: boolean } = {}
+  options: {
+    trustNewHostKey?: boolean
+    /** 可选 OpenSSH known_hosts 路径（缺省读 ~/.ssh/known_hosts，测试可注入） */
+    openSshKnownHostsPath?: string
+    /** 可选当前 Unix 秒时间戳（证书有效期校验与边界测试用） */
+    nowUnixSec?: bigint
+  } = {}
 ): Promise<ConnectConfig> {
   const cfg: ConnectConfig = {
     host: target.host,
@@ -85,8 +119,11 @@ export async function buildConnectConfig(
     tryKeyboard: true
   }
 
-  // 老设备兼容：仅在连接显式开启时挂载，且直接复用同一个常量对象
-  if (target.legacyAlgorithms === true) cfg.algorithms = LEGACY_ALGORITHMS
+  // 始终显式前置现代强 KEX；按主机选项挂载延迟压缩 zlib@openssh.com 或老设备兼容算法
+  cfg.algorithms = buildSshAlgorithms({
+    legacyAlgorithms: target.legacyAlgorithms,
+    compression: target.compression
+  })
 
   const resolveAgentOrThrow = (purpose: 'auth' | 'forward'): ReturnType<typeof createFallbackAgent> => {
     const candidates = resolveAgentCandidates()
@@ -113,13 +150,38 @@ export async function buildConnectConfig(
   } else if (target.authType === 'privateKey') {
     if (!target.privateKeyPath) throw new Error('该连接未指定私钥路径')
     const keyPath = expandHome(target.privateKeyPath)
+    let rawKey: Buffer
     try {
-      cfg.privateKey = await fs.readFile(keyPath)
+      rawKey = await fs.readFile(keyPath)
     } catch {
       throw new Error(`私钥文件无法读取：${keyPath}`)
     }
+    cfg.privateKey = rawKey
     if (secret.passphrase) cfg.passphrase = secret.passphrase
-    cfg.authHandler = ['publickey']
+
+    // 若同目录存在匹配且有效期的 <key>-cert.pub 旁车用户证书，优先尝试证书认证并自动回退原私钥
+    const sidecar = await loadMatchingSidecarCert(
+      keyPath,
+      rawKey,
+      secret.passphrase,
+      options.nowUnixSec
+    )
+    if (sidecar) {
+      const certMethod: PublicKeyAuthMethod = {
+        type: 'publickey',
+        username: target.username,
+        key: sidecar.certKeyWrapper
+      }
+      const rawMethod: PublicKeyAuthMethod = {
+        type: 'publickey',
+        username: target.username,
+        key: rawKey,
+        passphrase: secret.passphrase
+      }
+      cfg.authHandler = [certMethod, rawMethod]
+    } else {
+      cfg.authHandler = ['publickey']
+    }
   } else {
     // SSH Agent：优先 SSH_AUTH_SOCK；Windows 下自动在 OpenSSH Agent 命名管道与 Pageant 间回退
     cfg.agent = resolveAgentOrThrow('auth')
@@ -132,14 +194,65 @@ export async function buildConnectConfig(
   }
 
   if (settings.strictHostKey) {
-    const known = await getKnownHost(target.host, target.port)
+    const [known, openSshKnownHosts] = await Promise.all([
+      getKnownHost(target.host, target.port),
+      readDefaultOpenSshKnownHosts(options.openSshKnownHostsPath)
+    ])
     // 注意：这里刻意不设 cfg.hostHash。
     // ssh2 在设了 hostHash 时会把摘要转成 hex 再交给校验函数 —— 那时我们拿到的是
     // 「sha256 的 hex」，却拼了一个 "SHA256:" 前缀存起来，指纹永远是错的；
     // 现在统一用 hostKeyFingerprint(rawKey) 算，格式与 OpenSSH 的 SHA256:base64 一致。
     cfg.hostVerifier = (key: Buffer): boolean => {
-      const fp = hostKeyFingerprint(key)
-      onFingerprint?.(fp)
+      let keyToCheck = key
+      const hostCert = parseOpenSshCertBlob(key)
+      if (hostCert) {
+        keyToCheck = hostCert.embeddedPublicKeyBlob
+        const certFp = hostKeyFingerprint(keyToCheck)
+        onFingerprint?.(certFp)
+        const certRes = verifyOpenSshHostCert(
+          openSshKnownHosts,
+          target.host,
+          target.port,
+          hostCert,
+          options.nowUnixSec
+        )
+        if (certRes.status === 'trusted') {
+          hostKeyMismatches.delete(hostKey(target.host, target.port))
+          return true
+        }
+        if (certRes.status === 'revoked' || certRes.status === 'invalid') {
+          hostKeyMismatches.set(hostKey(target.host, target.port), {
+            host: target.host,
+            port: target.port,
+            actual: certFp,
+            known: known?.fingerprint ?? null,
+            at: Date.now()
+          })
+          return false
+        }
+      }
+
+      const fp = hostKeyFingerprint(keyToCheck)
+      if (!hostCert) onFingerprint?.(fp)
+
+      // OpenSSH known_hosts 的 @revoked 优先级高于一切（含 trustNewHostKey）
+      const openSshStatus = verifyOpenSshKnownHostsKey(
+        openSshKnownHosts,
+        target.host,
+        target.port,
+        keyToCheck
+      )
+      if (openSshStatus === 'revoked') {
+        hostKeyMismatches.set(hostKey(target.host, target.port), {
+          host: target.host,
+          port: target.port,
+          actual: fp,
+          known: known?.fingerprint ?? null,
+          at: Date.now()
+        })
+        return false
+      }
+
       if (!known) {
         void upsertKnownHost({
           host: target.host,
@@ -150,7 +263,7 @@ export async function buildConnectConfig(
         return true
       }
       const legacy = isLegacyFingerprint(known.fingerprint)
-        ? legacyHostKeyFingerprint(key)
+        ? legacyHostKeyFingerprint(keyToCheck)
         : null
       if (known.fingerprint === fp || (legacy !== null && known.fingerprint === legacy)) {
         // 旧格式记录：校验通过后静默迁移成 OpenSSH 风格，免得一直背着历史包袱

@@ -117,7 +117,8 @@ export async function saveConnection(input: ConnectionInput): Promise<Connection
        * 省略掉这个键就等于「保持原值」，用户关掉开关也关不掉。
        */
       legacyAlgorithms: kind === 'ssh' && input.legacyAlgorithms === true ? true : undefined,
-      forwardAgent: kind === 'ssh' && input.forwardAgent === true ? true : undefined
+      forwardAgent: kind === 'ssh' && input.forwardAgent === true ? true : undefined,
+      compression: kind === 'ssh' && input.compression === true ? true : undefined
     }
 
     if (input.id) {

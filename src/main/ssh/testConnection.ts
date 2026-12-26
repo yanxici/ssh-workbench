@@ -43,7 +43,8 @@ export async function testConnection(input: TestConnectionInput): Promise<TestCo
         authType: input.authType,
         privateKeyPath: input.privateKeyPath,
         legacyAlgorithms: input.legacyAlgorithms,
-        forwardAgent: input.forwardAgent
+        forwardAgent: input.forwardAgent,
+        compression: input.compression
       },
       secret,
       settings,

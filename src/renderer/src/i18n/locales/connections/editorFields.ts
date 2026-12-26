@@ -22,6 +22,9 @@ export const zhConnectionsEditorFields = {
   'conn.ui.editor.forwardAgent': '转发 SSH Agent',
   'conn.ui.editor.forwardAgentHint':
     '允许远端主机复用本机 SSH Agent 密钥继续跳转，仅建议在可信跳板机或主机上开启',
+  'conn.ui.editor.compression': '延迟压缩传输',
+  'conn.ui.editor.compressionHint':
+    '认证完成后启用 zlib@openssh.com 压缩，适合低带宽或高延迟链路（局域网保持关闭即可）',
   'conn.ui.editor.proxy': '代理',
   'conn.ui.editor.proxyHint': '经 SOCKS5 / HTTP 代理建立连接（配置了跳板链时作用于第一跳）',
   'conn.ui.editor.proxyHostPlaceholder': '代理地址，如 192.168.1.2',
@@ -97,6 +100,9 @@ export const enConnectionsEditorFields: Record<keyof typeof zhConnectionsEditorF
   'conn.ui.editor.forwardAgent': 'Forward SSH Agent',
   'conn.ui.editor.forwardAgentHint':
     'Allow remote hosts to use your local SSH Agent keys for further hops (enable only on trusted hosts)',
+  'conn.ui.editor.compression': 'Delayed compression',
+  'conn.ui.editor.compressionHint':
+    'Enable zlib@openssh.com compression after authentication for slow or high-latency links',
   'conn.ui.editor.proxy': 'Proxy',
   'conn.ui.editor.proxyHint':
     'Connect through a SOCKS5 / HTTP proxy (applies to the first hop when jump hosts are configured)',

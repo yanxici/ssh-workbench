@@ -1,11 +1,41 @@
 import type {
+  Algorithms,
   CipherAlgorithm,
+  CompressionAlgorithm,
   KexAlgorithm,
   MacAlgorithm,
   ServerHostKeyAlgorithm
 } from 'ssh2'
 import { getCiphers, getDiffieHellman, getHashes } from 'node:crypto'
 import { loadSsh2Constants } from '../ssh2Loader'
+
+/**
+ * 现代强 KEX 优先级（在当前 ssh2 运行时支持集合内按强度降序筛选）：
+ * 若未来 ssh2 升级支持后量子混合密钥交换，会自动无缝置顶；
+ * 当前环境下将标准 curve25519-sha256 与高强度 ECDH / DH-SHA512 显式前置。
+ */
+const PREFERRED_STRONG_KEX: readonly string[] = [
+  'mlkem768x25519-sha256',
+  'sntrup761x25519-sha512@openssh.com',
+  'sntrup761x25519-sha512',
+  'curve25519-sha256',
+  'curve25519-sha256@libssh.org',
+  'ecdh-sha2-nistp521',
+  'ecdh-sha2-nistp384',
+  'ecdh-sha2-nistp256',
+  'diffie-hellman-group18-sha512',
+  'diffie-hellman-group17-sha512',
+  'diffie-hellman-group16-sha512',
+  'diffie-hellman-group15-sha512',
+  'diffie-hellman-group-exchange-sha256',
+  'diffie-hellman-group14-sha256'
+]
+
+const DELAYED_COMPRESSION_ORDER: readonly CompressionAlgorithm[] = [
+  'zlib@openssh.com',
+  'zlib',
+  'none'
+]
 
 /**
  * 老设备兼容算法包（Spec §5.1）。
@@ -67,6 +97,44 @@ interface Ssh2ProtocolConstants {
   SUPPORTED_CIPHER: CipherAlgorithm[]
   DEFAULT_MAC: MacAlgorithm[]
   SUPPORTED_MAC: MacAlgorithm[]
+  DEFAULT_COMPRESSION: CompressionAlgorithm[]
+  SUPPORTED_COMPRESSION: CompressionAlgorithm[]
+}
+
+function prioritizeStrongKex(
+  defaults: readonly KexAlgorithm[],
+  supported: readonly KexAlgorithm[]
+): KexAlgorithm[] {
+  const sup = new Set<string>(supported)
+  const out: KexAlgorithm[] = []
+  const seen = new Set<string>()
+  for (const algo of PREFERRED_STRONG_KEX) {
+    if (sup.has(algo) && !seen.has(algo)) {
+      out.push(algo as KexAlgorithm)
+      seen.add(algo)
+    }
+  }
+  for (const algo of defaults) {
+    if (!seen.has(algo)) {
+      out.push(algo)
+      seen.add(algo)
+    }
+  }
+  return out
+}
+
+function buildCompressionList(
+  enableCompression: boolean,
+  supported?: readonly CompressionAlgorithm[]
+): CompressionAlgorithm[] {
+  const sup = new Set<CompressionAlgorithm>(
+    supported && supported.length > 0 ? supported : ['none', 'zlib@openssh.com', 'zlib']
+  )
+  if (!enableCompression) {
+    return sup.has('none') ? ['none'] : [...sup]
+  }
+  const ordered = DELAYED_COMPRESSION_ORDER.filter((c) => sup.has(c))
+  return ordered.length > 0 ? ordered : ['none']
 }
 
 function mergeWithLegacy<T extends string>(defaults: readonly T[], supported: readonly T[], extra: readonly T[]): T[] {
@@ -189,7 +257,11 @@ function buildLegacyAlgorithms(): LegacyAlgorithms {
       Array.isArray(c.SUPPORTED_MAC)
     ) {
       return {
-        kex: mergeWithLegacy(c.DEFAULT_KEX, c.SUPPORTED_KEX, legacyKexExtra()),
+        kex: mergeWithLegacy(
+          prioritizeStrongKex(c.DEFAULT_KEX, c.SUPPORTED_KEX),
+          c.SUPPORTED_KEX,
+          legacyKexExtra()
+        ),
         serverHostKey: mergeWithLegacy(c.DEFAULT_SERVER_HOST_KEY, c.SUPPORTED_SERVER_HOST_KEY, LEGACY_HOSTKEY_EXTRA),
         cipher: mergeWithLegacy(c.DEFAULT_CIPHER, c.SUPPORTED_CIPHER, LEGACY_CIPHER_EXTRA),
         hmac: mergeWithLegacy(c.DEFAULT_MAC, c.SUPPORTED_MAC, LEGACY_HMAC_EXTRA)
@@ -237,6 +309,48 @@ function createLazyLegacyAlgorithms(): LegacyAlgorithms {
 }
 
 export const LEGACY_ALGORITHMS: LegacyAlgorithms = createLazyLegacyAlgorithms()
+
+/**
+ * 构建当前 SSH 会话的算法协商配置：
+ * - 始终显式前置当前 ssh2 运行时支持的现代强 KEX；
+ * - 仅在开启 `compression` 时优先 OpenSSH 延迟压缩 `zlib@openssh.com`（认证后再压缩）；
+ * - 仅在开启 `legacyAlgorithms` 时在尾部追加老设备兼容算法。
+ */
+export function buildSshAlgorithms(options: {
+  legacyAlgorithms?: boolean
+  compression?: boolean
+} = {}): Algorithms {
+  const enableCompression = options.compression === true
+  let supportedCompression: CompressionAlgorithm[] | undefined
+  let modernKex: KexAlgorithm[] | undefined
+  try {
+    const c = loadSsh2Constants() as Partial<Ssh2ProtocolConstants>
+    supportedCompression = Array.isArray(c.SUPPORTED_COMPRESSION)
+      ? c.SUPPORTED_COMPRESSION
+      : undefined
+    if (Array.isArray(c.DEFAULT_KEX) && Array.isArray(c.SUPPORTED_KEX)) {
+      modernKex = prioritizeStrongKex(c.DEFAULT_KEX, c.SUPPORTED_KEX)
+    }
+  } catch {
+    /* 回退到下方静态集合 */
+  }
+
+  const compress = buildCompressionList(enableCompression, supportedCompression)
+  if (options.legacyAlgorithms === true) {
+    return {
+      kex: [...LEGACY_ALGORITHMS.kex],
+      serverHostKey: [...LEGACY_ALGORITHMS.serverHostKey],
+      cipher: [...LEGACY_ALGORITHMS.cipher],
+      hmac: [...LEGACY_ALGORITHMS.hmac],
+      compress
+    }
+  }
+
+  return {
+    kex: modernKex ?? buildFallbackLegacyAlgorithms().kex.filter((k) => !legacyKexExtra().includes(k)),
+    compress
+  }
+}
 
 /**
  * 判断一条建连报错是否是「算法协商失败」。

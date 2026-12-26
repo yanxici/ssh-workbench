@@ -121,7 +121,8 @@ export function cleanPayload(raw: unknown): CleanPayload {
       password: str(c.password, 1024),
       passphrase: str(c.passphrase, 1024),
       legacyAlgorithms: c.legacyAlgorithms === true ? true : undefined,
-      forwardAgent: c.forwardAgent === true ? true : undefined
+      forwardAgent: c.forwardAgent === true ? true : undefined,
+      compression: c.compression === true ? true : undefined
     })
   }
   return {

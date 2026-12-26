@@ -249,6 +249,7 @@ export async function applyImport(
       proxy: !isSerial && src.proxy ? { ...src.proxy, password: undefined } : undefined,
       legacyAlgorithms: !isSerial && src.legacyAlgorithms === true ? true : undefined,
       forwardAgent: !isSerial && src.forwardAgent === true ? true : undefined,
+      compression: !isSerial && src.compression === true ? true : undefined,
       lastUsedAt: hit?.lastUsedAt,
       createdAt: hit?.createdAt ?? now,
       updatedAt: now

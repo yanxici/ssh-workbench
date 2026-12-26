@@ -128,6 +128,8 @@ export interface Connection {
   legacyAlgorithms?: boolean
   /** 启用 SSH Agent 转发（agentForward；默认关，仅建议在可信主机开启） */
   forwardAgent?: boolean
+  /** 启用 SSH 延迟压缩（zlib@openssh.com；默认关，高延迟窄带链路按需开启） */
+  compression?: boolean
   lastUsedAt?: number
   createdAt: number
   updatedAt: number
@@ -307,6 +309,8 @@ export interface ConnectionInput {
   legacyAlgorithms?: boolean
   /** SSH Agent 转发（仅 kind = 'ssh' 有意义；串口忽略） */
   forwardAgent?: boolean
+  /** SSH 延迟压缩（仅 kind = 'ssh' 有意义；串口忽略） */
+  compression?: boolean
   /**
    * 「另存为新设备」时带上原连接 id：新记录落库后把原连接保险箱里的
    * password / passphrase / proxyPassword 复制一份过去。
@@ -334,6 +338,8 @@ export interface TestConnectionInput {
   legacyAlgorithms?: boolean
   /** SSH Agent 转发（与连接上的同名字段一致） */
   forwardAgent?: boolean
+  /** SSH 延迟压缩（与连接上的同名字段一致） */
+  compression?: boolean
 }
 
 export interface TestConnectionResult {

@@ -45,6 +45,8 @@ export interface FormState {
   legacyAlgorithms: boolean
   /** 启用 SSH Agent 转发（默认关闭，仅建议在可信主机开启） */
   forwardAgent: boolean
+  /** 启用 OpenSSH 延迟压缩 zlib@openssh.com（默认关闭） */
+  compression: boolean
 
   /* ---------------- 串口参数 ---------------- */
 
@@ -101,6 +103,7 @@ export const EMPTY: FormState = {
   proxyPassword: '',
   legacyAlgorithms: false,
   forwardAgent: false,
+  compression: false,
   serialPath: '',
   serialBaud: '115200',
   serialDataBits: 8,
@@ -140,6 +143,7 @@ export function formFromConnection(initial: Connection): FormState {
     // 老 JSON 里没有这个字段，Boolean(undefined) 即 false，不必补默认值
     legacyAlgorithms: Boolean(initial.legacyAlgorithms),
     forwardAgent: Boolean(initial.forwardAgent),
+    compression: Boolean(initial.compression),
     serialPath: initial.serial?.path ?? '',
     serialBaud: initial.serial ? String(initial.serial.baudRate) : EMPTY.serialBaud,
     serialDataBits: initial.serial?.dataBits ?? EMPTY.serialDataBits,

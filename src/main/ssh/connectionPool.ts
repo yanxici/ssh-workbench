@@ -16,6 +16,7 @@ export interface SshHop {
   privateKeyPath?: string
   legacyAlgorithms?: boolean
   forwardAgent?: boolean
+  compression?: boolean
   strictHostKey: boolean
   hostKey?: {
     fingerprint?: string
@@ -57,7 +58,7 @@ export function sshPoolKey(hop: SshHop, upstreamChainDigest?: string): string {
   const route = proxy && digest('proxy', proxy.type, proxy.host.trim().toLowerCase(),
     proxy.port, proxy.username, proxy.password ?? hop.proxyPassword)
   return digest('hop', hop.host.trim().toLowerCase(), hop.port, hop.username, auth,
-    route, upstreamChainDigest, !!hop.legacyAlgorithms, hop.strictHostKey)
+    route, upstreamChainDigest, !!hop.legacyAlgorithms, !!hop.compression, hop.strictHostKey)
 }
 
 // ssh2 的最后一次认证会被协议回调引用。使用可擦除的 Buffer，保持原有认证顺序。
@@ -116,6 +117,15 @@ function clearCredentials(config?: ConnectConfig): void {
   delete config.password
   delete config.passphrase
   delete config.privateKey
+  if (Array.isArray(config.authHandler)) {
+    for (const method of config.authHandler) {
+      if (typeof method === 'object' && method !== null && method.type === 'publickey') {
+        const pk = method as { key?: unknown; passphrase?: unknown }
+        delete pk.key
+        delete pk.passphrase
+      }
+    }
+  }
 }
 
 // ssh2 没有公开通道计数接口，兼容不提供内部计数的 Client，至少按租约限流。

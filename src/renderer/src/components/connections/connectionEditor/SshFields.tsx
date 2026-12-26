@@ -110,6 +110,20 @@ export function SshFields({ s }: { s: ConnectionEditorState }): React.JSX.Elemen
         </div>
       </Field>
 
+      <Field
+        label={t('conn.ui.editor.compression')}
+        hint={t('conn.ui.editor.compressionHint')}
+        className="col-span-2"
+      >
+        <div className="flex items-center gap-2 pt-0.5">
+          <Toggle
+            checked={form.compression}
+            onChange={(v) => set('compression', v)}
+          />
+          <span className="font-mono text-2xs text-ink-3">zlib@openssh.com</span>
+        </div>
+      </Field>
+
       {/*
        * 老设备兼容算法：只在 SSH 分支出现，串口没有算法协商这回事。
        * 说明文案走词表（见 i18n/index.ts），开关本身不带副标题 ——

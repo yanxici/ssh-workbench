@@ -35,6 +35,8 @@ export interface ExportedConn {
   legacyAlgorithms?: boolean
   /** SSH Agent 转发（仅 SSH） */
   forwardAgent?: boolean
+  /** SSH 延迟压缩（仅 SSH） */
+  compression?: boolean
   password?: string
   passphrase?: string
 }

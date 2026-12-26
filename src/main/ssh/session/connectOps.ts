@@ -72,8 +72,26 @@ async function buildHop(
   settings: AppSettings
 ): Promise<SshHop> {
   // hostVerifier 会长期持有 target，只传校验所需的连接字段，避免捕获代理密码。
-  const { host, port, username, authType, privateKeyPath, legacyAlgorithms, forwardAgent } = conn
-  const target = { host, port, username, authType, privateKeyPath, legacyAlgorithms, forwardAgent }
+  const {
+    host,
+    port,
+    username,
+    authType,
+    privateKeyPath,
+    legacyAlgorithms,
+    forwardAgent,
+    compression
+  } = conn
+  const target = {
+    host,
+    port,
+    username,
+    authType,
+    privateKeyPath,
+    legacyAlgorithms,
+    forwardAgent,
+    compression
+  }
   const hostKey = {
     fingerprint: settings.strictHostKey ? (await getKnownHost(host, port))?.fingerprint : undefined,
     async refresh() {

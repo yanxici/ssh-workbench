@@ -139,6 +139,7 @@ export function buildConnectionInput(
      */
     legacyAlgorithms: form.kind === 'serial' ? undefined : form.legacyAlgorithms || undefined,
     forwardAgent: form.kind === 'serial' ? undefined : form.forwardAgent || undefined,
+    compression: form.kind === 'serial' ? undefined : form.compression || undefined,
     // 编辑器不编辑跳板链，但保存时必须原样保留，避免"编辑一次就丢"
     proxyJump: form.kind === 'serial' ? undefined : initial?.proxyJump
   }
@@ -156,6 +157,7 @@ export function buildTestInput(form: FormState, initial: Connection | null): Tes
     passphrase: form.passphrase || undefined,
     proxy: buildProxy(form),
     legacyAlgorithms: form.legacyAlgorithms || undefined,
-    forwardAgent: form.forwardAgent || undefined
+    forwardAgent: form.forwardAgent || undefined,
+    compression: form.compression || undefined
   }
 }
