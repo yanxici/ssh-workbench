@@ -881,7 +881,7 @@ function staticChecks() {
           .map((name) => fs.readFileSync(path.join(editorDir, name), 'utf8'))
       : [])
   ].join('\n')
-  const finishCalls = (editor.match(/finishEditorStream\(streamId\)/g) || []).length
+  const finishCalls = (editor.match(/finishEditorStream\(streamId(?:\s*,\s*(?:true|false))?\)/g) || []).length
   check('流式读取收尾（完成 / 失败）都同步 store.loading', finishCalls >= 2, finishCalls)
 }
 
