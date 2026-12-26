@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { AppSettings, AuthType } from '@shared/types'
 import { getKnownHost, hostKey, upsertKnownHost } from '../store/repository'
 import type { PlainSecret } from '../store/vault'
+import { createFallbackAgent, resolveAgentCandidates } from './connectConfig/agent'
 import {
   hostKeyFingerprint,
   hostKeyMismatches,
@@ -13,6 +14,14 @@ import {
 } from './connectConfig/hostKey'
 import { LEGACY_ALGORITHMS } from './connectConfig/legacyAlgorithms'
 import { READY_TIMEOUT_MS } from './connectConfig/transport'
+
+export {
+  agentCacheKey,
+  createFallbackAgent,
+  OPENSSH_AGENT_PIPE,
+  PAGEANT_AGENT_SPEC,
+  resolveAgentCandidates
+} from './connectConfig/agent'
 
 export {
   hostKeyFingerprint,
@@ -43,6 +52,8 @@ export interface ConnectTarget {
   privateKeyPath?: string
   /** 老设备兼容算法开关（旧固件只支持 group1-sha1 / ssh-dss / 3des-cbc 等） */
   legacyAlgorithms?: boolean
+  /** 启用 SSH Agent 转发（默认关闭） */
+  forwardAgent?: boolean
 }
 
 /** 展开路径中的 ~ */
@@ -77,9 +88,28 @@ export async function buildConnectConfig(
   // 老设备兼容：仅在连接显式开启时挂载，且直接复用同一个常量对象
   if (target.legacyAlgorithms === true) cfg.algorithms = LEGACY_ALGORITHMS
 
-  if (target.authType === 'password') {
-    if (!secret.password) throw new Error('该连接未保存密码，请编辑连接补全凭据')
+  const resolveAgentOrThrow = (purpose: 'auth' | 'forward'): ReturnType<typeof createFallbackAgent> => {
+    const candidates = resolveAgentCandidates()
+    if (candidates.length === 0) {
+      throw new Error(
+        purpose === 'forward'
+          ? '无法启用 SSH Agent 转发：未检测到可用的 SSH Agent（SSH_AUTH_SOCK 未设置）'
+          : '未检测到 SSH Agent（SSH_AUTH_SOCK 未设置）'
+      )
+    }
+    return createFallbackAgent(candidates)
+  }
+
+  if (target.authType === 'none') {
+    cfg.tryKeyboard = false
+    cfg.authHandler = ['none']
+  } else if (target.authType === 'password') {
+    if (!secret.password) {
+      throw new Error('该连接未保存密码，请编辑连接补全凭据，或改用「无密码」认证')
+    }
     cfg.password = secret.password
+    // 按 RFC 4252 §5.2 前置探测 none，支持未设密码的 OpenWrt / Dropbear 等设备直连
+    cfg.authHandler = ['none', 'password', 'keyboard-interactive']
   } else if (target.authType === 'privateKey') {
     if (!target.privateKeyPath) throw new Error('该连接未指定私钥路径')
     const keyPath = expandHome(target.privateKeyPath)
@@ -89,13 +119,16 @@ export async function buildConnectConfig(
       throw new Error(`私钥文件无法读取：${keyPath}`)
     }
     if (secret.passphrase) cfg.passphrase = secret.passphrase
+    cfg.authHandler = ['publickey']
   } else {
-    // SSH Agent：优先环境变量；Windows 上 OpenSSH agent 为命名管道
-    const agent =
-      process.env.SSH_AUTH_SOCK ||
-      (process.platform === 'win32' ? '\\\\.\\pipe\\openssh-ssh-agent' : undefined)
-    if (!agent) throw new Error('未检测到 SSH Agent（SSH_AUTH_SOCK 未设置）')
-    cfg.agent = agent
+    // SSH Agent：优先 SSH_AUTH_SOCK；Windows 下自动在 OpenSSH Agent 命名管道与 Pageant 间回退
+    cfg.agent = resolveAgentOrThrow('auth')
+    cfg.authHandler = ['agent']
+  }
+
+  if (target.forwardAgent === true) {
+    cfg.agent = cfg.agent ?? resolveAgentOrThrow('forward')
+    cfg.agentForward = true
   }
 
   if (settings.strictHostKey) {

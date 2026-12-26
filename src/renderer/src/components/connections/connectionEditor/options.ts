@@ -13,7 +13,8 @@ import type { FormState } from './formState'
 export const AUTH_OPTIONS: Array<{ value: AuthType; labelKey: I18nKey }> = [
   { value: 'password', labelKey: 'conn.ui.editor.auth.password' },
   { value: 'privateKey', labelKey: 'conn.ui.editor.auth.privateKey' },
-  { value: 'agent', labelKey: 'conn.ui.editor.auth.agent' }
+  { value: 'agent', labelKey: 'conn.ui.editor.auth.agent' },
+  { value: 'none', labelKey: 'conn.ui.editor.auth.none' }
 ]
 
 /** 常用波特率。Console 口绝大多数是 115200 或 9600，其余留着能手输 */

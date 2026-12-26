@@ -282,6 +282,7 @@ export async function applyExternalImport(
         remark: hit.remark,
         proxy: hit.proxy,
         legacyAlgorithms: hit.legacyAlgorithms,
+        forwardAgent: hit.forwardAgent,
         proxyJump: resolveJumps(p, plan.id)
       })
       continue

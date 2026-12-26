@@ -6,7 +6,7 @@ export const VERSION = 1
 export const MAX_FILE_BYTES = 64 * 1024 * 1024
 export const MAX_KEY_BYTES = 64 * 1024
 export const MIN_PASSPHRASE = 4
-export const AUTH_TYPES: AuthType[] = ['password', 'privateKey', 'agent']
+export const AUTH_TYPES: AuthType[] = ['password', 'privateKey', 'agent', 'none']
 export const SCRYPT = { N: 1 << 15, r: 8, p: 1 }
 
 export interface ExportedConn {
@@ -33,6 +33,8 @@ export interface ExportedConn {
   keyRef?: string
   /** 老设备兼容算法（仅 SSH） */
   legacyAlgorithms?: boolean
+  /** SSH Agent 转发（仅 SSH） */
+  forwardAgent?: boolean
   password?: string
   passphrase?: string
 }

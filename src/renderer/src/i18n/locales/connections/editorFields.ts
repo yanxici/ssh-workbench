@@ -16,7 +16,12 @@ export const zhConnectionsEditorFields = {
   'conn.ui.editor.passphrase': '私钥口令',
   'conn.ui.editor.passphraseHintNew': '私钥未加密则留空',
   'conn.ui.editor.agentHint':
-    '使用系统 SSH Agent 中的密钥认证。Windows 需启用 OpenSSH Authentication Agent 服务并已 ssh-add 导入密钥；Linux/macOS 需保证 SSH_AUTH_SOCK 可用。',
+    '使用系统 SSH Agent 中的密钥认证。Windows 优先 OpenSSH Authentication Agent 命名管道，不可用或无匹配密钥时自动回退 Pageant；Linux/macOS 需保证 SSH_AUTH_SOCK 可用。',
+  'conn.ui.editor.noneAuthHint':
+    '以无密码方式（SSH none 认证）直连设备，适用于未设密码的 OpenWrt / Dropbear 或内网调试环境。',
+  'conn.ui.editor.forwardAgent': '转发 SSH Agent',
+  'conn.ui.editor.forwardAgentHint':
+    '允许远端主机复用本机 SSH Agent 密钥继续跳转，仅建议在可信跳板机或主机上开启',
   'conn.ui.editor.proxy': '代理',
   'conn.ui.editor.proxyHint': '经 SOCKS5 / HTTP 代理建立连接（配置了跳板链时作用于第一跳）',
   'conn.ui.editor.proxyHostPlaceholder': '代理地址，如 192.168.1.2',
@@ -86,7 +91,12 @@ export const enConnectionsEditorFields: Record<keyof typeof zhConnectionsEditorF
   'conn.ui.editor.passphrase': 'Key passphrase',
   'conn.ui.editor.passphraseHintNew': 'Leave blank if unencrypted',
   'conn.ui.editor.agentHint':
-    'Authenticate using keys from the OS SSH Agent. On Windows, enable OpenSSH Authentication Agent and add keys via ssh-add; on Linux/macOS, ensure SSH_AUTH_SOCK is set.',
+    'Authenticate using keys from the OS SSH Agent. On Windows, Portix tries the OpenSSH Authentication Agent pipe first and automatically falls back to Pageant; on Linux/macOS, ensure SSH_AUTH_SOCK is set.',
+  'conn.ui.editor.noneAuthHint':
+    'Connect without credentials (SSH "none" auth). Useful for passwordless OpenWrt / Dropbear or trusted lab devices.',
+  'conn.ui.editor.forwardAgent': 'Forward SSH Agent',
+  'conn.ui.editor.forwardAgentHint':
+    'Allow remote hosts to use your local SSH Agent keys for further hops (enable only on trusted hosts)',
   'conn.ui.editor.proxy': 'Proxy',
   'conn.ui.editor.proxyHint':
     'Connect through a SOCKS5 / HTTP proxy (applies to the first hop when jump hosts are configured)',

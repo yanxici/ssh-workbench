@@ -106,7 +106,8 @@ async function buildPayload(opts: ConnExportOptions): Promise<{
       password: secret.password,
       passphrase: secret.passphrase,
       // 串口没有算法协商：老设备开关只对 SSH 有意义
-      legacyAlgorithms: isSerial ? undefined : c.legacyAlgorithms === true ? true : undefined
+      legacyAlgorithms: isSerial ? undefined : c.legacyAlgorithms === true ? true : undefined,
+      forwardAgent: isSerial ? undefined : c.forwardAgent === true ? true : undefined
     })
   }
 

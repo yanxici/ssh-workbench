@@ -116,7 +116,8 @@ export async function saveConnection(input: ConnectionInput): Promise<Connection
        * 这里必须显式写 undefined 而不是省略：更新走的是 `{ ...list[idx], ...base }`，
        * 省略掉这个键就等于「保持原值」，用户关掉开关也关不掉。
        */
-      legacyAlgorithms: kind === 'ssh' && input.legacyAlgorithms === true ? true : undefined
+      legacyAlgorithms: kind === 'ssh' && input.legacyAlgorithms === true ? true : undefined,
+      forwardAgent: kind === 'ssh' && input.forwardAgent === true ? true : undefined
     }
 
     if (input.id) {

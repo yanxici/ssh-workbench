@@ -43,6 +43,8 @@ export interface FormState {
    * 串口连接没有这个概念，保存时恒为 undefined。
    */
   legacyAlgorithms: boolean
+  /** 启用 SSH Agent 转发（默认关闭，仅建议在可信主机开启） */
+  forwardAgent: boolean
 
   /* ---------------- 串口参数 ---------------- */
 
@@ -98,6 +100,7 @@ export const EMPTY: FormState = {
   proxyUsername: '',
   proxyPassword: '',
   legacyAlgorithms: false,
+  forwardAgent: false,
   serialPath: '',
   serialBaud: '115200',
   serialDataBits: 8,
@@ -136,6 +139,7 @@ export function formFromConnection(initial: Connection): FormState {
     proxyPassword: '',
     // 老 JSON 里没有这个字段，Boolean(undefined) 即 false，不必补默认值
     legacyAlgorithms: Boolean(initial.legacyAlgorithms),
+    forwardAgent: Boolean(initial.forwardAgent),
     serialPath: initial.serial?.path ?? '',
     serialBaud: initial.serial ? String(initial.serial.baudRate) : EMPTY.serialBaud,
     serialDataBits: initial.serial?.dataBits ?? EMPTY.serialDataBits,

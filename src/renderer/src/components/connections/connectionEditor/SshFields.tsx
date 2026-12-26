@@ -96,6 +96,20 @@ export function SshFields({ s }: { s: ConnectionEditorState }): React.JSX.Elemen
         </div>
       </Field>
 
+      <Field
+        label={t('conn.ui.editor.forwardAgent')}
+        hint={t('conn.ui.editor.forwardAgentHint')}
+        className="col-span-2"
+      >
+        <div className="flex items-center gap-2 pt-0.5">
+          <Toggle
+            checked={form.forwardAgent}
+            onChange={(v) => set('forwardAgent', v)}
+          />
+          <span className="font-mono text-2xs text-ink-3">ForwardAgent</span>
+        </div>
+      </Field>
+
       {/*
        * 老设备兼容算法：只在 SSH 分支出现，串口没有算法协商这回事。
        * 说明文案走词表（见 i18n/index.ts），开关本身不带副标题 ——
@@ -216,6 +230,13 @@ function AuthFields({ s }: { s: ConnectionEditorState }): React.JSX.Element {
         <div className="col-span-2 flex items-start gap-2 rounded-lg border border-edge-soft bg-app px-3 py-2.5 text-2xs leading-relaxed text-ink-3">
           <KeyRound size={13} className="mt-0.5 shrink-0" />
           <span>{t('conn.ui.editor.agentHint')}</span>
+        </div>
+      )}
+
+      {form.authType === 'none' && (
+        <div className="col-span-2 flex items-start gap-2 rounded-lg border border-edge-soft bg-app px-3 py-2.5 text-2xs leading-relaxed text-ink-3">
+          <KeyRound size={13} className="mt-0.5 shrink-0" />
+          <span>{t('conn.ui.editor.noneAuthHint')}</span>
         </div>
       )}
     </>

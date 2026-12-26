@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { Client, ConnectConfig, KeyboardInteractiveAuthMethod } from 'ssh2'
-import type { ProxyConfig } from '@shared/types'
+import type { AuthType, ProxyConfig } from '@shared/types'
 import { connectClient, connectWithOptionalProxy, forwardThrough } from './connectConfig'
+import { agentCacheKey } from './connectConfig/agent'
 
 export const DEFAULT_MAX_CHANNELS_PER_CONN = 8
 export const DEFAULT_IDLE_GRACE_MS = 30_000
@@ -10,9 +11,11 @@ export interface SshHop {
   host: string
   port: number
   username: string
+  authType?: AuthType
   config: ConnectConfig
   privateKeyPath?: string
   legacyAlgorithms?: boolean
+  forwardAgent?: boolean
   strictHostKey: boolean
   hostKey?: {
     fingerprint?: string
@@ -47,8 +50,10 @@ function digest(...parts: (string | number | boolean | Buffer | undefined)[]): s
 
 export function sshPoolKey(hop: SshHop, upstreamChainDigest?: string): string {
   const { config, proxy } = hop
-  const auth = digest('auth', config.password, hop.privateKeyPath, config.privateKey,
-    config.passphrase, typeof config.agent === 'string' ? config.agent : undefined)
+  const agentKey = agentCacheKey(config.agent)
+  const forwardAgent = !!hop.forwardAgent || config.agentForward === true
+  const auth = digest('auth', hop.authType, config.password, hop.privateKeyPath, config.privateKey,
+    config.passphrase, agentKey, forwardAgent)
   const route = proxy && digest('proxy', proxy.type, proxy.host.trim().toLowerCase(),
     proxy.port, proxy.username, proxy.password ?? hop.proxyPassword)
   return digest('hop', hop.host.trim().toLowerCase(), hop.port, hop.username, auth,
@@ -57,7 +62,17 @@ export function sshPoolKey(hop: SshHop, upstreamChainDigest?: string): string {
 
 // ssh2 的最后一次认证会被协议回调引用。使用可擦除的 Buffer，保持原有认证顺序。
 function preparePassword(config: ConnectConfig, username: string): Buffer | undefined {
-  if (!config.password || config.authHandler) return
+  if (!config.password) return
+  if (
+    config.authHandler &&
+    !(
+      Array.isArray(config.authHandler) &&
+      config.authHandler.every((m) => typeof m === 'string') &&
+      config.authHandler.includes('password')
+    )
+  ) {
+    return
+  }
   const password = Buffer.from(config.password)
   delete config.password
   const methods = [

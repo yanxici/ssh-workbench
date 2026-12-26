@@ -189,7 +189,8 @@ export function useSidebarState(onEdit: OnEditConnection) {
       serial: c.serial,
       proxyJump: c.proxyJump,
       proxy: c.proxy,
-      legacyAlgorithms: c.legacyAlgorithms
+      legacyAlgorithms: c.legacyAlgorithms,
+      forwardAgent: c.forwardAgent
     })
     if (saved) {
       useToastStore.getState().push({

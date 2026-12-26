@@ -2,7 +2,7 @@
  *  SSH 连接
  * ------------------------------------------------------------------ */
 
-export type AuthType = 'password' | 'privateKey' | 'agent'
+export type AuthType = 'password' | 'privateKey' | 'agent' | 'none'
 
 /**
  * 连接类型。
@@ -126,6 +126,8 @@ export interface Connection {
   proxy?: ProxyConfig
   /** 启用老设备兼容算法（旧固件只支持 group1-sha1 / ssh-dss / 3des-cbc 等） */
   legacyAlgorithms?: boolean
+  /** 启用 SSH Agent 转发（agentForward；默认关，仅建议在可信主机开启） */
+  forwardAgent?: boolean
   lastUsedAt?: number
   createdAt: number
   updatedAt: number
@@ -303,6 +305,8 @@ export interface ConnectionInput {
   proxy?: ProxyConfig
   /** 老设备兼容算法（仅 kind = 'ssh' 有意义；串口忽略） */
   legacyAlgorithms?: boolean
+  /** SSH Agent 转发（仅 kind = 'ssh' 有意义；串口忽略） */
+  forwardAgent?: boolean
   /**
    * 「另存为新设备」时带上原连接 id：新记录落库后把原连接保险箱里的
    * password / passphrase / proxyPassword 复制一份过去。
@@ -328,6 +332,8 @@ export interface TestConnectionInput {
   proxy?: ProxyConfig
   /** 老设备兼容算法（与连接上的同名字段一致） */
   legacyAlgorithms?: boolean
+  /** SSH Agent 转发（与连接上的同名字段一致） */
+  forwardAgent?: boolean
 }
 
 export interface TestConnectionResult {

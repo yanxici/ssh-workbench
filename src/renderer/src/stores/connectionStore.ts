@@ -276,7 +276,8 @@ export const useConnectionStore = create<ConnectionState>()((set, get) => ({
            */
           kind: c.kind,
           serial: c.serial,
-          legacyAlgorithms: c.legacyAlgorithms
+          legacyAlgorithms: c.legacyAlgorithms,
+          forwardAgent: c.forwardAgent
         }),
         { errorTitle: tNow('conn.ui.store.moveGroupFailed') }
       )

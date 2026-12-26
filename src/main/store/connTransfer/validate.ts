@@ -120,7 +120,8 @@ export function cleanPayload(raw: unknown): CleanPayload {
       keyRef: keyRef && keys.has(keyRef) ? keyRef : undefined,
       password: str(c.password, 1024),
       passphrase: str(c.passphrase, 1024),
-      legacyAlgorithms: c.legacyAlgorithms === true ? true : undefined
+      legacyAlgorithms: c.legacyAlgorithms === true ? true : undefined,
+      forwardAgent: c.forwardAgent === true ? true : undefined
     })
   }
   return {
