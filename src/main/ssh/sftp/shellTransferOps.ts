@@ -20,6 +20,7 @@ import {
 } from './errors'
 import { walkLocalTree } from './folderTransferOps'
 import { createDownloadAllocator, joinRemote, remoteDirname } from './pathHelpers'
+import { tryFolderTar } from './tarStream'
 import { checkpoint, commitTransfer, eventOf, makeReporter } from './transferHelpers'
 import type { TransferControl } from './types'
 
@@ -143,7 +144,9 @@ export async function transferUploadShellDir(
   const remoteDir = ctl.keepRoot
     ? ctl.remotePath
     : ctl.remoteDir ?? remoteDirname(ctl.remotePath)
-  const { files, dirs, links, truncated } = await walkLocalTree(localDir, UPLOAD_FILE_LIMIT)
+  const tree = await walkLocalTree(localDir, UPLOAD_FILE_LIMIT)
+  const { files, dirs, links, truncated } = tree
+  if (await tryFolderTar(client, ctl, taskId, emit, { remoteDir, tree })) return
 
   await checkpoint(ctl)
   if (ctl.keepRoot || (files.length === 0 && dirs.length === 0)) {
@@ -214,6 +217,7 @@ export async function transferDownloadShellDir(
   taskId: string,
   emit: (e: TransferProgressEvent) => void
 ): Promise<void> {
+  if (await tryFolderTar(client, ctl, taskId, emit)) return
   const remoteDir = ctl.remotePath
   const localDir = ctl.localPath
   const allocate = createDownloadAllocator(localDir)

@@ -1,4 +1,4 @@
-import type { SFTPWrapper } from 'ssh2'
+import type { Client, SFTPWrapper } from 'ssh2'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import type { TransferProgressEvent } from '@shared/types'
@@ -14,6 +14,7 @@ import {
 } from './errors'
 import { createDownloadAllocator, joinRemote, remoteDirname } from './pathHelpers'
 import { pMkdir, pReaddir, pStat } from './sftpPrimitives'
+import { tryFolderTar } from './tarStream'
 import { checkpoint, eventOf, isUpToDate } from './transferHelpers'
 import type { ResumeHooks, TransferControl } from './types'
 import { uploadFileChunked } from './uploadOps'
@@ -149,7 +150,8 @@ export async function transferUploadDir(
   ctl: TransferControl,
   taskId: string,
   emit: (e: TransferProgressEvent) => void,
-  hooks?: ResumeHooks
+  hooks?: ResumeHooks,
+  client?: Client
 ): Promise<void> {
   const localDir = ctl.localPath
   let chan = sftp
@@ -166,7 +168,10 @@ export async function transferUploadDir(
   const remoteDir = ctl.keepRoot
     ? ctl.remotePath
     : ctl.remoteDir ?? remoteDirname(ctl.remotePath)
-  const { files, dirs, links, truncated } = await walkLocalTree(localDir, UPLOAD_FILE_LIMIT)
+  const tree = await walkLocalTree(localDir, UPLOAD_FILE_LIMIT)
+  const { files, dirs, links, truncated } = tree
+  if (client && ctl.force && files.length >= 4 &&
+      await tryFolderTar(client, ctl, taskId, emit, { remoteDir, tree })) return
   await checkpoint(ctl)
 
   if (ctl.keepRoot || (files.length === 0 && dirs.length === 0)) {
@@ -247,8 +252,10 @@ export async function transferDownloadDir(
   ctl: TransferControl,
   taskId: string,
   emit: (e: TransferProgressEvent) => void,
-  hooks?: ResumeHooks
+  hooks?: ResumeHooks,
+  client?: Client
 ): Promise<void> {
+  if (client && await tryFolderTar(client, ctl, taskId, emit)) return
   const remoteDir = ctl.remotePath
   let chan = sftp
   const dirHooks: ResumeHooks | undefined = hooks

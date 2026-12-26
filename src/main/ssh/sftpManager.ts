@@ -242,7 +242,8 @@ export class SftpManager {
           const sftp = await this.getSftp(sessionId)
           const st = await fs.stat(localPath).catch(() => null)
           if (st?.isDirectory()) {
-            await transferUploadDir(sftp, ctl, taskId, (e) => this.transferQueue.emit(e), hooks)
+            const client = sessionManager.getClient?.(sessionId) ?? undefined
+            await transferUploadDir(sftp, ctl, taskId, (e) => this.transferQueue.emit(e), hooks, client)
           } else {
             await transferUpload(sftp, ctl, taskId, (e) => this.transferQueue.emit(e), hooks)
           }
@@ -299,7 +300,8 @@ export class SftpManager {
           const sftp = await this.getSftp(sessionId)
           const st = await pStat(sftp, remotePath).catch(() => null)
           if (st?.isDirectory()) {
-            await transferDownloadDir(sftp, ctl, taskId, (e) => this.transferQueue.emit(e), hooks)
+            const client = sessionManager.getClient?.(sessionId) ?? undefined
+            await transferDownloadDir(sftp, ctl, taskId, (e) => this.transferQueue.emit(e), hooks, client)
           } else {
             await transferDownload(sftp, ctl, taskId, (e) => this.transferQueue.emit(e), hooks)
           }
