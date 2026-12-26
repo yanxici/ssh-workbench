@@ -1,4 +1,7 @@
+import { enCommandsExtra, zhCommandsExtra } from './commandsExtra'
+
 export const zhCommands = {
+  ...zhCommandsExtra,
   'cmd.defaultGroup': '默认',
   'cmd.common.cancel': '取消',
   'cmd.common.save': '保存',
@@ -181,6 +184,7 @@ export const zhCommands = {
 } as const
 
 export const enCommands: Record<keyof typeof zhCommands, string> = {
+  ...enCommandsExtra,
   'cmd.defaultGroup': 'Default',
   'cmd.common.cancel': 'Cancel',
   'cmd.common.save': 'Save',

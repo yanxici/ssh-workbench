@@ -62,6 +62,14 @@ export function ResultList({
                 <span className="truncate text-xs font-medium text-ink">
                   <Highlight text={c.name} indices={r.nameIndices} />
                 </span>
+                {r.contextMatched && (
+                  <span
+                    data-context-badge=""
+                    className="shrink-0 rounded-sm bg-accent/15 px-1 text-3xs font-medium leading-4 text-accent"
+                  >
+                    {t('cmd.context.badge')}
+                  </span>
+                )}
                 {pinned && <Pin size={10} className="shrink-0 text-warning" />}
                 {r.via && (
                   <span

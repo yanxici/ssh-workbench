@@ -21,6 +21,7 @@ export function CardGrid({
   searching,
   flatIndexById,
   pinnedSet,
+  contextMatchedSet,
   hitInfo,
   dragId,
   overId,
@@ -39,6 +40,7 @@ export function CardGrid({
   searching: boolean
   flatIndexById: Map<string, number>
   pinnedSet: Set<string>
+  contextMatchedSet?: Set<string>
   hitInfo: Map<string, HitInfo>
   dragId: string | null
   overId: string | null
@@ -58,12 +60,14 @@ export function CardGrid({
       {items.map((c) => {
         const idx = flatIndexById.get(c.id) ?? -1
         const pinned = pinnedSet.has(c.id)
+        const contextMatched = contextMatchedSet?.has(c.id) === true
         const hit = hitInfo.get(c.id)
         return (
           <CommandCard
             key={c.id}
             command={c}
             pinned={pinned}
+            contextMatched={contextMatched}
             active={idx >= 0 && idx === cursor}
             hit={hit}
             /*

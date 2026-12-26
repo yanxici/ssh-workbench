@@ -31,13 +31,22 @@ export function WallView({
   const { t } = useI18n()
   return (
     <div className="flex flex-col gap-2">
-      {wall.map(({ group, items }) => (
+      {wall.map(({ group, items, contextMatched }) => (
         <div key={group}>
           <div className="mb-1 flex items-center gap-1.5 px-0.5" data-wall-group={group}>
             <Folder size={10} className="shrink-0 text-ink-3/70" />
             <span className="text-2xs font-medium uppercase tracking-wide text-ink-3">
               {group}
             </span>
+            {contextMatched && (
+              <span
+                data-context-badge=""
+                title={t('cmd.context.groupTitle')}
+                className="shrink-0 rounded-sm bg-accent/15 px-1 text-3xs font-medium leading-3.5 text-accent"
+              >
+                {t('cmd.context.badge')}
+              </span>
+            )}
             <span className="font-mono text-2xs text-ink-3/60">{items.length}</span>
           </div>
           <div
@@ -107,6 +116,14 @@ export function WallView({
                    */}
                   <span className="pointer-events-none absolute right-1 top-1 flex items-center gap-0.5">
                     <span className="flex items-center gap-0.5 transition-opacity duration-fast group-hover:opacity-0">
+                      {r.contextMatched && (
+                        <span
+                          data-context-badge=""
+                          className="rounded-sm bg-accent/15 px-1 text-3xs font-medium leading-3.5 text-accent"
+                        >
+                          {t('cmd.context.badge')}
+                        </span>
+                      )}
                       {pinned && <Pin size={9} className="text-warning" />}
                       {c.confirmRequired && (
                         <AlertTriangle size={9} className="text-warning" />

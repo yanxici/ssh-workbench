@@ -3,6 +3,7 @@ import type { Command, CommandInput, ConnKind } from '@shared/types'
 import { appliesTo } from '@shared/commandEnv'
 import { call } from '@/lib/ipc'
 import { sortGroupNames } from '@/lib/groupOrder'
+import { prioritizeGroupsByContext, type SessionContext } from '@/lib/commandContext'
 import { searchCommands } from '@/lib/commandSearch'
 import { tNow } from '@/i18n/core'
 /*
@@ -231,23 +232,23 @@ export const useCommandStore = create<CommandState>()((set, get) => ({
 export interface CommandGroup {
   group: string
   items: Command[]
+  /** 是否包含命中当前活跃会话上下文的命令 */
+  contextMatched?: boolean
 }
 
 /**
  * 过滤 + 分组（组内保持 sortOrder）。
  * extraGroups 为手动新建的分组，无关键字时空分组也显示；
  * groupOrder 为自定义分组顺序，未列出的分组排在后面按名称排列。
- *
- * 有关键字时走 fuzzy 排序：命中度高的排前面，而不是「包含就留下、顺序照旧」。
- * 旧实现只做 toLowerCase().includes，搜 `gst` 找不到 `git status`，
- * 且过滤后仍按 sortOrder 排，最相关的结果可能沉在最后一条。
+ * 传入 sessionContext 时，命中当前活跃会话的分组与组内命令自动上浮置顶。
  */
 export function groupCommands(
   commands: Command[],
   keyword: string,
   extraGroups: string[] = [],
   groupOrder: string[] = [],
-  env?: ConnKind
+  env?: ConnKind,
+  sessionContext?: SessionContext | null
 ): CommandGroup[] {
   const kw = keyword.trim()
   if (!kw) {
@@ -260,10 +261,11 @@ export function groupCommands(
       else map.set(key, [c])
     }
     for (const g of extraGroups) if (g && !map.has(g)) map.set(g, [])
-    return sortGroupNames([...map.keys()], groupOrder).map((group) => ({
+    const baseGroups = sortGroupNames([...map.keys()], groupOrder).map((group) => ({
       group,
       items: [...(map.get(group) ?? [])].sort((a, b) => a.sortOrder - b.sortOrder)
     }))
+    return prioritizeGroupsByContext(baseGroups, (c) => c, sessionContext)
   }
 
   // 有搜索词：先按相关度排出前 N 条，再按分组归拢；组内顺序 = 相关度顺序
@@ -273,7 +275,8 @@ export function groupCommands(
     scope: { kind: 'all' },
     sort: 'smart',
     pinnedIds: savedPinned(),
-    env
+    env,
+    sessionContext
   }).filter((r) => r.hit)
 
   const map = new Map<string, Command[]>()
@@ -285,11 +288,17 @@ export function groupCommands(
   }
   // 搜索态下组也按「组内最高分」排序：命中密集的分组排在前面
   const groupScore = new Map<string, number>()
+  const groupMatched = new Map<string, boolean>()
   for (const r of ranked) {
     const key = r.command.group || DEFAULT_COMMAND_GROUP
     groupScore.set(key, Math.max(groupScore.get(key) ?? 0, r.score))
+    if (r.contextMatched) groupMatched.set(key, true)
   }
   return [...map.keys()]
     .sort((a, b) => (groupScore.get(b) ?? 0) - (groupScore.get(a) ?? 0))
-    .map((group) => ({ group, items: map.get(group) ?? [] }))
+    .map((group) => ({
+      group,
+      items: map.get(group) ?? [],
+      contextMatched: groupMatched.get(group) === true
+    }))
 }

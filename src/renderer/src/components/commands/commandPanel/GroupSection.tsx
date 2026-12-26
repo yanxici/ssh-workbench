@@ -12,6 +12,7 @@ import type { GroupDrop } from './useGroupOrdering'
 export function GroupSection({
   group,
   count,
+  contextMatched = false,
   horizontal,
   searching,
   isCollapsed,
@@ -30,6 +31,7 @@ export function GroupSection({
 }: {
   group: string
   count: number
+  contextMatched?: boolean
   horizontal: boolean
   searching: boolean
   isCollapsed: boolean
@@ -105,6 +107,15 @@ export function GroupSection({
             className={cn('chev-rot shrink-0', !isCollapsed && 'rotate-90')}
           />
           <span className="truncate">{group}</span>
+          {contextMatched && (
+            <span
+              data-context-badge=""
+              title={t('cmd.context.groupTitle')}
+              className="shrink-0 rounded-sm bg-accent/15 px-1 text-3xs font-medium leading-3.5 text-accent"
+            >
+              {t('cmd.context.badge')}
+            </span>
+          )}
           <span className="font-mono text-3xs tabular-nums text-ink-3/70">
             {count}
           </span>

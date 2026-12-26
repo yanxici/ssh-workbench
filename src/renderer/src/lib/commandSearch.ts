@@ -18,7 +18,9 @@ import { appliesTo } from '@shared/commandEnv'
 import { tNow } from '../i18n/core'
 import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
 import { SYNONYMS } from '../i18n/synonyms'
-import { fuzzyMatch } from './fuzzy'
+import { matchesCommandContext, type SessionContext } from './commandContext'
+import { fuzzyMatch, type FuzzyMatch } from './fuzzy'
+import { matchPinyinInitials } from './pinyin'
 
 export type ScopeKind = 'all' | 'recent' | 'frequent' | 'pinned' | 'group'
 
@@ -38,9 +40,11 @@ export interface RankedCommand {
   /** 命令文本高亮区间 */
   cmdIndices: number[]
   /** 命中来源，用于列表上的「为什么它在结果里」提示 */
-  hit: 'name' | 'command' | 'description' | 'group' | 'usage'
+  hit: 'name' | 'command' | 'description' | 'group' | 'context' | 'usage'
   /** 命中的是中英别名时，记录是哪个别名（UI 显示「≈磁盘」） */
   via?: string
+  /** 是否命中当前活跃会话上下文 */
+  contextMatched?: boolean
 }
 
 /** 最近使用的时间窗口：30 天内用过的才算「最近」 */
@@ -81,6 +85,25 @@ export function usageScore(c: Command, now = Date.now()): number {
   return count + recency
 }
 
+function matchField(
+  text: string,
+  term: string,
+  demandDirect: boolean
+): FuzzyMatch | null {
+  const f = fuzzyMatch(text, term)
+  const validFuzzy = f && (!demandDirect || f.direct) ? f : null
+  const p = matchPinyinInitials(text, term)
+  if (!validFuzzy) return p
+  if (!p) return validFuzzy
+  return p.score > validFuzzy.score ? p : validFuzzy
+}
+
+function mergeIndices(a: number[], b: number[]): number[] {
+  if (a.length === 0) return b
+  if (b.length === 0) return a
+  return [...new Set([...a, ...b])].sort((x, y) => x - y)
+}
+
 /**
  * 主检索入口。
  * @returns 已排序的结果；query 为空时就是「按 scope + 排序模式」的浏览列表
@@ -92,6 +115,7 @@ export function searchCommands({
   sort = 'smart',
   pinnedIds,
   env,
+  sessionContext,
   now = Date.now()
 }: {
   commands: Command[]
@@ -102,49 +126,51 @@ export function searchCommands({
   pinnedIds?: string[]
   /** 当前活动会话的连接类型；缺省不过滤 */
   env?: ConnKind
+  /** 当前活跃会话上下文；匹配时自动提升排序并标出「匹配」徽章 */
+  sessionContext?: SessionContext | null
   now?: number
 }): RankedCommand[] {
   const pinned = new Set(pinnedIds ?? [])
   const q = query.trim()
+  const terms = q ? q.split(/\s+/).filter(Boolean) : []
   /** 同义扩展只在「直接查询没命中」时兜底，权重打八折，不会盖过真实命中 */
-  const aliases = q ? synonymsOf(q) : []
+  const aliases = q && terms.length === 1 ? synonymsOf(q) : []
   const out: RankedCommand[] = []
 
   for (const c of commands) {
     if (!appliesTo(c, env)) continue
     if (!inScope(c, scope, { pinnedIds, now })) continue
+    const contextMatched = matchesCommandContext(c, sessionContext)
 
     if (!q) {
       out.push({
         command: c,
-        // 浏览模式下「收藏置顶」是硬规则：收藏项整体压在使用热度至上，
-        // 收藏项内部仍按热度排；搜索模式下收藏只作为轻量加分（见下方 +60）。
-        score: usageScore(c, now) + (pinned.has(c.id) ? 1000 : 0),
+        // 浏览模式下：会话上下文匹配与收藏置顶均上浮，同级内部仍按使用热度排
+        score: usageScore(c, now) + (pinned.has(c.id) ? 1000 : 0) + (contextMatched ? 2000 : 0),
         nameIndices: [],
         cmdIndices: [],
-        hit: 'usage'
+        hit: 'usage',
+        contextMatched
       })
       continue
     }
 
     /**
-     * 对单个查询词打分：返回四个字段里最好的那个候选。
+     * 对单个查询词打分：返回各字段里最好的那个候选（同时支持模糊匹配与拼音首字母匹配）。
      * demandDirect = true 用于别名兜底 —— 别名表里的词很短（df / ss / ip / ls），
-     * 走子序列会给「错误关键字汇总」(f…d) 这类噪声开门，只认子串命中。
+     * 走子序列会给「错误关键字汇总」(f…d) 这类噪声开门，只认子串/拼音命中。
      */
     const scoreOne = (
       term: string,
       demandDirect: boolean
     ): { score: number; nameIndices: number[]; cmdIndices: number[]; hit: RankedCommand['hit'] } | null => {
-      const pick = (m: ReturnType<typeof fuzzyMatch>): ReturnType<typeof fuzzyMatch> =>
-        m && (!demandDirect || m.direct) ? m : null
+      const nameM = matchField(c.name, term, demandDirect)
+      const cmdM = matchField(c.command, term, demandDirect)
+      const descM = matchField(c.description ?? '', term, demandDirect)
+      const groupM = matchField(c.group || DEFAULT_COMMAND_GROUP, term, demandDirect)
+      const ctxM = c.contextMatch ? matchField(c.contextMatch, term, demandDirect) : null
 
-      const nameM = pick(fuzzyMatch(c.name, term))
-      const cmdM = pick(fuzzyMatch(c.command, term))
-      const descM = pick(fuzzyMatch(c.description ?? '', term))
-      const groupM = pick(fuzzyMatch(c.group || DEFAULT_COMMAND_GROUP, term))
-
-      // 字段权重：名字 > 命令原文 > 分组 > 描述
+      // 字段权重：名字 > 命令原文 > 分组 > 上下文标签 > 描述
       const candidates: Array<{
         score: number
         nameIndices: number[]
@@ -171,6 +197,9 @@ export function searchCommands({
       if (groupM) {
         candidates.push({ score: groupM.score, nameIndices: [], cmdIndices: [], hit: 'group' })
       }
+      if (ctxM) {
+        candidates.push({ score: ctxM.score * 0.9, nameIndices: [], cmdIndices: [], hit: 'context' })
+      }
       if (descM) {
         candidates.push({
           score: descM.score * 0.6,
@@ -183,16 +212,77 @@ export function searchCommands({
       return candidates.reduce((a, b) => (b.score > a.score ? b : a))
     }
 
-    let best = scoreOne(q, false)
-    let via: string | undefined
-    if (!best) {
-      for (const alias of aliases) {
+    const scoreTermWithAlias = (
+      term: string,
+      termAliases: string[]
+    ): {
+      score: number
+      nameIndices: number[]
+      cmdIndices: number[]
+      hit: RankedCommand['hit']
+      via?: string
+    } | null => {
+      const direct = scoreOne(term, false)
+      if (direct) return direct
+      let fallback: {
+        score: number
+        nameIndices: number[]
+        cmdIndices: number[]
+        hit: RankedCommand['hit']
+        via?: string
+      } | null = null
+      for (const alias of termAliases) {
         const m = scoreOne(alias, true)
         if (!m) continue
         const discounted = m.score * 0.8
-        if (!best || discounted > best.score) {
-          best = { ...m, score: discounted }
-          via = alias
+        if (!fallback || discounted > fallback.score) {
+          fallback = { ...m, score: discounted, via: alias }
+        }
+      }
+      return fallback
+    }
+
+    let best: {
+      score: number
+      nameIndices: number[]
+      cmdIndices: number[]
+      hit: RankedCommand['hit']
+      via?: string
+    } | null = scoreTermWithAlias(q, aliases)
+
+    // 多词空格分隔 AND 匹配：整串未直接命中时，要求每个词都至少命中一个字段（含拼音首字母）
+    if (!best && terms.length > 1) {
+      let totalScore = 0
+      let nameIndices: number[] = []
+      let cmdIndices: number[] = []
+      let topHit: RankedCommand['hit'] = 'description'
+      let topHitScore = -1
+      let via: string | undefined
+      let allMatched = true
+
+      for (const term of terms) {
+        const m = scoreTermWithAlias(term, synonymsOf(term))
+        if (!m) {
+          allMatched = false
+          break
+        }
+        totalScore += m.score
+        nameIndices = mergeIndices(nameIndices, m.nameIndices)
+        cmdIndices = mergeIndices(cmdIndices, m.cmdIndices)
+        if (m.score > topHitScore) {
+          topHitScore = m.score
+          topHit = m.hit
+        }
+        if (!via && m.via) via = m.via
+      }
+
+      if (allMatched) {
+        best = {
+          score: totalScore / terms.length,
+          nameIndices,
+          cmdIndices,
+          hit: topHit,
+          via
         }
       }
     }
@@ -200,11 +290,16 @@ export function searchCommands({
 
     out.push({
       command: c,
-      score: best.score + usageScore(c, now) * 0.5 + (pinned.has(c.id) ? 60 : 0),
+      score:
+        best.score +
+        usageScore(c, now) * 0.5 +
+        (pinned.has(c.id) ? 60 : 0) +
+        (contextMatched ? 120 : 0),
       nameIndices: best.nameIndices,
       cmdIndices: best.cmdIndices,
       hit: best.hit,
-      via
+      via: best.via,
+      contextMatched
     })
   }
 

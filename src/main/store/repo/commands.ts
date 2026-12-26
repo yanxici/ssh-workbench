@@ -48,6 +48,7 @@ export async function saveCommand(input: CommandInput): Promise<Command> {
       color: input.color,
       confirmRequired: input.confirmRequired,
       envs: normalizeEnvs(input.envs),
+      contextMatch: input.contextMatch?.trim() || undefined,
       variables: input.variables ?? []
     }
 
@@ -165,6 +166,10 @@ export async function importCommands(
       color: typeof it.color === 'string' ? it.color : undefined,
       confirmRequired: Boolean(it.confirmRequired),
       envs: normalizeEnvs(it.envs),
+      contextMatch:
+        typeof it.contextMatch === 'string' && it.contextMatch.trim()
+          ? it.contextMatch.trim()
+          : undefined,
       variables: Array.isArray(it.variables) ? it.variables : [],
       sortOrder: typeof it.sortOrder === 'number' ? it.sortOrder : normalized.length,
       useCount: 0,

@@ -30,6 +30,7 @@ const TIP_DELAY_MS = 300
 export function CommandCard({
   command: c,
   pinned,
+  contextMatched = false,
   active,
   hit,
   showCommandLine,
@@ -47,6 +48,7 @@ export function CommandCard({
 }: {
   command: Command
   pinned: boolean
+  contextMatched?: boolean
   active: boolean
   hit?: { nameIndices: number[]; cmdIndices: number[] }
   /** 搜索命中命令文本时展开那一行说明 */
@@ -142,6 +144,7 @@ export function CommandCard({
         draggable
         data-cmd-id={c.id}
         data-tone={tone}
+        data-context-matched={contextMatched ? 'true' : undefined}
         data-active={active}
         onClick={(e) => {
           hideTip()
@@ -192,6 +195,15 @@ export function CommandCard({
         {showCommandLine && (
           <span className="mt-0.5 w-full min-w-0 truncate font-mono text-3xs leading-none text-ink-3">
             <Highlight text={c.command} indices={hit?.cmdIndices ?? []} />
+          </span>
+        )}
+
+        {contextMatched && (
+          <span
+            data-context-badge=""
+            className="pointer-events-none absolute right-1 top-0.5 rounded-sm bg-accent/15 px-1 text-3xs font-medium leading-3.5 text-accent transition-opacity duration-fast group-hover:opacity-0"
+          >
+            {t('cmd.context.badge')}
           </span>
         )}
 

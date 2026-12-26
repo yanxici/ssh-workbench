@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Command, ConnKind } from '@shared/types'
 import { DEFAULT_COMMAND_GROUP } from '@shared/defaultGroups'
+import { prioritizeGroupsByContext, type SessionContext } from '@/lib/commandContext'
 import {
   buildScopes,
   searchCommands,
@@ -13,6 +14,7 @@ import {
 export interface WallGroup {
   group: string
   items: RankedCommand[]
+  contextMatched?: boolean
 }
 
 /** 命令中心的派生数据：范围索引、搜索结果、按钮墙分组与视觉顺序 */
@@ -25,6 +27,7 @@ export function useCenterResults({
   groupOrder,
   extraGroups,
   env,
+  sessionContext,
   lang
 }: {
   commands: Command[]
@@ -35,6 +38,7 @@ export function useCenterResults({
   groupOrder: string[]
   extraGroups: string[]
   env: ConnKind | undefined
+  sessionContext?: SessionContext | null
   lang: string
 }): {
   scopes: ScopeEntry[]
@@ -50,8 +54,8 @@ export function useCenterResults({
   }, [commands, groupOrder, extraGroups, pinnedIds, env, lang])
 
   const results = useMemo(
-    () => searchCommands({ commands, query, scope, sort, pinnedIds, env }),
-    [commands, query, scope, sort, pinnedIds, env]
+    () => searchCommands({ commands, query, scope, sort, pinnedIds, env, sessionContext }),
+    [commands, query, scope, sort, pinnedIds, env, sessionContext]
   )
 
   /**
@@ -75,8 +79,9 @@ export function useCenterResults({
       }
       map.get(g)!.push(r)
     }
-    return order.map((group) => ({ group, items: map.get(group) ?? [] }))
-  }, [wallMode, results])
+    const rawGroups = order.map((group) => ({ group, items: map.get(group) ?? [] }))
+    return prioritizeGroupsByContext(rawGroups, (r) => r.command, sessionContext)
+  }, [wallMode, results, sessionContext])
 
   /**
    * 当前视觉顺序。

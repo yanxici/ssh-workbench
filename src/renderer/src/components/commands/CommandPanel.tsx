@@ -21,6 +21,7 @@ import { PanelEmpty, PanelFooter } from './commandPanel/PanelChrome'
 import { GroupSection } from './commandPanel/GroupSection'
 import { CardGrid } from './commandPanel/CardGrid'
 import { PanelDialogs } from './commandPanel/PanelDialogs'
+import { useActiveSessionContext } from './useActiveSessionContext'
 
 const EMPTY_IDS: string[] = []
 
@@ -67,6 +68,7 @@ export function CommandPanel({
    * 没有活动会话时是 undefined，此时不过滤 —— 空面板比过滤后只剩几条更糟。
    */
   const env = useActiveEnv()
+  const sessionContext = useActiveSessionContext()
   const setGroupOrder = useCommandStore((s) => s.setGroupOrder)
   const openCommandCenter = useUiStore((s) => s.openCommandCenter)
 
@@ -91,19 +93,21 @@ export function CommandPanel({
 
   const { wallRef, cols } = useWallColumns()
 
-  const { hitInfo, groups, flat, flatIndexById, pinnedSet, visibleCount } = usePanelResults({
-    commands,
-    keyword,
-    scope,
-    sort,
-    pinnedIds,
-    env,
-    extraGroups,
-    groupOrder,
-    collapsed,
-    searching,
-    filtered
-  })
+  const { hitInfo, groups, flat, flatIndexById, pinnedSet, contextMatchedSet, visibleCount } =
+    usePanelResults({
+      commands,
+      keyword,
+      scope,
+      sort,
+      pinnedIds,
+      env,
+      sessionContext,
+      extraGroups,
+      groupOrder,
+      collapsed,
+      searching,
+      filtered
+    })
   const activeItem = flat[Math.min(cursor, Math.max(0, flat.length - 1))] ?? null
 
   /* ---------- 分组排序 ---------- */
@@ -148,6 +152,7 @@ export function CommandPanel({
       color: c.color,
       confirmRequired: c.confirmRequired,
       envs: c.envs,
+      contextMatch: c.contextMatch,
       variables: c.variables
     })
   }
@@ -236,11 +241,12 @@ export function CommandPanel({
           />
         )}
 
-        {groups.map(({ group, items }) => (
+        {groups.map(({ group, items, contextMatched }) => (
           <GroupSection
             key={group}
             group={group}
             count={items.length}
+            contextMatched={contextMatched}
             horizontal={horizontal}
             searching={searching}
             isCollapsed={collapsed[group] && !searching && scope.kind === 'all'}
@@ -264,6 +270,7 @@ export function CommandPanel({
               searching={searching}
               flatIndexById={flatIndexById}
               pinnedSet={pinnedSet}
+              contextMatchedSet={contextMatchedSet}
               hitInfo={hitInfo}
               dragId={dragId}
               overId={overId}

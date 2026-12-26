@@ -42,6 +42,7 @@ export function CommandEditor({
   const [confirmRequired, setConfirmRequired] = useState(false)
   /** undefined = 两种环境都适用（默认，不落库） */
   const [envs, setEnvs] = useState<ConnKind[] | undefined>(undefined)
+  const [contextMatch, setContextMatch] = useState('')
   const [variables, setVariables] = useState<CommandVariable[]>([])
   const [saving, setSaving] = useState(false)
 
@@ -59,6 +60,7 @@ export function CommandEditor({
     setColor(initial?.color ?? '')
     setConfirmRequired(initial?.confirmRequired ?? false)
     setEnvs(normalizeEnvs(initial?.envs))
+    setContextMatch(initial?.contextMatch ?? '')
     setVariables(syncCommandVariables(initial?.command ?? '', initial?.variables ?? []))
     setSaving(false)
   }, [open, initial, presetGroup])
@@ -87,6 +89,7 @@ export function CommandEditor({
       color: color || undefined,
       confirmRequired,
       envs,
+      contextMatch: contextMatch.trim() || undefined,
       variables
     }
     const saved = await save(input)
@@ -274,6 +277,19 @@ export function CommandEditor({
               if (found) setEnvs(found.value)
             }}
             options={ENV_CHOICES.map((choice) => ({ value: choice.key, label: choice.label }))}
+          />
+        </Field>
+
+        <Field
+          label={t('cmd.editor.contextMatchLabel')}
+          hint={t('cmd.editor.contextMatchHint')}
+          className="col-span-2"
+        >
+          <input
+            className="input selectable"
+            value={contextMatch}
+            onChange={(e) => setContextMatch(e.target.value)}
+            placeholder={t('cmd.editor.contextMatchPlaceholder')}
           />
         </Field>
 

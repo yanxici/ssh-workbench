@@ -37,6 +37,8 @@ export interface Command {
    * 所以需要这个标记把不适用的从串口会话里滤掉。
    */
   envs?: ConnKind[]
+  /** 可选上下文匹配关键词（如 serial / ssh / 主机名或分组关键字），命中当前活跃会话时自动置顶 */
+  contextMatch?: string
   variables: CommandVariable[]
   sortOrder: number
   /** 使用次数，用于「最常用」排序 */
@@ -73,6 +75,8 @@ export interface CommandInput {
   confirmRequired: boolean
   /** 适用环境，见 Command.envs；缺省 = 两者都适用 */
   envs?: ConnKind[]
+  /** 可选上下文匹配关键词，见 Command.contextMatch */
+  contextMatch?: string
   variables: CommandVariable[]
 }
 

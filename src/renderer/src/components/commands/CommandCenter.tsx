@@ -19,6 +19,7 @@ import { ScopeSidebar } from './commandCenter/ScopeSidebar'
 import { WallView } from './commandCenter/WallView'
 import { ResultList } from './commandCenter/ResultList'
 import { buildCenterMenuItems, DeleteCommandDialog } from './commandCenter/CenterMenus'
+import { useActiveSessionContext } from './useActiveSessionContext'
 
 /**
  * 命令中心（Ctrl+K）—— 解决「命令多了以后只能靠翻列表找」的核心组件。
@@ -54,6 +55,7 @@ export function CommandCenter({
   const updateSettings = useSettingsStore((s) => s.update)
   /** 当前活动会话的连接类型；没有活动会话时 undefined，此时不过滤 */
   const env = useActiveEnv()
+  const sessionContext = useActiveSessionContext()
 
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<Scope>({ kind: 'all' })
@@ -90,6 +92,7 @@ export function CommandCenter({
     groupOrder,
     extraGroups,
     env,
+    sessionContext,
     lang
   })
 
