@@ -302,6 +302,8 @@ export const IPC = {
   /* ---------------- 资源仪表盘（实时监控） ---------------- */
   METRICS_START: 'metrics:start',
   METRICS_STOP: 'metrics:stop',
+  METRICS_SUSPEND: 'metrics:suspend',
+  METRICS_RESUME: 'metrics:resume',
   METRICS_STATES: 'metrics:states',
 
   /* ---------------- 固件升级助手 ---------------- */

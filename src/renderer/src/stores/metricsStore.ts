@@ -26,6 +26,8 @@ interface MetricsState {
   order: string[]
 
   togglePanel: () => void
+  setPanelOpen: (open: boolean) => void
+  syncVisibility: () => void
   start: (sessionId: string) => Promise<void>
   stop: (sessionId: string) => Promise<void>
   startAllConnected: () => Promise<void>
@@ -40,8 +42,16 @@ export const useMetricsStore = create<MetricsState>()((set, get) => ({
   monitored: {},
   order: [],
 
-  togglePanel: () => {
-    const next = !get().panelOpen
+  syncVisibility: () => {
+    const suspend = !get().panelOpen || document.hidden
+    const api = window.api.metrics
+    void call(suspend ? api.suspend() : api.resume(), { silent: true })
+  },
+
+  togglePanel: () => get().setPanelOpen(!get().panelOpen),
+
+  setPanelOpen: (next) => {
+    if (next === get().panelOpen) return
     set({ panelOpen: next })
     if (next) {
       /*
@@ -53,7 +63,7 @@ export const useMetricsStore = create<MetricsState>()((set, get) => ({
        */
       void (async () => {
         await get().syncStates()
-        if (Object.keys(get().monitored).length > 0) return
+        if (!get().panelOpen || Object.keys(get().monitored).length > 0) return
         // 首次打开：自动监控当前活动会话（单台设备，采样负担小）
         const target = pickSshSession()
         if (target) await get().start(target.id)
@@ -147,6 +157,8 @@ export const useMetricsStore = create<MetricsState>()((set, get) => ({
   },
 
   syncStates: async () => {
+    // 重载后面板默认关闭，主进程可能仍在推流。
+    if (!get().panelOpen) get().syncVisibility()
     const running = await call(window.api.metrics.states(), { silent: true })
     if (!running) return
     set((s) => {
@@ -161,3 +173,8 @@ export const useMetricsStore = create<MetricsState>()((set, get) => ({
     })
   }
 }))
+
+// 面板注册表切换工具时会直接 setState，订阅才能覆盖所有关闭路径。
+useMetricsStore.subscribe((state, previous) => {
+  if (state.panelOpen !== previous.panelOpen) state.syncVisibility()
+})

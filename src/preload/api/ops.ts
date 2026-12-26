@@ -111,6 +111,8 @@ export const profilesApi = {
 export const metricsApi = {
   start: (sessionId: string): Promise<IpcResult<void>> => invoke(IPC.METRICS_START, sessionId),
   stop: (sessionId: string): Promise<IpcResult<void>> => invoke(IPC.METRICS_STOP, sessionId),
+  suspend: (): Promise<IpcResult<void>> => invoke(IPC.METRICS_SUSPEND),
+  resume: (): Promise<IpcResult<void>> => invoke(IPC.METRICS_RESUME),
   states: (): Promise<IpcResult<string[]>> => invoke(IPC.METRICS_STATES)
 }
 

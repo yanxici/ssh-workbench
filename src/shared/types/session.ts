@@ -88,6 +88,9 @@ export interface MetricsSample {
   diskPercent?: number
   diskUsedGb?: number
   diskTotalGb?: number
+  /** 网络速率 B/s，保留未舍入的差分结果 */
+  netRxBps?: number
+  netTxBps?: number
   /** 网络速率 KB/s（首次采样无基准，缺省） */
   netRxKbps?: number
   netTxKbps?: number

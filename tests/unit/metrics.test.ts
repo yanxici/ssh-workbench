@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { parseSample } from '../../src/main/util/parseProcSample'
+import { EventEmitter } from 'node:events'
+import type { Client } from 'ssh2'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MetricsSampler } from '../../src/main/ssh/metrics'
+import { sessionManager } from '../../src/main/ssh/sessionManager'
+import { METRICS_SAMPLE_COMMAND, parseSample, splitMetricsFrames } from '../../src/main/util/parseProcSample'
+
+vi.mock('../../src/main/ssh/sessionManager', () => ({
+  sessionManager: { getClient: vi.fn(), statusOf: vi.fn(), kindOf: () => 'ssh' }
+}))
 
 const FRAME1 = [
   'cpu  123456 234 45678 987654 12345 0 789 0 0 0',
@@ -124,5 +132,176 @@ describe('parseProcSample', () => {
     expect(lvm.metrics.diskPercent).toBe(50)
     expect(lvm.metrics.diskTotalGb).toBe(19.5)
     expect(lvm.metrics.diskUsedGb).toBe(9.8)
+  })
+})
+
+describe('网卡差分与推流分帧', () => {
+  it('多网卡合计排除 lo，保留低速小数并独立处理计数器回绕', () => {
+    const first = parseSample(FRAME1, null, T0)
+    expect(first.snapshot?.netTx).toBe(88154321)
+    expect(first.metrics.netRxBps).toBeUndefined()
+    const changed = FRAME2.replace('1000000 ', '1000003 ').replace('500000 ', '500009 ')
+    const second = parseSample(changed, first.snapshot, T0 + 2000)
+    expect(second.metrics).toMatchObject({
+      netRxBps: 50001.5,
+      netTxBps: 50004.5,
+      netRxKbps: 48.8,
+      netTxKbps: 48.8
+    })
+    const reset = parseSample(FRAME1, second.snapshot, T0 + 3000)
+    expect(reset.metrics).toMatchObject({ netRxBps: 0, netTxBps: 0, netRxKbps: 0, netTxKbps: 0 })
+    const slow = parseSample(FRAME1.replace('500000 ', '500001 '), reset.snapshot, T0 + 5000)
+    expect(slow.metrics).toMatchObject({ netRxBps: 0, netTxBps: 0.5, netTxKbps: 0 })
+  })
+
+  it('跨包拆分正文和结束符，保留半帧并限制缓冲', () => {
+    const a = splitMetricsFrames('', 'fir')
+    expect(a.frames).toEqual([])
+    const b = splitMetricsFrames(a.buffer, 'st===FRA')
+    expect(b.frames).toEqual([])
+    const c = splitMetricsFrames(b.buffer, 'ME===second===FRAME===thi')
+    expect(c).toEqual({ frames: ['first', 'second'], buffer: 'thi', overflow: false })
+    expect(splitMetricsFrames(c.buffer, 'x'.repeat(65536))).toEqual({
+      frames: [], buffer: '', overflow: true
+    })
+  })
+})
+
+class TestChannel extends EventEmitter {
+  stderr = new EventEmitter()
+  close = vi.fn(() => this.emit('close'))
+  send(data: string): void {
+    this.emit('data', Buffer.from(data))
+  }
+}
+
+describe('MetricsSampler', () => {
+  const channels: TestChannel[] = []
+  const exec = vi.fn((_command: string, ready: (err: null, ch: TestChannel) => void) => {
+    const channel = new TestChannel()
+    channels.push(channel)
+    ready(null, channel)
+  })
+  const event = vi.fn()
+  let sampler: MetricsSampler
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    channels.length = 0
+    exec.mockClear()
+    event.mockClear()
+    vi.mocked(sessionManager.getClient).mockReturnValue({ exec } as unknown as Client)
+    vi.mocked(sessionManager.statusOf).mockReturnValue('connected')
+    sampler = new MetricsSampler()
+    sampler.setEventHandler(event)
+  })
+
+  afterEach(() => {
+    for (const id of sampler.states()) sampler.stop(id)
+    vi.useRealTimers()
+  })
+
+  it('多帧合包只开一个通道，按远端时间计算速率', async () => {
+    sampler.start('a')
+    expect(exec.mock.calls[0][0]).toContain('sleep 3')
+    channels[0].send(FRAME1 + '@@@10 0===FRA')
+    channels[0].send('ME===' + FRAME2 + '@@@12 0===FRAME===')
+    expect(event).toHaveBeenCalledTimes(2)
+    expect(event.mock.calls[1][0].sample.netRxBps).toBe(50000)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(exec).toHaveBeenCalledTimes(1)
+    sampler.onSessionClosed('a')
+    expect(channels[0].close).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('非零退出立刻回退，轮询成功后挂起会取消在途命令', async () => {
+    sampler.start('a')
+    channels[0].emit('exit', 127)
+    expect(exec.mock.calls[1][0]).toBe(METRICS_SAMPLE_COMMAND)
+    channels[1].send(FRAME1)
+    channels[1].emit('close', 0)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(event.mock.calls[0][0].sample.memPercent).toBe(25)
+    expect(exec).toHaveBeenCalledTimes(3)
+    sampler.setSuspended(true)
+    expect(channels[2].close).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(exec).toHaveBeenCalledTimes(3)
+    expect(event).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('首帧超时后连续三次轮询失败才告警', async () => {
+    sampler.start('a')
+    channels[0].send('partial')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(channels[0].close).toHaveBeenCalledOnce()
+    for (const i of [1, 2, 3]) {
+      expect(event).not.toHaveBeenCalled()
+      channels[i].emit('close', 1)
+      await vi.advanceTimersByTimeAsync(3000)
+    }
+    expect(event).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'a', running: false, error: expect.any(String)
+    })
+    expect(sampler.states()).toEqual([])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('隐藏关闭通道且无告警，恢复保留周期并重建基线', async () => {
+    sampler.start('a', 2000)
+    channels[0].send(FRAME1 + '===FRAME===partial')
+    sampler.setSuspended(true)
+    expect(channels[0].close).toHaveBeenCalledOnce()
+    expect(sampler.states()).toEqual(['a'])
+    channels[0].send(FRAME2 + '===FRAME===')
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(event).toHaveBeenCalledTimes(1)
+    expect(exec).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    sampler.setSuspended(false)
+    sampler.setSuspended(false)
+    expect(exec).toHaveBeenCalledTimes(2)
+    expect(exec.mock.calls[1][0]).toContain('sleep 2')
+    channels[0].emit('error', new Error('late'))
+    channels[1].send(FRAME2 + '===FRAME===')
+    expect(event).toHaveBeenCalledTimes(2)
+    const resumed = event.mock.calls[1][0].sample
+    expect(resumed.memPercent).toBe(50)
+    expect(resumed.cpuPercent).toBeUndefined()
+    expect(resumed.netRxBps).toBeUndefined()
+    expect(resumed.netTxBps).toBeUndefined()
+    expect(resumed.netRxKbps).toBeUndefined()
+  })
+
+  it('连接等待可取消，迟到的旧通道立即关闭且不能影响新通道', async () => {
+    vi.mocked(sessionManager.statusOf).mockReturnValueOnce('connecting')
+    sampler.start('a')
+    sampler.setSuspended(true)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(exec).not.toHaveBeenCalled()
+
+    exec.mockImplementationOnce(() => {})
+    sampler.setSuspended(false)
+    const lateReady = exec.mock.calls[0][1]
+    sampler.setSuspended(true)
+    sampler.setSuspended(false)
+    const late = new TestChannel()
+    lateReady(null, late)
+    expect(late.close).toHaveBeenCalledOnce()
+    expect(exec).toHaveBeenCalledTimes(2)
+    expect(channels[0].close).not.toHaveBeenCalled()
+    expect(event).not.toHaveBeenCalled()
+  })
+
+  it('挂起期间新增目标不开通道，恢复清理已断开会话', async () => {
+    sampler.setSuspended(true)
+    sampler.start('a')
+    vi.mocked(sessionManager.statusOf).mockReturnValue(undefined)
+    sampler.setSuspended(false)
+    expect(sampler.states()).toEqual([])
+    expect(exec).not.toHaveBeenCalled()
+    expect(event.mock.calls[0][0].error).toBeUndefined()
   })
 })

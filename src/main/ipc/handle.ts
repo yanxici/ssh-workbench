@@ -183,6 +183,8 @@ const CHANNEL_TITLES: Record<IpcInvokeChannel, string> = {
   'profile:delete': '删除设备档案失败',
   'metrics:start': '启动资源监控失败',
   'metrics:stop': '停止资源监控失败',
+  'metrics:suspend': '挂起资源监控失败',
+  'metrics:resume': '恢复资源监控失败',
   'metrics:states': '读取监控会话失败',
 
   'fw:pick-file': '选择固件文件失败',

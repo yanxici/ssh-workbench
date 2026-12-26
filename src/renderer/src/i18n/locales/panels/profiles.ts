@@ -17,7 +17,7 @@ export const zhPanelsProfiles = {
   'panel.metrics.stopMonitor': '停止监控',
   'panel.metrics.startMonitor': '开始监控',
   'panel.metrics.footerHint':
-    '一帧只执行一条轻量采样命令（读 /proc + df），对设备负担很小；连续 3 次失败会自动停止。',
+    '隐藏面板时暂停采样，返回后自动恢复。连续 3 次采样失败会停止监控。',
   'panel.metrics.sampledCount': '已采样 {count} 帧',
   'panel.metrics.sampling': '采样中…',
   'panel.metrics.cpu': 'CPU 使用率',
@@ -126,7 +126,7 @@ export const enPanelsProfiles: Record<keyof typeof zhPanelsProfiles, string> = {
   'panel.metrics.stopMonitor': 'Stop monitoring',
   'panel.metrics.startMonitor': 'Start monitoring',
   'panel.metrics.footerHint':
-    'One lightweight command (/proc + df) per tick with minimal device load; auto-stops after 3 consecutive failures.',
+    'Sampling pauses while hidden and resumes on return. Monitoring stops after 3 consecutive failures.',
   'panel.metrics.sampledCount': '{count} samples',
   'panel.metrics.sampling': 'Sampling…',
   'panel.metrics.cpu': 'CPU usage',

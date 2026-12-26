@@ -1,122 +1,196 @@
+import type { Client, ClientChannel } from 'ssh2'
 import type { MetricsEvent } from '@shared/types'
-import { METRICS_SAMPLE_COMMAND, parseSample, type ProcSnapshot } from '../util/parseProcSample'
-import { execCollect } from './exec'
+import {
+  METRICS_SAMPLE_COMMAND,
+  METRICS_STREAM_COMMAND,
+  parseSample,
+  splitMetricsFrames,
+  type ProcSnapshot
+} from '../util/parseProcSample'
+import { createCancelToken, execCollect } from './exec'
 import { sessionManager } from './sessionManager'
-
-/**
- * 资源仪表盘采样器 —— 在监控中的会话上周期性执行轻量采样命令。
- *
- * - 一帧只跑一条组合命令（cat /proc/* + df + thermal），对嵌入式设备负担小；
- * - 连续 3 次采样失败自动停止并上报错误（设备掉线 / 命令被限制等）；
- * - 会话关闭时由 sessionManager.setOnClosed 钩子自动停表。
- */
 
 const DEFAULT_INTERVAL_MS = 3000
 const SAMPLE_TIMEOUT_MS = 5000
 const MAX_CONSECUTIVE_FAILURES = 3
 
-type EventHandler = (event: MetricsEvent) => void
-
 interface Monitor {
   intervalMs: number
-  timer: NodeJS.Timeout
-  snapshot: ProcSnapshot | null
-  busy: boolean
-  failures: number
+  cancel?: () => void
 }
 
-class MetricsSampler {
-  private monitors = new Map<string, Monitor>()
-  private onEvent: EventHandler | null = null
+function closeChannel(channel: ClientChannel): void {
+  try {
+    channel.close()
+  } catch {
+    // 连接可能已先于采样器关闭。
+    channel.destroy()
+  }
+}
 
-  setEventHandler(cb: EventHandler): void {
+export class MetricsSampler {
+  private monitors = new Map<string, Monitor>()
+  private onEvent?: (event: MetricsEvent) => void
+  private suspended = false
+
+  setEventHandler(cb: (event: MetricsEvent) => void): void {
     this.onEvent = cb
   }
 
-  /** 正在监控的会话 id 列表（渲染层初始化时同步） */
   states(): string[] {
     return [...this.monitors.keys()]
   }
 
-  async start(sessionId: string, intervalMs = DEFAULT_INTERVAL_MS): Promise<void> {
+  start(sessionId: string, intervalMs = DEFAULT_INTERVAL_MS): void {
     if (this.monitors.has(sessionId)) return
     const kind = sessionManager.kindOf(sessionId)
     if (kind && kind !== 'ssh') throw new Error('只有 SSH 会话支持资源监控')
     const interval = Math.min(Math.max(intervalMs || DEFAULT_INTERVAL_MS, 1000), 60000)
-
-    const timer = setInterval(() => void this.tick(sessionId), interval)
-    /*
-     * 采样定时器不该把进程钉住。应用退出时 index.ts 会先 stop 掉监控，
-     * 但「用户在设置里关掉窗口 / 主进程进入退出流程」的那一瞬间如果还有
-     * 一个 3 秒节拍在排队，未 unref 的定时器会让 process 多活一拍，
-     * 表现为退出慢、或退出过程中还发出一条 exec 采样的报错。
-     */
-    timer.unref?.()
-    const monitor: Monitor = {
-      intervalMs: interval,
-      timer,
-      snapshot: null,
-      busy: false,
-      failures: 0
-    }
+    const monitor = { intervalMs: interval }
     this.monitors.set(sessionId, monitor)
-    // 立即出一帧（首帧无差分字段，但内存/磁盘/温度/负载即时可见）
-    await this.tick(sessionId)
+    if (!this.suspended) this.run(sessionId, monitor)
+  }
+
+  setSuspended(suspended: boolean): void {
+    if (this.suspended === suspended) return
+    this.suspended = suspended
+    for (const [id, monitor] of this.monitors) {
+      if (suspended) {
+        monitor.cancel?.()
+        monitor.cancel = undefined
+      } else if (sessionManager.statusOf(id) === 'connected' && sessionManager.getClient(id)) {
+        this.run(id, monitor)
+      } else {
+        this.stop(id)
+      }
+    }
   }
 
   stop(sessionId: string, error?: string): void {
     const monitor = this.monitors.get(sessionId)
     if (!monitor) return
-    clearInterval(monitor.timer)
     this.monitors.delete(sessionId)
+    monitor.cancel?.()
     this.onEvent?.({ sessionId, running: false, error })
   }
 
   onSessionClosed(sessionId: string): void {
-    this.stop(sessionId, '会话已断开，监控已停止')
+    this.stop(sessionId, this.suspended ? undefined : '会话已断开，监控已停止')
   }
 
-  private async tick(sessionId: string): Promise<void> {
-    const monitor = this.monitors.get(sessionId)
-    if (!monitor || monitor.busy) return
-    monitor.busy = true
+  // 每次恢复都创建独立的令牌和差分基线，旧通道迟到的回调无法写入新一轮。
+  private run(sessionId: string, monitor: Monitor): void {
+    const token = createCancelToken()
+    const { intervalMs } = monitor
+    let snapshot: ProcSnapshot | null = null
+    let failures = 0
+    let timer: NodeJS.Timeout | undefined
+    let channel: ClientChannel | undefined
+    let buffer = ''
+    let polling = false
 
-    try {
-      await sessionManager.waitUntilReady(sessionId, 10000)
-      const client = sessionManager.getClient(sessionId)
-      if (!client) throw new Error('会话不可用')
-
-      const out = await execCollect(client, METRICS_SAMPLE_COMMAND, SAMPLE_TIMEOUT_MS, undefined, 64 * 1024)
-      if (out.status !== 'done') {
-        throw new Error(out.status === 'timeout' ? '采样超时' : (out.error ?? '采样失败'))
-      }
-
-      // 采样期间用户可能已经停止监控（或会话已断开，stop 把 monitor 删了）。
-      // 这时仍然推一帧 running: true，渲染层刚清掉的卡片会自己长回来。
-      if (this.monitors.get(sessionId) !== monitor) return
-      const { snapshot, metrics } = parseSample(out.stdout, monitor.snapshot)
-      if (!snapshot) {
-        // /proc/stat 都读不到：设备环境不支持
-        throw new Error('无法读取 /proc/stat（设备可能不支持或权限受限）')
-      }
-      monitor.snapshot = snapshot
-      monitor.failures = 0
-      this.onEvent?.({ sessionId, running: true, sample: { ts: Date.now(), ...metrics } })
-    } catch (err) {
-      /*
-       * 采样期间用户可能已经 stop() 重启监控（新的 monitor 对象已经登记），
-       * 此时拿旧对象累加 failures 会直接把新监控按「连续失败」掐掉；
-       * 而 finally 里按 sessionId 取 current 置 busy=false，又会把新监控
-       * 的 busy 抹掉，导致同一会话并发跑两次采样。两边都只认自己那个对象。
-       */
-      if (this.monitors.get(sessionId) !== monitor) return
-      monitor.failures += 1
-      if (monitor.failures >= MAX_CONSECUTIVE_FAILURES) {
-        this.stop(sessionId, err instanceof Error ? err.message : String(err))
-      }
-    } finally {
-      monitor.busy = false
+    const schedule = (callback: () => void, delay: number): void => {
+      clearTimeout(timer)
+      timer = setTimeout(callback, delay)
+      timer.unref?.()
     }
+
+    const release = (): void => {
+      clearTimeout(timer)
+      buffer = ''
+      if (channel) closeChannel(channel)
+      channel = undefined
+    }
+
+    monitor.cancel = () => {
+      token.cancel()
+      release()
+    }
+
+    const publish = (raw: string): boolean => {
+      const frame = parseSample(raw, snapshot)
+      if (!frame.snapshot) return false
+      snapshot = frame.snapshot
+      failures = 0
+      this.onEvent?.({ sessionId, running: true, sample: { ts: snapshot.ts, ...frame.metrics } })
+      return true
+    }
+
+    const poll = async (): Promise<void> => {
+      if (token.cancelled) return
+      const started = Date.now()
+      try {
+        const client = sessionManager.getClient(sessionId)
+        if (!client || sessionManager.statusOf(sessionId) !== 'connected') {
+          throw new Error('会话不可用')
+        }
+        const out = await execCollect(client, METRICS_SAMPLE_COMMAND, SAMPLE_TIMEOUT_MS, token, 64 * 1024)
+        if (token.cancelled) return
+        if (out.status !== 'done') {
+          throw new Error(out.status === 'timeout' ? '采样超时' : (out.error ?? '采样失败'))
+        }
+        // 无温度传感器会令最后一条 cat 非零退出，仍应接受有效的 proc 数据。
+        if (!publish(out.stdout)) throw new Error('无法读取 /proc/stat（设备可能不支持或权限受限）')
+      } catch (err) {
+        if (token.cancelled) return
+        if (++failures >= MAX_CONSECUTIVE_FAILURES) {
+          this.stop(sessionId, err instanceof Error ? err.message : String(err))
+          return
+        }
+      }
+      if (!token.cancelled) schedule(() => void poll(), Math.max(0, intervalMs - (Date.now() - started)))
+    }
+
+    const fallback = (): void => {
+      if (token.cancelled || polling) return
+      polling = true
+      release()
+      snapshot = null
+      void poll()
+    }
+
+    const stream = (client: Client): void => {
+      schedule(fallback, SAMPLE_TIMEOUT_MS)
+      client.exec(METRICS_STREAM_COMMAND(intervalMs / 1000), (err, remote) => {
+        if (err) return fallback()
+        remote.on('error', fallback)
+        if (token.cancelled || polling) return closeChannel(remote)
+        channel = remote
+        remote.once('exit', fallback)
+        remote.once('close', fallback)
+        remote.once('end', fallback)
+        remote.stderr?.resume?.()
+        remote.on('data', (chunk: Buffer) => {
+          if (token.cancelled || polling) return
+          const result = splitMetricsFrames(buffer, chunk.toString('utf8'))
+          if (result.overflow) return fallback()
+          buffer = result.buffer
+          for (const frame of result.frames) {
+            if (token.cancelled || polling) return
+            if (!publish(frame)) return fallback()
+            if (!token.cancelled) schedule(fallback, intervalMs + SAMPLE_TIMEOUT_MS)
+          }
+        })
+      })
+    }
+
+    const deadline = Date.now() + 10000
+    const connect = (): void => {
+      if (token.cancelled) return
+      const status = sessionManager.statusOf(sessionId)
+      if (status === 'connecting' && Date.now() < deadline) {
+        schedule(connect, 250)
+        return
+      }
+      const client = sessionManager.getClient(sessionId)
+      if (!client || status !== 'connected') return fallback()
+      try {
+        stream(client)
+      } catch {
+        fallback()
+      }
+    }
+    connect()
   }
 }
 

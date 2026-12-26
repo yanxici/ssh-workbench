@@ -17,10 +17,53 @@ export const METRICS_SAMPLE_COMMAND =
   "(df -P -k / 2>/dev/null || df -k / 2>/dev/null) | tail -n 1; echo '@@@'; " +
   "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null"
 
+const FRAME_END = '===FRAME==='
+const MAX_FRAME_SIZE = 64 * 1024
+
+// 常驻循环用 shell 内置命令读取 proc，避免每一段都启动 cat/head。
+export function METRICS_STREAM_COMMAND(intervalSec: number): string {
+  const delay = Number.isFinite(intervalSec) ? Math.min(60, Math.max(1, intervalSec)) : 3
+  return `first_line() {
+  IFS= read -r line 2>/dev/null < "$1" && printf '%s\\n' "$line"
+}
+while :; do
+  first_line /proc/stat
+  echo '@@@'
+  first_line /proc/loadavg
+  echo '@@@'
+  while IFS= read -r line; do
+    case "$line" in
+      MemTotal:*|MemFree:*|MemAvailable:*|Buffers:*|Cached:*) echo "$line" ;;
+    esac
+  done 2>/dev/null < /proc/meminfo
+  echo '@@@'
+  while IFS= read -r line; do echo "$line"; done 2>/dev/null < /proc/net/dev
+  echo '@@@'
+  df -P -k / 2>/dev/null || df -k / 2>/dev/null
+  echo '@@@'
+  first_line /sys/class/thermal/thermal_zone0/temp
+  echo '@@@'
+  first_line /proc/uptime
+  echo '${FRAME_END}' || exit 0
+  sleep ${delay} || exit 1
+done`
+}
+
+export function splitMetricsFrames(buffer: string, chunk: string) {
+  const frames = (buffer + chunk).split(FRAME_END)
+  if (frames.some((part) => part.length > MAX_FRAME_SIZE)) {
+    return { frames: [], buffer: '', overflow: true }
+  }
+  const remainder = frames.pop() ?? ''
+  return { frames, buffer: remainder, overflow: false }
+}
+
 export interface ProcSnapshot {
   ts: number
   cpuTotal: number
   cpuIdle: number
+  uptime?: number
+  netSeen?: boolean
   netRx: number
   netTx: number
 }
@@ -34,6 +77,8 @@ export interface SampleMetrics {
   diskPercent?: number
   diskUsedGb?: number
   diskTotalGb?: number
+  netRxBps?: number
+  netTxBps?: number
   netRxKbps?: number
   netTxKbps?: number
   tempC?: number
@@ -73,13 +118,15 @@ export function parseSample(
    */
   let rx = 0
   let tx = 0
-  for (const line of netPart.split('\n').slice(2)) { // 跳过两行表头
+  let netSeen = false
+  for (const line of netPart.split('\n')) {
     const idx = line.indexOf(':')
     if (idx < 0) continue
     const name = line.slice(0, idx).trim()
     if (!name || name === 'lo') continue
     const f = line.slice(idx + 1).trim().split(/\s+/).map(Number)
     if (f.length >= 9 && Number.isFinite(f[0]) && Number.isFinite(f[8])) {
+      netSeen = true
       rx += f[0]
       tx += f[8]
     }
@@ -110,7 +157,8 @@ export function parseSample(
     cpuIdle = prev.cpuIdle
   }
   if (cpuSeen || prev) {
-    snapshot = { ts: now, cpuTotal, cpuIdle, netRx: rx, netTx: tx }
+    const uptime = toNum(parts[6]?.split(/\s+/)[0])
+    snapshot = { ts: now, uptime, cpuTotal, cpuIdle, netSeen, netRx: rx, netTx: tx }
   }
 
   if (snapshot && prev) {
@@ -121,9 +169,16 @@ export function parseSample(
         metrics.cpuPercent = round1(Math.min(100, Math.max(0, (1 - dIdle / dTotal) * 100)))
       }
     }
-    const dtSec = Math.max((now - prev.ts) / 1000, 0.1)
-    metrics.netRxKbps = round1(Math.max(0, rx - prev.netRx) / dtSec / 1024)
-    metrics.netTxKbps = round1(Math.max(0, tx - prev.netTx) / dtSec / 1024)
+    // SSH 可能把多帧合并交付，优先用设备单调时间，单次探测使用本地时间。
+    const dtSec = snapshot.uptime !== undefined && prev.uptime !== undefined
+      ? snapshot.uptime - prev.uptime
+      : (now - prev.ts) / 1000
+    if (netSeen && prev.netSeen !== false && dtSec > 0) {
+      metrics.netRxBps = Math.max(0, rx - prev.netRx) / dtSec
+      metrics.netTxBps = Math.max(0, tx - prev.netTx) / dtSec
+      metrics.netRxKbps = round1(metrics.netRxBps / 1024)
+      metrics.netTxKbps = round1(metrics.netTxBps / 1024)
+    }
   }
 
   /* ---------- 负载 ---------- */
@@ -188,5 +243,6 @@ export function parseSample(
     metrics.tempC = round1(milli / 1000)
   }
 
+  if (!cpuSeen && !netSeen && load1 === undefined && !memTotal) snapshot = null
   return { snapshot, metrics }
 }

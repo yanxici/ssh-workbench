@@ -1,4 +1,4 @@
-import type * as React from 'react'
+import * as React from 'react'
 import { Gauge, PauseCircle, PlayCircle, Wifi, X } from 'lucide-react'
 import type { MetricsSample } from '@shared/types'
 import { useI18n } from '@/i18n'
@@ -18,7 +18,14 @@ export function MetricsPanel(): React.JSX.Element | null {
   const monitored = useMetricsStore((s) => s.monitored)
   const order = useMetricsStore((s) => s.order)
 
-  const close = (): void => useMetricsStore.setState({ panelOpen: false })
+  const close = (): void => useMetricsStore.getState().setPanelOpen(false)
+  const syncVisibility = useMetricsStore((s) => s.syncVisibility)
+  React.useEffect(() => {
+    if (!panelOpen) return
+    document.addEventListener('visibilitychange', syncVisibility)
+    syncVisibility()
+    return () => document.removeEventListener('visibilitychange', syncVisibility)
+  }, [panelOpen, syncVisibility])
   // 面板按钮上写着「关闭 (Esc)」，这里必须真的响应 Esc
   useOverlayEscape(panelOpen, close)
   if (!panelOpen) return null
@@ -162,8 +169,8 @@ function SessionCard({ series }: { series?: SessionSeries }): React.JSX.Element 
   const mem = pick((s) => s.memPercent)
   const disk = pick((s) => s.diskPercent)
   const temp = pick((s) => s.tempC)
-  const rx = pick((s) => s.netRxKbps)
-  const tx = pick((s) => s.netTxKbps)
+  const rx = pick(rxRate)
+  const tx = pick(txRate)
 
   const title = session?.title ?? series.sessionId
   const sessionGone = !session || session.status !== 'connected'
@@ -235,11 +242,7 @@ function SessionCard({ series }: { series?: SessionSeries }): React.JSX.Element 
         />
         <MetricTile
           label={t('panel.metrics.network')}
-          value={
-            last?.netRxKbps !== undefined || last?.netTxKbps !== undefined
-              ? `↓${fmtKbps(last?.netRxKbps)} · ↑${fmtKbps(last?.netTxKbps)}`
-              : '--'
-          }
+          value={`↓${fmtBps(rxRate(last))} · ↑${fmtBps(txRate(last))}`}
           accent="accent"
           series={[
             { values: rx, token: 'accent' },
@@ -259,10 +262,19 @@ function SessionCard({ series }: { series?: SessionSeries }): React.JSX.Element 
   )
 }
 
-function fmtKbps(v?: number): string {
+function rxRate(s?: MetricsSample): number | undefined {
+  return s?.netRxBps ?? (s?.netRxKbps === undefined ? undefined : s.netRxKbps * 1024)
+}
+
+function txRate(s?: MetricsSample): number | undefined {
+  return s?.netTxBps ?? (s?.netTxKbps === undefined ? undefined : s.netTxKbps * 1024)
+}
+
+function fmtBps(v?: number): string {
   if (v === undefined) return '--'
-  if (v < 1024) return `${v.toFixed(1)} KB/s`
-  return `${(v / 1024).toFixed(2)} MB/s`
+  if (v < 1024) return `${Number(v.toFixed(2))} B/s`
+  if (v < 1024 ** 2) return `${(v / 1024).toFixed(2)} KB/s`
+  return `${(v / 1024 ** 2).toFixed(2)} MB/s`
 }
 
 /* ------------------------------------------------------------------ *

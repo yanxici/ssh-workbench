@@ -75,6 +75,8 @@ export interface IpcInvokeOpsContract {
   'profile:delete': { args: [string]; result: void }
   'metrics:start': { args: [string, number?]; result: void }
   'metrics:stop': { args: [string]; result: void }
+  'metrics:suspend': { args: [], result: void }
+  'metrics:resume': { args: [], result: void }
   'metrics:states': { args: []; result: string[] }
 
   /* 固件 / 网络 / 发现 */

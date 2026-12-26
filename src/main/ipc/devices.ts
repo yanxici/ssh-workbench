@@ -22,6 +22,8 @@ export function registerDeviceIpc(): void {
     metricsSampler.start(sessionId, intervalMs)
   )
   handle(IPC.METRICS_STOP, (sessionId: string) => metricsSampler.stop(sessionId))
+  handle(IPC.METRICS_SUSPEND, () => metricsSampler.setSuspended(true))
+  handle(IPC.METRICS_RESUME, () => metricsSampler.setSuspended(false))
   handle(IPC.METRICS_STATES, () => metricsSampler.states())
 
   /* ---------------- 固件升级助手 ---------------- */
