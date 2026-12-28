@@ -108,7 +108,7 @@ export function RecentConnections(): React.JSX.Element {
               <span className="shrink-0 rounded-sm border border-edge-soft bg-app px-1.5 text-3xs leading-4 text-ink-3">
                 {c.kind === 'serial' ? t('welcome.typeSerial') : 'SSH'}
               </span>
-              <span className="hidden w-12 shrink-0 text-right text-3xs tabular-nums text-ink-3/70 sm:inline">
+              <span className="hidden w-12 shrink-0 text-right text-3xs tabular-nums text-ink-3/70 @[440px]:inline">
                 {formatRelativeTime(c.lastUsedAt)}
               </span>
               <span className="flex shrink-0 items-center gap-0.5">

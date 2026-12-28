@@ -5,6 +5,21 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.2] - 2026-12-28
+
+<!-- release-notes:start -->
+- **修复欢迎页内容较多时顶部被裁切的问题。** 之前在欢迎页内容变多时，顶部的图标和软件版本号会被挤出可视区域，滚动条拉到最顶上也只能看到一半。现在内容较长时会从顶部自然滚到底部，滚动条样式也和全站保持一致。
+- **修复欢迎页快捷入口卡片排布不均的问题。** 之前宽屏下第五张「命令中心」卡片会单独掉到第二行，前一行还留着不自然的空隙。现在宽屏下 5 张卡片整齐排成一行，窗口变窄时会自动切换为 3 列或 2 列，不再互相挤压或留出大片空白。
+- **修复窄窗口下欢迎页底部偶现横向滚动条的问题。** 左右两栏同时展开且窗口较窄时，欢迎页底部不再多出一条横向滚动条，最近连接列表在窄窗口下也能清晰显示。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **欢迎页滚动与安全居中（顶部裁切）**：`src/renderer/src/components/layout/WelcomeQuickLaunch.tsx` 外层改为 `scroll-thin h-full overflow-x-hidden overflow-y-auto` 复用全站细滚动条，内层用 `@container flex min-h-full w-full items-center justify-center px-6 py-8` 安全居中（内容高于视口时自顶部自然延展，`scrollTop=0` 不裁切品牌头与版本徽标），内容区宽度由 `max-w-[660px]` 调整为 `max-w-[720px]`；移除 `flex items-center justify-center overflow-y-auto` 的错误组合。
+- **5 卡容器查询网格与 `<button>` 纵向 flex 子项**：快捷入口容器改为 `grid grid-cols-2 gap-2.5 @[380px]:grid-cols-3 @[600px]:grid-cols-5`（不再用视口断点 `sm:grid-cols-4` 导致第五张「命令中心」卡片孤立换行）；5 张卡片按视觉铁律补齐 `flex min-w-0 flex-col items-start`，内部标题/描述纵向 flex 子项统一 `w-full min-w-0`。
+- **窄窗横向滚动条与最近连接相对时间**：`src/renderer/src/components/layout/welcome/RecentConnections.tsx` 相对时间列由 `sm:inline` 改为容器查询 `@[440px]:inline`，按欢迎页实际可用宽度而非视口宽度决定是否显示，双栏展开窄窗口下不再撑出横向滚动条。
+- **防回归守卫**：新增 `tests/renderer/welcomeLayout.test.ts`（扫描渲染层全部 `className`，禁止同一元素同时出现 `overflow-y-auto`/`overflow-auto` 与 `items-center`/`justify-center`；锁定外层滚动 + 内层 `min-h-full` 居中、5 卡容器查询网格与 `<button>` 子项约束）并在 `scripts/verify-batch-ui.cjs` 追加 `scroll-thin` / `min-h-full` / `grid-cols-5` 正向断言与旧错误组合的反向断言。
+
 ## [2.10.1] - 2026-12-28
 
 <!-- release-notes:start -->

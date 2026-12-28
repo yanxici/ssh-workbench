@@ -18,9 +18,9 @@
 
 Portix 是一个面向嵌入式研发、现场运维与 SRE 的 Windows 桌面 SSH / 串口工作台。它把交互式终端、SFTP / ShellFS 文件树、串口刷机、内置 TFTP、端口转发和一键巡检收进同一个会话里，不依赖外部工具，也不发送遥测。
 
-Portix v2.10.1 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
+Portix v2.10.2 提供 NSIS 安装包、单文件便携版和解压即用 zip。密码与私钥口令由系统密钥加密；只有 NSIS 安装版支持应用内自动更新。
 
-当前版本：**v2.10.1** · [更新日志](./CHANGELOG.md)
+当前版本：**v2.10.2** · [更新日志](./CHANGELOG.md)
 
 > [!NOTE]
 > **品牌与仓库命名。** 自 v2.5.1 起，产品名统一为 **Portix**（窗口标题、图标与 `Portix.exe`）。为保证自动更新链路和历史数据兼容，安装包文件名、仓库标识与本地数据目录仍沿用 `ssh-workbench`。
@@ -75,15 +75,15 @@ Portix v2.10.1 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 
 ## 下载
 
-[**下载最新版 v2.10.1 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**下载最新版 v2.10.2 →**](https://github.com/yanxici/ssh-workbench/releases/latest)　·　[**Gitee 国内镜像 →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 正式发布只针对 Windows 10/11（x64）。三个包任选一个：
 
 | 方式 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装版（推荐） | `ssh-workbench-Setup-2.10.1.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
-| 便携版 | `ssh-workbench-2.10.1-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
-| 免安装 zip | `ssh-workbench-2.10.1-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
+| 安装版（推荐） | `ssh-workbench-Setup-2.10.2.exe` | 可选安装目录与桌面快捷方式；支持应用内自动更新 |
+| 便携版 | `ssh-workbench-2.10.2-portable.exe` | 单文件，不写注册表，适合 U 盘或跳板机 |
+| 免安装 zip | `ssh-workbench-2.10.2-win.zip` | 解压后运行 `Portix.exe`，适合内网共享盘分发 |
 
 国内优先使用 Gitee 同源镜像；Gitee 不可达时，可改用 GitHub 官方，或手动给完整 GitHub 下载地址加 `https://gh-proxy.com/` 前缀（第三方透传，可用性不由本项目保证）。应用内更新默认只在一跳官方源间回退：未配置代理时优先 Gitee，失败后回退 GitHub；配置了更新代理则优先 GitHub 差量更新。第三方加速站仅在用户主动选择预设或填写镜像地址时才会使用。
 
@@ -91,6 +91,12 @@ Portix v2.10.1 提供 NSIS 安装包、单文件便携版和解压即用 zip。�
 > 发布包未做 Authenticode 签名，Windows SmartScreen 会显示“未知发布者”。首次运行请选择 **更多信息 → 仍要运行**。每个产物的 SHA-512 都记录在同版本 `latest.yml` 中；需要核对时，`Get-FileHash -Algorithm SHA512` 的输出要先从十六进制转成 Base64 再比对。
 
 ## 最近更新
+
+### v2.10.2 · 2026-12-28
+
+- **修复欢迎页顶部内容被裁切**：欢迎页内容较多时，顶部的图标与软件版本号会被推出可视区域，滚动条拉到最顶端也看不全；现在长内容从顶部自然滚到底部，滚动条样式也与全站保持一致。
+- **修复欢迎页快捷卡片排布不均**：以前宽屏下第五张「命令中心」卡片会单独掉到第二行；现在 5 张卡片整齐排成一行，中窄窗口自动切换为 3 列或 2 列排布，不再挤压或留出大片空白。
+- **修复窄窗口下偶现横向滚动条**：左右两栏同时展开且窗口较窄时，欢迎页底部不再出现多余横向滚动条，最近连接列表在窄窗口下也能清晰显示。
 
 ### v2.10.1 · 2026-12-28
 

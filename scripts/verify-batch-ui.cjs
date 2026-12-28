@@ -127,6 +127,14 @@ group('A6 欢迎页与密度')
 check('src/renderer/src/components/layout/WelcomeQuickLaunch.tsx', 'parseSshCommand', 'Quick Connect 复用主进程解析')
 check('src/renderer/src/components/layout/WelcomeQuickLaunch.tsx', 'welcome.quickConnect.placeholder', 'Quick Connect 输入框')
 check('src/renderer/src/components/layout/WelcomeQuickLaunch.tsx', 'welcome.recent.openFiles', '最近连接悬停动作')
+check('src/renderer/src/components/layout/WelcomeQuickLaunch.tsx', 'scroll-thin', '欢迎页复用细滚动条')
+check('src/renderer/src/components/layout/WelcomeQuickLaunch.tsx', 'min-h-full', '欢迎页安全纵向居中')
+check('src/renderer/src/components/layout/WelcomeQuickLaunch.tsx', 'grid-cols-5', '5 张快捷卡一行排布')
+checkAbsent(
+  'src/renderer/src/components/layout/WelcomeQuickLaunch.tsx',
+  'items-center justify-center overflow-y-auto',
+  '欢迎页不得用 flex 居中直接挂滚动（会裁切顶部）'
+)
 check('src/shared/types.ts', 'uiDensity', '密度设置持久化类型')
 check('src/renderer/src/App.tsx', 'data-density', '根容器密度属性')
 check('src/renderer/src/styles/index.css', "[data-density='standard'] .conn-row-cv", '标准密度连接行')

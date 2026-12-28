@@ -18,9 +18,9 @@
 
 Portix is a Windows desktop SSH and serial workbench built for embedded engineers, field operations, and SREs. It keeps an interactive terminal, SFTP / ShellFS file tree, serial flashing, built-in TFTP, port forwarding, and one-click diagnostics in the same session, without external tools and without telemetry.
 
-Portix v2.10.1 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
+Portix v2.10.2 ships as an NSIS installer, a single-file portable exe, and a zip bundle. Credentials and key passphrases are encrypted with the OS keystore; in-app auto-update is available only in the NSIS installer.
 
-Current: **v2.10.1** · [Changelog](./CHANGELOG.md)
+Current: **v2.10.2** · [Changelog](./CHANGELOG.md)
 
 > [!NOTE]
 > **Naming.** Since v2.5.1 the product is **Portix** in the window title, icon, and `Portix.exe`. Installer filenames, repository identifiers, and the local data folder keep the `ssh-workbench` name so updates and existing data remain compatible.
@@ -75,15 +75,15 @@ Current: **v2.10.1** · [Changelog](./CHANGELOG.md)
 
 ## Download
 
-[**Download the latest v2.10.1 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
+[**Download the latest v2.10.2 →**](https://github.com/yanxici/ssh-workbench/releases/latest) · [**Gitee mirror for mainland China →**](https://gitee.com/w3554334905/ssh-workbench/releases)
 
 Production releases target Windows 10/11 x64 only. Pick one of three packages:
 
 | Option | File | Notes |
 | --- | --- | --- |
-| Installer (recommended) | `ssh-workbench-Setup-2.10.1.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
-| Portable | `ssh-workbench-2.10.1-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
-| Zip bundle | `ssh-workbench-2.10.1-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
+| Installer (recommended) | `ssh-workbench-Setup-2.10.2.exe` | Choose the install directory and desktop shortcut; supports in-app auto-update |
+| Portable | `ssh-workbench-2.10.2-portable.exe` | One exe, no registry writes, good for a USB stick or jump host |
+| Zip bundle | `ssh-workbench-2.10.2-win.zip` | Unzip and run `Portix.exe`; easy to mirror onto an internal share |
 
 Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailable, use GitHub directly or manually prefix a complete GitHub download URL with `https://gh-proxy.com/` (a third-party relay with no availability guarantee). The updater stays first-party in auto mode: it tries Gitee first without a proxy and falls back to GitHub; with an update proxy configured, GitHub differential updates come first. Third-party mirrors are used only when explicitly selected.
 
@@ -91,6 +91,12 @@ Use the Gitee mirror first when GitHub is slow or blocked. If Gitee is unavailab
 > Release builds are not Authenticode-signed, so Windows SmartScreen may report an unknown publisher. Choose **More info → Run anyway**. The SHA-512 of each artifact is recorded in `latest.yml`; `Get-FileHash -Algorithm SHA512` prints hex, so convert it to Base64 before comparing.
 
 ## Recent updates
+
+### v2.10.2 · 2026-12-28
+
+- **Fixed welcome page top content being clipped:** when the welcome page had a lot of content, the top icon and version label were pushed out of view and could not be reached even by scrolling to the top; long content now scrolls naturally from top to bottom, and the scrollbar style matches the rest of the app.
+- **Fixed uneven welcome page quick-launch cards:** the fifth Command Center card used to drop alone onto a second row on wide screens; all five cards now sit in one row on wide screens and switch to 3 or 2 columns on narrower windows without squeezing or leaving large gaps.
+- **Fixed an occasional horizontal scrollbar on the welcome page:** with both side panels open and a narrow window, the welcome page no longer shows a stray horizontal scrollbar at the bottom, and the recent connections list stays readable in narrow windows.
 
 ### v2.10.1 · 2026-12-28
 
