@@ -208,19 +208,22 @@ fn to_utf16_positions(bytes: &[u8], hits: &[(usize, usize)]) -> Vec<u32> {
     let mut cursor = 0usize;
     let mut units = 0u32;
     for (start, end) in hits {
+        let end = (*end).max(*start);
+        // start 落在多字节 UTF-8 内部时停在字符起点，避免 start 越过 end 或漏掉该字符
         while cursor < *start {
             if cursor >= bytes.len() {
                 break;
             }
             let (bytes_len, utf16) = advance(bytes, cursor);
-            if bytes_len == 0 {
+            if bytes_len == 0 || cursor + bytes_len > *start {
                 break;
             }
             cursor += bytes_len;
             units += utf16;
         }
-        out.push(units);
-        while cursor < *end {
+        let start_units = units;
+        out.push(start_units);
+        while cursor < end {
             if cursor >= bytes.len() {
                 break;
             }
@@ -231,7 +234,7 @@ fn to_utf16_positions(bytes: &[u8], hits: &[(usize, usize)]) -> Vec<u32> {
             cursor += bytes_len;
             units += utf16;
         }
-        out.push(units);
+        out.push(units.max(start_units));
     }
     out
 }
@@ -349,6 +352,15 @@ mod tests {
         let hits = search_literal(data.as_bytes(), b"aa", true, 1);
         assert_eq!(hits.positions, vec![0, 2]);
         assert!(hits.truncated);
+    }
+
+    #[test]
+    fn utf16_positions_handle_mid_multibyte_boundaries() {
+        // "中" occupies bytes 0..3 (1 UTF-16 unit), "a" is byte 3
+        let pos = to_utf16_positions("中a".as_bytes(), &[(1, 2), (3, 4)]);
+        assert_eq!(pos, vec![0, 1, 1, 2]);
+        let rev = to_utf16_positions("中a".as_bytes(), &[(2, 1)]);
+        assert!(rev[0] <= rev[1]);
     }
 }
 

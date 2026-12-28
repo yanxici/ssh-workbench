@@ -7,6 +7,7 @@ import type {
 } from '@shared/types'
 import { tNow } from '@/i18n/core'
 import { call } from '@/lib/ipc'
+import { isSshSession } from './session/selectors'
 import { useSessionStore, type SessionUi } from './sessionStore'
 import { useToastStore } from './toastStore'
 import { onSessionClosed } from '@/lib/sessionLifecycle'
@@ -54,8 +55,8 @@ interface TunnelState {
 /** 为隧道挑选运行会话：优先其关联连接的在线会话，其次当前活动会话，再次任意在线会话 */
 function pickSession(tunnel: TunnelConfig): SessionUi | null {
   const { sessions, activeId } = useSessionStore.getState()
-  // 串口会话连不了 SSH 通道，端口转发在它上面必然失败
-  const connected = sessions.filter((s) => s.status === 'connected' && s.kind !== 'serial')
+  // 串口和本地终端都连不了 SSH 通道，端口转发在它们上面必然失败
+  const connected = sessions.filter((s) => s.status === 'connected' && isSshSession(s))
   if (tunnel.connectionId) {
     const byConn = connected.find((s) => s.connectionId === tunnel.connectionId)
     if (byConn) return byConn
@@ -184,7 +185,7 @@ export const useTunnelStore = create<TunnelState>()((set, get) => ({
      */
     const alive = useSessionStore
       .getState()
-      .sessions.some((s) => s.id === sessionId && s.status === 'connected')
+      .sessions.some((s) => s.id === sessionId && s.status === 'connected' && isSshSession(s))
     if (!alive) {
       useToastStore.getState().push({ kind: 'warning', title: tNow('tunnel.discoverFailed') })
       return

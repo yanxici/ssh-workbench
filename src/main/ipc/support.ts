@@ -20,14 +20,37 @@ import { handle } from './handle'
  * 由用户主动导出一个 zip 给研发。用户看得见发了什么，研发拿得到现场。
  */
 
-/** 读 boot.log：优先 userData，退化到启动目录；不存在则跳过 */
+const MAX_BOOT_LOG_READ_BYTES = 1024 * 1024
+
+/** 读 boot.log 尾部窗口（最多 1MB，避免超大文件整份读爆内存）：优先 userData，退化到启动目录 */
 async function readBootLog(): Promise<string | undefined> {
   const candidates = [join(app.getPath('userData'), 'boot.log'), join(process.cwd(), 'boot.log')]
   for (const p of candidates) {
+    let fh: fs.FileHandle | undefined
     try {
-      return await fs.readFile(p, 'utf-8')
+      fh = await fs.open(p, 'r')
+      const st = await fh.stat()
+      if (st.size <= 0) continue
+      const len = Math.min(st.size, MAX_BOOT_LOG_READ_BYTES)
+      const offset = st.size - len
+      const buf = Buffer.allocUnsafe(len)
+      let filled = 0
+      while (filled < len) {
+        const { bytesRead } = await fh.read(buf, filled, len - filled, offset + filled)
+        if (bytesRead === 0) break
+        filled += bytesRead
+      }
+      let slice = buf.subarray(0, filled)
+      if (offset > 0) {
+        let start = 0
+        while (start < slice.length && (slice[start] & 0xc0) === 0x80) start += 1
+        slice = slice.subarray(start)
+      }
+      return slice.toString('utf-8')
     } catch {
       /* 没有就试下一个 */
+    } finally {
+      await fh?.close().catch(() => undefined)
     }
   }
   return undefined

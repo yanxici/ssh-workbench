@@ -65,6 +65,8 @@ const allStores = new Set<JsonStore<unknown>>()
 export class JsonStore<T> {
   private cache: T | null = null
   private cacheSignature: string | null = null
+  private recoveryPending = false
+  private recoveryDiskSig: string | null = null
   private writeGen = 0
   private writesInFlight = 0
   private mutateChain: Promise<void> = Promise.resolve()
@@ -123,6 +125,7 @@ export class JsonStore<T> {
     }
     if (this.cache !== null) {
       const fresh = await this.statSignature()
+      if (this.recoveryPending && fresh === this.recoveryDiskSig) return this.cache
       if (fresh !== null && fresh === this.cacheSignature) return this.cache
     }
     return this.load('read')
@@ -191,6 +194,8 @@ export class JsonStore<T> {
     }
     this.cache = parsed
     this.cacheSignature = sig
+    this.recoveryPending = false
+    this.recoveryDiskSig = null
     return parsed
   }
 
@@ -287,7 +292,10 @@ export class JsonStore<T> {
         found.backup,
         this.options.writeOptions
       )
-      this.cacheSignature = persisted ? await this.statSignature() : null
+      const sig = await this.statSignature()
+      this.recoveryPending = !persisted
+      this.recoveryDiskSig = persisted ? null : sig
+      this.cacheSignature = persisted ? sig : null
     } finally {
       this.writesInFlight -= 1
     }
@@ -307,15 +315,17 @@ export class JsonStore<T> {
     if (this.pendingDebounced !== null) return
     this.cache = null
     this.cacheSignature = null
+    this.recoveryPending = false
+    this.recoveryDiskSig = null
   }
 
-  /** 读-改-写并立即落盘：取消任何较旧的待防抖快照，防止旧快照反向覆盖新值 */
+  /** 读-改-写并立即落盘：取消任何较旧的待防抖快照，失败时回滚到真实磁盘基线 */
   async update(fn: (current: T) => T): Promise<T> {
     return this.enqueue(async () => {
       const current = await this.readForMutate()
       const next = fn(current)
-      this.clearPendingDebounced()
-      await this.commit(next)
+      const baseline = this.takePendingBaseline()
+      await this.commit(next, baseline)
       return next
     })
   }
@@ -323,8 +333,8 @@ export class JsonStore<T> {
   /** 无条件覆盖写入并立即落盘 */
   async write(value: T): Promise<void> {
     await this.enqueue(async () => {
-      this.clearPendingDebounced()
-      await this.commit(value)
+      const baseline = this.takePendingBaseline()
+      await this.commit(value, baseline)
     })
   }
 
@@ -424,9 +434,18 @@ export class JsonStore<T> {
     }
   }
 
-  private async commit(next: T): Promise<void> {
-    const prevCache = this.cache
-    const prevSignature = this.cacheSignature
+  private takePendingBaseline(): { prevCache: T | null; prevSignature: string | null } | undefined {
+    const pending = this.pendingDebounced
+    this.clearPendingDebounced()
+    return pending ? { prevCache: pending.prevCache, prevSignature: pending.prevSignature } : undefined
+  }
+
+  private async commit(
+    next: T,
+    baseline?: { prevCache: T | null; prevSignature: string | null }
+  ): Promise<void> {
+    const prevCache = baseline ? baseline.prevCache : this.cache
+    const prevSignature = baseline ? baseline.prevSignature : this.cacheSignature
     this.writeGen += 1
     const gen = this.writeGen
     this.cache = next
@@ -447,5 +466,7 @@ export class JsonStore<T> {
   private async writeOnce(value: T): Promise<void> {
     await atomicWriteJson(this.file, value, this.options.writeOptions)
     this.cacheSignature = await this.statSignature()
+    this.recoveryPending = false
+    this.recoveryDiskSig = null
   }
 }

@@ -43,11 +43,29 @@ export function startDynamic(
       handleSocks5(socket, {
         open: (host, port) =>
           new Promise<Duplex>((resolve, reject) => {
-            client.forwardOut('127.0.0.1', 0, host, port, (err, channel) =>
-              err ? reject(err) : resolve(channel)
-            )
+            if (runtime.stale) return reject(new Error('隧道已停止'))
+            client.forwardOut('127.0.0.1', 0, host, port, (err, channel) => {
+              if (err) return reject(err)
+              if (runtime.stale) {
+                try {
+                  channel.destroy()
+                } catch {
+                  /* ignore */
+                }
+                return reject(new Error('隧道已停止'))
+              }
+              resolve(channel)
+            })
           }),
         onOpen: (channel) => {
+          if (runtime.stale) {
+            try {
+              channel.destroy()
+            } catch {
+              /* ignore */
+            }
+            return
+          }
           runtime.connectionCount += 1
           runtime.channels.add(channel)
           channel.on('close', () => runtime.channels.delete(channel))

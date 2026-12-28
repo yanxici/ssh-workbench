@@ -66,6 +66,7 @@ const externalDeps: ZmodemExternalDeps = {
  */
 class ZmodemManager {
   private readonly sessions = new Map<string, Session>()
+  private readonly finishedStates = new Map<string, { state: ZmodemStateEvent; timer: NodeJS.Timeout }>()
   private readonly claimed = new Set<string>()
   private readonly flushTimers = new Map<string, NodeJS.Timeout>()
   /**
@@ -103,6 +104,13 @@ class ZmodemManager {
       }
     }
     let session = this.sessions.get(sessionId)
+    if (session?.done) {
+      // 保留 1.5s 终态快照供 UI 查询，但立刻摘除已结束会话，避免吞掉提示符或阻挡下次 ZMODEM 握手
+      this.archiveFinished(session)
+      if (session.idleTimer) clearTimeout(session.idleTimer)
+      this.sessions.delete(sessionId)
+      session = undefined
+    }
     if (!session) {
       clearFlushTimer(this.flushTimers, sessionId)
       const tail = this.sniffTails.get(sessionId)
@@ -210,12 +218,32 @@ class ZmodemManager {
   }
 
   state(sessionId: string): ZmodemStateEvent | null {
-    return this.sessions.get(sessionId)?.lastState ?? null
+    return this.sessions.get(sessionId)?.lastState ?? this.finishedStates.get(sessionId)?.state ?? null
+  }
+
+  private archiveFinished(session: Session): void {
+    const prev = this.finishedStates.get(session.id)
+    if (prev) clearTimeout(prev.timer)
+    if (!session.lastState) {
+      this.finishedStates.delete(session.id)
+      return
+    }
+    const timer = setTimeout(() => {
+      const cur = this.finishedStates.get(session.id)
+      if (cur?.timer === timer) this.finishedStates.delete(session.id)
+    }, 1500)
+    timer.unref?.()
+    this.finishedStates.set(session.id, { state: session.lastState, timer })
   }
 
   drop(sessionId: string): void {
     this.sniffTails.delete(sessionId)
     clearFlushTimer(this.flushTimers, sessionId)
+    const fin = this.finishedStates.get(sessionId)
+    if (fin) {
+      clearTimeout(fin.timer)
+      this.finishedStates.delete(sessionId)
+    }
     const session = this.sessions.get(sessionId)
     if (!session) return
     cleanupSession(session, this.claimed, externalDeps)

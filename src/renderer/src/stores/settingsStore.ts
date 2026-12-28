@@ -189,24 +189,28 @@ export const useSettingsStore = create<SettingsState>()((set) => ({
 
   update: async (patch) => {
     const seq = patch.language !== undefined ? ++langSwitchSeq : langSwitchSeq
-    const raw = await window.api.settings.set(patch)
-    const next = raw.ok ? raw.data : null
-    if (next) {
-      const langChanged = patch.language !== undefined
-      if (langChanged || !isLangLoaded(next.language ?? 'zh-CN')) {
-        const fresh = await commitLanguage(next.language, seq)
-        if (!fresh) return
-      } else if (seq === langSwitchSeq) {
-        setActiveLang(next.language ?? 'zh-CN')
-      }
-      set({ settings: next })
-      applyTheme(next.theme, next.colorTheme)
-      applyMotion(next.experimental?.motion)
-      applyGlass(
-        next.experimental?.glass,
-        next.experimental?.glassTerminalFrame,
-        next.experimental?.softwareRender
-      )
+    const next = await call(window.api.settings.set(patch))
+    if (!next) return
+    const langChanged = patch.language !== undefined
+    if (langChanged || !isLangLoaded(next.language ?? 'zh-CN')) {
+      const fresh = await commitLanguage(next.language, seq)
+      if (!fresh) return
+    } else if (seq === langSwitchSeq) {
+      setActiveLang(next.language ?? 'zh-CN')
+    }
+    set({ settings: next })
+    applyTheme(next.theme, next.colorTheme)
+    applyMotion(next.experimental?.motion)
+    applyGlass(
+      next.experimental?.glass,
+      next.experimental?.glassTerminalFrame,
+      next.experimental?.softwareRender
+    )
+    const needsRepaint =
+      patch.outputHighlight !== undefined ||
+      patch.theme !== undefined ||
+      patch.colorTheme !== undefined
+    if (needsRepaint) {
       applyHighlightPrefs(next.outputHighlight)
       repaintAllTerminals()
     }

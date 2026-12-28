@@ -19,6 +19,8 @@ import {
   touchCommand
 } from '../store/repository'
 
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024
+
 /** 常用命令 + 命令历史（含导入导出） */
 export function registerCommandIpc(): void {
   handle(IPC.CMD_LIST, () => listCommands())
@@ -41,6 +43,10 @@ export function registerCommandIpc(): void {
       return { canceled: true, imported: 0, skipped: 0 }
     }
     rememberDialogPick('file', res.filePaths[0], false)
+    const st = await fs.stat(res.filePaths[0])
+    if (st.size > MAX_IMPORT_BYTES) {
+      throw new Error('导入文件超过 5 MB 上限，请拆分后再导入')
+    }
     // 去掉 UTF-8 BOM：PowerShell 导出的 JSON 常带 BOM，直接 JSON.parse 会报错
     const raw = (await fs.readFile(res.filePaths[0], 'utf-8')).replace(/^\uFEFF/, '')
     const parsed = JSON.parse(raw) as unknown

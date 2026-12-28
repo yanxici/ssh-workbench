@@ -278,7 +278,7 @@ export const useExecutionStore = create<ExecutionState>()((set, get) => {
         pushMissingRefsToast(resolved.missingRefs)
         return
       }
-      if (resolved.cycleDetected || resolved.depthExceeded) {
+      if (resolved.cycleDetected || resolved.depthExceeded || resolved.limitExceeded) {
         useToastStore.getState().push({
           kind: 'warning',
           title: tNow('cmd.macro.cycleWarn')

@@ -105,6 +105,10 @@ pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Result<Vec<u8>, String> 
     for entry in entries {
         let name = entry_name(&entry.name);
         let name_bytes = name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len())
+            .map_err(|_| format!("文件名字节长度 {} 超过 ZIP 上限 {}", name_bytes.len(), u16::MAX))?;
+        let orig_len = u32::try_from(entry.data.len())
+            .map_err(|_| format!("文件 {} 大小超过 ZIP 4GB 上限", name))?;
         let mut hasher = Hasher::new();
         hasher.update(&entry.data);
         let crc = hasher.finalize();
@@ -116,8 +120,10 @@ pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Result<Vec<u8>, String> 
         let compressed = encoder
             .finish()
             .map_err(|e| format!("压缩 {} 收尾失败：{e}", name))?;
-
-        let local_start = out.len();
+        let comp_len = u32::try_from(compressed.len())
+            .map_err(|_| format!("文件 {} 压缩后大小超过 ZIP 4GB 上限", name))?;
+        let local_start = u32::try_from(out.len())
+            .map_err(|_| "归档体积超过 ZIP 4GB 上限".to_string())?;
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes());
         out.extend_from_slice(&0x0800u16.to_le_bytes());
@@ -125,9 +131,9 @@ pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Result<Vec<u8>, String> 
         out.extend_from_slice(&time.to_le_bytes());
         out.extend_from_slice(&date.to_le_bytes());
         out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(entry.data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&orig_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(name_bytes);
         out.extend_from_slice(&compressed);
@@ -140,27 +146,32 @@ pub fn create_zip(entries: &[ZipEntry], now_ms: f64) -> Result<Vec<u8>, String> 
         central.extend_from_slice(&time.to_le_bytes());
         central.extend_from_slice(&date.to_le_bytes());
         central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(entry.data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&comp_len.to_le_bytes());
+        central.extend_from_slice(&orig_len.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&(0o644u32 << 16).to_le_bytes());
-        central.extend_from_slice(&(local_start as u32).to_le_bytes());
+        central.extend_from_slice(&local_start.to_le_bytes());
         central.extend_from_slice(name_bytes);
 
     }
 
-    let central_start = out.len() as u32;
+    let central_start =
+        u32::try_from(out.len()).map_err(|_| "归档体积超过 ZIP 4GB 上限".to_string())?;
+    let central_len =
+        u32::try_from(central.len()).map_err(|_| "中央目录超过 ZIP 4GB 上限".to_string())?;
+    let entry_count =
+        u16::try_from(entries.len()).map_err(|_| "归档条目数超过 ZIP u16 上限".to_string())?;
     out.extend_from_slice(&central);
     out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&entry_count.to_le_bytes());
+    out.extend_from_slice(&entry_count.to_le_bytes());
+    out.extend_from_slice(&central_len.to_le_bytes());
     out.extend_from_slice(&central_start.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     Ok(out)
@@ -193,6 +204,15 @@ mod tests {
                 data: Vec::new(),
             })
             .collect();
+        assert!(create_zip(&entries, 0.0).is_err());
+    }
+
+    #[test]
+    fn overly_long_entry_name_is_rejected() {
+        let entries = vec![ZipEntry {
+            name: "a".repeat(u16::MAX as usize + 1),
+            data: Vec::new(),
+        }];
         assert!(create_zip(&entries, 0.0).is_err());
     }
 }

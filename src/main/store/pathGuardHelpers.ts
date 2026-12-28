@@ -113,22 +113,59 @@ export function uncHasShare(raw: string): boolean {
  * 只折算「服务器是本机 + 共享名是 X$ 形态」的两种常见写法，其余 UNC 保持原样：
  * 真实局域网共享的远端路径没法在本地判定，也不该被本机黑名单误伤。
  */
+function isIpv4Loopback(host: string): boolean {
+  const m = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!m) return false
+  return m.slice(1).every((part) => Number(part) >= 0 && Number(part) <= 255)
+}
+
+function isIpv6Loopback(raw: string): boolean {
+  const stripped = raw.replace(/\.ipv6-literal\.net$/i, '').replace(/s[0-9a-z._-]+$/i, '')
+  const candidate = stripped.replace(/-/g, ':').replace(/^\[|\]$/g, '')
+  if (!candidate.includes(':')) return false
+  const halves = candidate.split('::')
+  if (halves.length > 2) return false
+  const parseGroup = (s: string): number[] | null => {
+    if (!s) return []
+    const parts = s.split(':')
+    const out: number[] = []
+    for (const part of parts) {
+      if (!/^[0-9a-f]{1,4}$/i.test(part)) return null
+      out.push(Number.parseInt(part, 16))
+    }
+    return out
+  }
+  const left = parseGroup(halves[0])
+  const right = halves.length === 2 ? parseGroup(halves[1]) : []
+  if (!left || !right) return false
+  const missing = 8 - left.length - right.length
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return false
+  const groups = [...left, ...new Array<number>(Math.max(0, missing)).fill(0), ...right]
+  return groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1
+}
+
+function isLocalLoopbackHost(server: string, localHost: string): boolean {
+  const norm = server.toLowerCase().replace(/\.+$/, '')
+  if (!norm) return false
+  if (norm === 'localhost' || (localHost !== '' && norm === localHost)) return true
+  if (isIpv4Loopback(norm)) return true
+  return norm.endsWith('.ipv6-literal.net') || norm.includes(':') ? isIpv6Loopback(norm) : false
+}
+
 export function localizeLocalShare(abs: string): string {
   if (process.platform !== 'win32') return abs
   if (!isUnc(abs)) return abs
   const segs = abs.split(/[\\/]+/).filter((s) => s !== '')
   if (segs.length < 2) return abs
-  const server = segs[0].toLowerCase()
+  const server = segs[0]
   const share = segs[1].toLowerCase()
   let host = ''
   try {
     host = hostname().toLowerCase()
   } catch {
-    /* 取不到主机名时只认 localhost/127.0.0.1 */
+    /* 取不到主机名时只认回环地址 */
   }
-  if (server !== 'localhost' && server !== '127.0.0.1' && server !== '::1' && (host === '' || server !== host)) {
-    return abs
-  }
+  if (!isLocalLoopbackHost(server, host)) return abs
   if (!/^[a-z]\$$/.test(share)) return abs
   const drive = share[0].toUpperCase() + ':\\'
   return drive + segs.slice(2).join('\\')
@@ -209,7 +246,7 @@ export function stripExtendedPrefix(raw: string, action: string): string {
   return stripped
 }
 
-/** 应用凭据文件（safeStorage 密文）：任何「来源路径」都不该允许读取它 */
+/** 应用凭据文件（safeStorage 密文及衍生恢复/损坏/临时副本）：任何「来源路径」都不该允许读取 */
 export function isAppCredentialFile(abs: string): boolean {
   let root: string
   try {
@@ -219,23 +256,24 @@ export function isAppCredentialFile(abs: string): boolean {
     return false
   }
   /*
-   * 两侧都要归一化再比：候选路径可以写成 `secrets.json.` / `secrets.json `
-   * （Win32 API 会静默丢掉尾随点与空格），也可以是指向它的符号链接/联接点。
-   * 只比字面串时，这两种写法都能把密文当普通文件读走。
+   * 两侧都要归一化再比：除了 secrets.json 本身，同目录下的
+   * secrets.json.portix-recover / secrets.json.corrupt-* / secrets.json.<pid>.<uuid>.tmp
+   * 同样保存完整密文；尾随点空格、UNC 本机管理共享与软链/联接点都必须统一拦截。
    */
-  const secrets = stripTrailingDotsAndSpaces(resolve(root, 'data', 'secrets.json'))
-  const secretsReal = realPathOf(secrets)
-  /*
-   * 候选路径也走本机共享折算：`\\localhost\c$\...\data\secrets.json` 与
-   * `C:\...\data\secrets.json` 是同一个文件，而 realpath 对 UNC 会原样返回
-   * UNC 形态（实测），不折算的话字面比较与真实路径比较双双落空 —— 一份
-   * safeStorage 密文就能被当成普通「上传来源」读走。
-   */
+  const dataPath = localizeLocalShare(stripTrailingDotsAndSpaces(resolve(root, 'data')))
+  const dataPathLow = dataPath.toLowerCase()
+  const dataReal = realPathOf(dataPath)
+  const dataRealLow =
+    dataReal === null ? null : localizeLocalShare(stripTrailingDotsAndSpaces(dataReal)).toLowerCase()
+  const isCredPath = (target: string): boolean => {
+    const norm = localizeLocalShare(stripTrailingDotsAndSpaces(resolve(target)))
+    const name = basename(norm).toLowerCase()
+    if (name !== 'secrets.json' && !name.startsWith('secrets.json.')) return false
+    const dir = dirname(norm).toLowerCase()
+    return dir === dataPathLow || (dataRealLow !== null && dir === dataRealLow)
+  }
+  if (isCredPath(abs)) return true
   const candidate = localizeLocalShare(stripTrailingDotsAndSpaces(resolve(abs)))
-  if (candidate.toLowerCase() === secrets.toLowerCase()) return true
   const real = realPathOf(candidate)
-  if (!real) return false
-  const lowReal = localizeLocalShare(stripTrailingDotsAndSpaces(real)).toLowerCase()
-  const lowSecretsReal = secretsReal === null ? null : localizeLocalShare(secretsReal).toLowerCase()
-  return lowReal === secrets.toLowerCase() || (lowSecretsReal !== null && lowReal === lowSecretsReal)
+  return real !== null && isCredPath(real)
 }

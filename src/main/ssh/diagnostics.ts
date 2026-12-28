@@ -133,7 +133,7 @@ class DiagnosticsRunner {
           runId,
           sectionId: section.id,
           status: 'running',
-          index: finishedCount + 1,
+          index: i + 1,
           total
         })
 

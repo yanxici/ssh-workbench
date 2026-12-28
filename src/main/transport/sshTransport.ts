@@ -142,6 +142,7 @@ export class SshTransport implements Transport {
     // stderr 与 stdout 混在同一条终端里：运维场景下用户要看到报错，
     // 分开显示反而割裂（也是 V1.x 一直的行为）
     shell.stderr.on('data', (chunk: Buffer) => this.emit(chunk))
+    shell.on('error', (err: Error) => this.handleClosed(err))
     shell.on('close', () => this.handleClosed())
   }
 
@@ -181,13 +182,14 @@ export class SshTransport implements Transport {
     this.shell = undefined
   }
 
-  /** 底层连接被外部关掉（重连、进程退出）：走正常断开路径 */
-  private handleClosed(): void {
+  /** 底层连接被外部关掉（重连、进程退出）：先刷残余 UTF-8 字节再走断开路径 */
+  private handleClosed(error?: Error): void {
     if (this.closing) return
     this.closing = true
     this.pendingSize = undefined
+    this.flushDecoder()
     this.shell = undefined
-    this.events.onClose()
+    this.events.onClose(error)
   }
 
   private emit(chunk: Buffer): void {

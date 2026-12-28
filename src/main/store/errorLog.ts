@@ -106,9 +106,9 @@ export async function recordError(input: RecordErrorInput): Promise<ErrorEntry |
       return [entry, ...list].slice(0, MAX_ENTRIES)
     })
 
-    // 同步落盘一份脱敏纯文本行至有界滚动运行日志（512 KB），失败显式打 stderr 不静默吞错
+    // 同步落盘一份脱敏纯文本行至有界滚动运行日志（512 KB），等待落盘避免测试/退出竞态
     const runtimeLine = detail ? `${title} — ${detail}` : title
-    void recordRuntimeLog(level, input.source, runtimeLine, now).catch((err) => {
+    await recordRuntimeLog(level, input.source, runtimeLine, now).catch((err) => {
       console.error('[runtime-log] append failed:', err instanceof Error ? err.message : String(err))
     })
 
@@ -130,14 +130,16 @@ export async function recordError(input: RecordErrorInput): Promise<ErrorEntry |
  */
 onStoreCorrupt(({ file, backup }) => {
   // 只报文件名，不把完整路径写进用户会复制外发的日志里
-  const name = file.slice(Math.max(file.lastIndexOf('\\'), file.lastIndexOf('/')) + 1)
+  const baseOf = (p: string): string => p.slice(Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')) + 1)
+  const name = baseOf(file)
+  const backupName = baseOf(backup)
   void recordError({
     level: 'warn',
     source: 'store:corrupt',
     title: `数据文件损坏，已隔离为备份：${name}`,
     detail:
       `原文件解析失败（不是本应用写入的合法 JSON）。` +
-      `已改名为 ${backup}，本次以空数据启动。` +
+      `已改名为 ${backupName}，本次以空数据启动。` +
       `如需人工恢复，可检查该备份文件；删除它就是放弃这份数据。`
   })
 })

@@ -12,11 +12,11 @@ const SECRET_KEY =
   'password|passwd|pwd|passphrase|proxyPassword|proxy_passwd|proxy_password|secret|token|apikey|api_key'
 
 const QUOTED_VALUE_RE = new RegExp(
-  `((?:${SECRET_KEY})\\s*[=:]\\s*)(['"])(?:\\\\[\\s\\S]|(?!\\2)[^\\\\])*\\2`,
+  `((?:${SECRET_KEY})\\s*[=:]\\s*)(['"\x60])(?:\\\\[\\s\\S]|(?!\\2)[^\\\\])*\\2`,
   'gi'
 )
 const UNTERMINATED_QUOTED_VALUE_RE = new RegExp(
-  `((?:${SECRET_KEY})\\s*[=:]\\s*)(['"])(?:\\\\.|(?!\\2)[^\\\\\\r\\n])*(?=\\r?\\n|$)`,
+  `((?:${SECRET_KEY})\\s*[=:]\\s*)(['"\x60])(?:\\\\.|(?!\\2)[^\\\\\\r\\n])*(?=\\r?\\n|$)`,
   'gi'
 )
 const PLAIN_VALUE_RE = new RegExp(`((?:${SECRET_KEY})\\s*[=:]\\s*)(?!['"\x60])([^\\s,;\\]}]+)`, 'gi')

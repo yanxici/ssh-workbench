@@ -97,6 +97,7 @@ export async function setSecretsBulk(entries: Array<[string, PlainSecret]>): Pro
     return
   }
 
+  for (const [id] of cleaned) memoryFallback.delete(id)
   await store.update((all) => {
     const next = { ...all }
     for (const [id, s] of cleaned) {
@@ -194,6 +195,7 @@ export async function setSecret(connectionId: string, secret: PlainSecret): Prom
     return
   }
 
+  memoryFallback.delete(connectionId)
   await store.update((all) => {
     const next = { ...all }
     const entry: StoredSecret = {}

@@ -159,10 +159,12 @@ class NetScanner {
     try {
       task.start(hosts, ports, timeoutMs, CONCURRENCY)
       let lastEmit = 0
+      let lastScanned = 0
       let result: DiscoverHost[] = []
       for (;;) {
         if (token.cancelled) task.cancel()
         const progress = task.progress()
+        lastScanned = progress.scanned
         result = progress.found.map((host) => ({
           ip: host.ip,
           openPorts: host.openPorts,
@@ -195,7 +197,13 @@ class NetScanner {
           })
         )
       }
-      this.onProgress?.({ runId, scanned: hosts.length, total: hosts.length, found: result, done: true })
+      this.onProgress?.({
+        runId,
+        scanned: token.cancelled ? lastScanned : hosts.length,
+        total: hosts.length,
+        found: result,
+        done: true
+      })
       return result
     } finally {
       this.runs.delete(runId)

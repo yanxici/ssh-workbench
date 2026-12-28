@@ -35,9 +35,14 @@ export async function commitShellFile(
   await guarded(() =>
     withFileBackup(
       backup,
-      () => run(upload ? `mv -f -- ${path} ${quoted}` : `cp -f -- ${path} ${quoted}`),
+      // 先 cp 再原子 mv 覆盖，避免上传替换期间出现目标文件短暂消失的窗口；
+      // 同一目录下 rename 失败时原件仍在，仅在缺失时才执行 mv 恢复，避免 rename 被拒时残留临时备份。
+      () => run(`cp -f -- ${path} ${quoted}`),
       write,
-      () => run(upload ? `mv -f -- ${quoted} ${path}` : `cat ${quoted} > ${path}`),
+      () =>
+        upload
+          ? run(`[ -e ${path} ] || mv -f -- ${quoted} ${path}`)
+          : run(`cat ${quoted} > ${path}`),
       () => (keepBackup ? Promise.resolve() : cleanupQuiet(client, `rm -f -- ${quoted}`))
     )
   )

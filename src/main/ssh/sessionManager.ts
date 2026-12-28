@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Client } from 'ssh2'
 import type { AppSettings, ConnKind, ConnPhase, ConnStatus, Connection, LocalShellInfo, OpenLocalSessionInput, ReconnectEvent, SerialConfig, SerialPortInfo, SessionInfo } from '@shared/types'
-import { beginConnect, beginReconnect, cancelSession, createSessionLifecycleState, markClosed, markReady, normalizeTerminalSize, requestResize, type SessionLifecycleState } from '@shared/stateMachines/sessionLifecycleMachine'
+import { beginConnect, cancelSession, createSessionLifecycleState, markReady, normalizeTerminalSize, requestResize, type SessionLifecycleState } from '@shared/stateMachines/sessionLifecycleMachine'
 import type { Transport, TransportEvents } from '../transport/types'
 import { SerialTransport } from '../transport/serialTransport'
 import { LocalPtyTransport } from '../transport/localPtyTransport'
@@ -17,8 +17,9 @@ import { READY_TIMEOUT_MS, createSessionRecord, toSessionInfo, type ConnectOpsCo
 import { openLocalSession } from './session/localOps'
 import { trackLocalCwd } from './session/localCwd'
 import { cleanupRecord, openShell, openSsh, settleReadyWaiters, waitUntilReady } from './session/connectOps'
-import { ensureTrzsz, feed, flush } from './session/outputStream'
-import { cancelReconnect, resumeSerialSessions, scheduleReconnect, waitForDevice } from './session/reconnectOps'
+import { ensureTrzsz, feed, noteTrzszInput } from './session/outputStream'
+import { cancelReconnect, resumeSerialSessions } from './session/reconnectOps'
+import { teardownSession } from './session/teardownOps'
 import { openSerial, sendSerialBreak, setSerialBaudRate } from './session/serialOps'
 import { ensureProbeTicker, probeTick, stopProbeTicker } from './session/probeTicker'
 
@@ -72,7 +73,7 @@ class SessionManager {
     getOnReconnect: () => this.onReconnect,
     getOnReconnectGaveUp: () => this.onReconnectGaveUp,
     open: (sessionId, connectionId, cols, rows, serialOverride) =>
-      this.open(sessionId, connectionId, cols, rows, serialOverride),
+      this.open(sessionId, connectionId, cols, rows, serialOverride, true),
     statusOf: (sessionId) => this.statusOf(sessionId),
     write: (sessionId, data) => this.write(sessionId, data)
   }
@@ -92,6 +93,7 @@ class SessionManager {
   private readonly localCtx: LocalOpsContext = {
     sessions: this.sessions,
     pendingSizes: this.pendingSizes,
+    consumeCancelled: (sessionId) => this.cancelled.delete(sessionId),
     newRecord: (init) => createSessionRecord(init),
     listShells: () => (this.localShellLister ? this.localShellLister() : listLocalShells()),
     makeLocalTransport: (shell, cwd, events) =>
@@ -172,9 +174,11 @@ class SessionManager {
     connectionId: string,
     cols: number,
     rows: number,
-    serialOverride?: SerialConfig
+    serialOverride?: SerialConfig,
+    fromReconnect = false
   ): Promise<void> {
     if (this.sessions.has(sessionId) || this.opening.has(sessionId)) return
+    if (!fromReconnect && this.isReconnecting(sessionId)) this.cancelReconnect(sessionId)
 
     this.opening.add(sessionId)
     const prevSm = this.lifecycles.get(sessionId)
@@ -261,12 +265,17 @@ class SessionManager {
     this.emitStatus(record, 'error', message)
     this.cleanup(record)
     if (this.sessions.get(record.id) === record) this.sessions.delete(record.id)
+    if (!this.isReconnecting(record.id)) {
+      this.lifecycles.delete(record.id)
+      this.reconnectEpoch.delete(record.id)
+    }
   }
 
   write(sessionId: string, data: string): void {
     const rec = this.sessions.get(sessionId)
     if (!rec || rec.status !== 'connected') return
     if (rec.kind === 'ssh' && zmodemManager.interceptInput(sessionId, data)) return
+    noteTrzszInput(rec, data)
     const trzsz = trzszManager.get(sessionId)
     if (trzsz) trzsz.processInput(data)
     else rec.transport?.write(data)
@@ -361,32 +370,26 @@ class SessionManager {
     error?: string,
     silent = false
   ): void {
-    if (record.closed) return
-    record.closed = true
-    flush(this.outputCtx, record)
-    trzszManager.drop(record.id)
-    recorder.stop(record.id)
-    this.cleanup(record)
-    if (this.sessions.get(record.id) === record) this.sessions.delete(record.id)
-    settleReadyWaiters(this.readyWaiters, record.id, status, error)
-    const willReconnect =
-      !record.closedByUser &&
-      record.kind === 'ssh' &&
-      (status === 'disconnected' || status === 'error') &&
-      this.autoReconnectEnabled
-    if (willReconnect) this.pendingReconnect.add(record.id)
-    const curSm = this.lifecycles.get(record.id)
-    if (curSm) this.lifecycles.set(record.id, (willReconnect ? beginReconnect(curSm) : markClosed(curSm)).state)
-    this.onClosed?.(record.id, { byUser: record.closedByUser, willReconnect })
-    if (!silent) this.emitStatus(record, status, error)
-
-    if (!record.closedByUser && (status === 'disconnected' || status === 'error')) {
-      if (record.kind === 'serial') {
-        waitForDevice(this.reconnectCtx, record)
-      } else if (record.kind === 'ssh') {
-        void scheduleReconnect(this.reconnectCtx, record)
-      }
-    }
+    teardownSession(
+      {
+        sessions: this.sessions,
+        readyWaiters: this.readyWaiters,
+        lifecycles: this.lifecycles,
+        pendingReconnect: this.pendingReconnect,
+        reconnectState: this.reconnectState,
+        reconnectEpoch: this.reconnectEpoch,
+        outputCtx: this.outputCtx,
+        reconnectCtx: this.reconnectCtx,
+        autoReconnectEnabled: () => this.autoReconnectEnabled,
+        cleanup: (r) => this.cleanup(r),
+        onClosed: (id, reason) => this.onClosed?.(id, reason),
+        emitStatus: (r, s, e) => this.emitStatus(r, s, e)
+      },
+      record,
+      status,
+      error,
+      silent
+    )
   }
 
   resumeSerialSessions(): Promise<void> {

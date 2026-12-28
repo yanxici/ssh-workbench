@@ -303,7 +303,10 @@ export class TrzszSession {
     }
     const bar = text.indexOf('[')
     if (bar > 0) {
-      const name = text.slice(0, bar).trim()
+      const name = text
+        .slice(0, bar)
+        .trim()
+        .replace(/^\(\d+\/\d+\)\s*/, '')
       if (name) this.current.file = name
     }
     this.current.percent = percent
@@ -351,6 +354,7 @@ export class TrzszSession {
       this.idleTimer = null
       if (!this.transferring) this.onIdle()
     }, 30_000)
+    this.idleTimer.unref?.()
   }
 }
 

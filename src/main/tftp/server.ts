@@ -324,6 +324,11 @@ export class TftpServer {
       socket.bind(0)
     })
     if (!bound) {
+      try {
+        socket.close()
+      } catch {
+        // 已关
+      }
       void handle.close().catch(() => {})
       return
     }

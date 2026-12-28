@@ -15,6 +15,8 @@ export const MACRO_DEFAULT_STEP_MS = 120
 export const MACRO_MAX_WAIT_MS = 30_000
 /** `@命令引用` 展开最大嵌套深度（防递归爆炸） */
 export const MACRO_MAX_DEPTH = 8
+/** 单次宏展开动作总数上限（防无环扇出 DAG 指数级膨胀） */
+export const MACRO_MAX_ACTIONS = 500
 
 export type MacroAction =
   | { type: 'send'; text: string }
@@ -34,6 +36,7 @@ export interface MacroResolution {
   actions: MacroAction[]
   cycleDetected: boolean
   depthExceeded: boolean
+  limitExceeded?: boolean
   referencedDanger: boolean
   missingRefs: string[]
 }
@@ -285,9 +288,20 @@ export function resolveMacroActions(
   const stack: string[] = []
   let cycleDetected = false
   let depthExceeded = false
+  let limitExceeded = false
   let referencedDanger = false
 
+  const pushAction = (action: MacroAction): boolean => {
+    if (actions.length >= MACRO_MAX_ACTIONS) {
+      limitExceeded = true
+      return false
+    }
+    actions.push(action)
+    return true
+  }
+
   const expand = (cur: MacroEntryLike, depth: number): void => {
+    if (limitExceeded) return
     if (depth > MACRO_MAX_DEPTH) {
       depthExceeded = true
       return
@@ -302,12 +316,13 @@ export function resolveMacroActions(
     const steps = nonEmptySteps(cur.steps)
     if (steps.length === 0) {
       const rendered = renderCommandTemplate(cur.command, values, variables).trim()
-      if (rendered) actions.push({ type: 'send', text: rendered })
+      if (rendered) pushAction({ type: 'send', text: rendered })
     } else {
       for (const s of steps) {
+        if (limitExceeded) break
         if (s.startsWith('@@')) {
           const rendered = renderCommandTemplate(s.slice(2), values, variables).trim()
-          if (rendered) actions.push({ type: 'send', text: rendered })
+          if (rendered && !pushAction({ type: 'send', text: rendered })) break
           continue
         }
         if (s.startsWith('@')) {
@@ -319,7 +334,7 @@ export function resolveMacroActions(
           }
           const waitMs = parseWaitMs(s)
           if (waitMs !== null) {
-            actions.push({ type: 'wait', ms: waitMs })
+            if (!pushAction({ type: 'wait', ms: waitMs })) break
             continue
           }
           const missingLabel = refRaw || s
@@ -328,11 +343,11 @@ export function resolveMacroActions(
         }
         const waitMs = parseWaitMs(s)
         if (waitMs !== null) {
-          actions.push({ type: 'wait', ms: waitMs })
+          if (!pushAction({ type: 'wait', ms: waitMs })) break
           continue
         }
         const rendered = renderCommandTemplate(s, values, variables).trim()
-        if (rendered) actions.push({ type: 'send', text: rendered })
+        if (rendered && !pushAction({ type: 'send', text: rendered })) break
       }
     }
 
@@ -340,7 +355,7 @@ export function resolveMacroActions(
   }
 
   expand(entry, 0)
-  return { actions, cycleDetected, depthExceeded, referencedDanger, missingRefs }
+  return { actions, cycleDetected, depthExceeded, limitExceeded, referencedDanger, missingRefs }
 }
 
 /** 将宏动作序列格式化为多行可读预览（变量弹窗与危险确认弹窗共用） */

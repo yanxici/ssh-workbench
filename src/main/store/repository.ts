@@ -27,6 +27,7 @@ export {
   deleteConnections,
   getConnection,
   listConnections,
+  clearSerialPathPending,
   markSerialPathPending,
   renameConnectionGroup,
   replaceAllConnections,

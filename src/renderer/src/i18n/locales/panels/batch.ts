@@ -15,6 +15,7 @@ export const zhPanelsBatch = {
   'panel.batch.footerHint': '命令将在每台设备上独立执行，互不影响；输出按设备分别收集。',
   'panel.batch.cmdPlaceholder': '输入要在所有选中设备上执行的命令，例如：uname -a && uptime',
   'panel.batch.insertSnippet': '插入常用命令…',
+  'panel.batch.macroUnsupported': '该宏包含等待或引用步骤，暂不支持插入批量执行',
   'panel.batch.timeout': '超时',
   'panel.batch.clearResults': '清空结果',
   'panel.batch.cancel': '取消',
@@ -110,6 +111,7 @@ export const enPanelsBatch: Record<keyof typeof zhPanelsBatch, string> = {
   'panel.batch.cmdPlaceholder':
     'Enter command to run on all selected devices, e.g. uname -a && uptime',
   'panel.batch.insertSnippet': 'Insert snippet…',
+  'panel.batch.macroUnsupported': 'Macros with wait or reference steps cannot be inserted into batch run',
   'panel.batch.timeout': 'Timeout',
   'panel.batch.clearResults': 'Clear results',
   'panel.batch.cancel': 'Cancel',

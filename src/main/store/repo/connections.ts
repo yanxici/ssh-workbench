@@ -344,6 +344,21 @@ export async function markSerialPathPending(id: string): Promise<boolean> {
   return hit
 }
 
+/** 串口按 USB 身份重新匹配并连接成功后，清除 pathPending 并同步最新端口号 */
+export async function clearSerialPathPending(id: string, resolvedPath?: string): Promise<boolean> {
+  let hit = false
+  await connStore.update((list) =>
+    list.map((c) => {
+      if (c.id !== id || !c.serial) return c
+      const nextPath = resolvedPath ?? c.serial.path
+      if (c.serial.pathPending !== true && nextPath === c.serial.path) return c
+      hit = true
+      return { ...c, serial: { ...c.serial, path: nextPath, pathPending: false } }
+    })
+  )
+  return hit
+}
+
 /** 记录最近使用时间 */
 export async function touchConnection(id: string): Promise<void> {
   await connStore.update((list) =>

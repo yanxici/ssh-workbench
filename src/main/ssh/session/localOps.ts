@@ -16,6 +16,8 @@ export async function openLocalSession(
 
   // 先拿设置，再决定最终生效的 shellId 和 cwd
   const settings = await getSettings()
+  // await getSettings() 期间若用户已关标签，必须立即中止以免拉起孤儿 PTY
+  if (ctx.consumeCancelled(sessionId)) throw new Error('会话已关闭')
   const effectiveShellId = resolveShellId(input.shellId, settings.terminal.defaultShell, shells)
   const shell = shells.find(({ id }) => id === effectiveShellId)
   if (!shell) throw new Error(`未找到指定的本地终端：${effectiveShellId}`)

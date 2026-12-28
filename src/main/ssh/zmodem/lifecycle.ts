@@ -103,7 +103,8 @@ export function scheduleCleanup(
 export function cleanupSession(
   session: Session,
   claimed: Set<string>,
-  deps: Pick<ZmodemExternalDeps, 'discardReceiveFile' | 'upsertRecord'>
+  deps: Pick<ZmodemExternalDeps, 'discardReceiveFile' | 'upsertRecord'>,
+  reason: { status: 'canceled' | 'error'; error?: string } = { status: 'canceled' }
 ): void {
   session.done = true
   if (session.receive) {
@@ -127,7 +128,8 @@ export function cleanupSession(
         localPath: receive.plan.finalPath,
         size: receive.size,
         transferred: receive.expected,
-        status: 'canceled',
+        status: reason.status,
+        error: reason.error,
         startedAt: Date.now(),
         finishedAt: Date.now()
       },
@@ -169,7 +171,7 @@ export function cancelSession(
   })()
   if (result?.toServer?.length) session.hooks.sendToServer(Buffer.from(result.toServer))
   const prev = session.lastState
-  cleanupSession(session, claimed, deps)
+  cleanupSession(session, claimed, deps, { status: 'canceled' })
   emitSessionState(
     session,
     {
@@ -203,7 +205,7 @@ export function failSession(
     /* 句柄可能已关闭 */
   }
   const prev = session.lastState
-  cleanupSession(session, claimed, deps)
+  cleanupSession(session, claimed, deps, { status: 'error', error: message })
   emitSessionState(
     session,
     {

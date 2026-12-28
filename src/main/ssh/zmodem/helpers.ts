@@ -88,6 +88,7 @@ export async function writeTransferRecord(
     transferred: input.transferred,
     unit: 'bytes',
     status: input.status,
+    error: input.error,
     startedAt: input.startedAt,
     finishedAt: input.finishedAt
   }

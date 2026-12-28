@@ -120,7 +120,7 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
   cancelPendingEditorOpen: () => set({ pendingEditorOpen: null }),
 
   saveEditor: async (content, opts) => {
-    const { editing, editorEditSeq: editSeq, editorConflict } = get()
+    const { editing, editorEditSeq: editSeq } = get()
     const sessionId = editing?.sessionId
     if (!sessionId || !editing) return false
     if (editing.loading || editing.loadError) {
@@ -134,92 +134,104 @@ export const createSftpEditorSaveSlice: StateCreator<SftpState, [], [], SftpEdit
     const ownsDocument = (): boolean => get().editing?.rev === editing.rev
     const key = busyPathKey(sessionId, editing.path)
     const previousWrite = pendingEditorWrites.get(key)
-    if (previousWrite) {
-      await previousWrite
-      if (!ownsDocument() || get().editorEditSeq !== editSeq) return false
-    }
-    const confirmedDecodeOverwrite = Boolean(
-      opts?.overwrite &&
-        opts.overwrite === editorConflict &&
-        editorConflict.reason === 'decode-errors' &&
-        editorConflict.rev === editing.rev &&
-        editorConflict.editSeq === editSeq
-    )
-    if (opts?.overwrite) {
-      if (
-        opts.overwrite !== editorConflict ||
-        editorConflict.rev !== editing.rev ||
-        editorConflict.editSeq !== editSeq
-      ) return false
-      set({ editorConflict: null })
-    } else if (editing.decodeErrors) {
-      // 文件存在无法解码的乱码字节：常规保存必须先经高风险覆盖确认，绝不静默覆盖原始字节
-      set({
-        editorConflict: {
-          sessionId,
-          path: editing.path,
-          rev: editing.rev,
-          editSeq,
-          open: opts?.open,
-          close: opts?.close === true,
-          reason: 'decode-errors'
-        }
-      })
-      return false
-    } else if (editing.mtime !== undefined) {
-      const remoteStat = await call(window.api.sftp.stat(sessionId, editing.path), {
-        errorTitle: tNow('files.ui.err.save')
-      })
-      if (!remoteStat || !ownsDocument()) return false
-      if (get().editorEditSeq !== editSeq) {
-        useToastStore.getState().push({ kind: 'warning', title: tNow('editor.changedWhileSaving') })
-        return false
+    let releaseGate!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve
+    })
+    const chained = previousWrite ? previousWrite.then(() => gate, () => gate) : gate
+    pendingEditorWrites.set(key, chained)
+    let confirmedDecodeOverwrite = false
+    try {
+      if (previousWrite) {
+        await previousWrite.catch(() => undefined)
+        if (!ownsDocument() || get().editorEditSeq !== editSeq) return false
       }
-      if (remoteStat.mtime !== editing.mtime || remoteStat.size !== editing.size) {
+      const curEditing = get().editing
+      const editorConflict = get().editorConflict
+      if (!curEditing || curEditing.rev !== editing.rev) return false
+      confirmedDecodeOverwrite = Boolean(
+        opts?.overwrite &&
+          opts.overwrite === editorConflict &&
+          editorConflict.reason === 'decode-errors' &&
+          editorConflict.rev === curEditing.rev &&
+          editorConflict.editSeq === editSeq
+      )
+      if (opts?.overwrite) {
+        if (
+          opts.overwrite !== editorConflict ||
+          editorConflict.rev !== curEditing.rev ||
+          editorConflict.editSeq !== editSeq
+        ) return false
+        set({ editorConflict: null })
+      } else if (curEditing.decodeErrors) {
+        // 文件存在无法解码的乱码字节：常规保存必须先经高风险覆盖确认，绝不静默覆盖原始字节
         set({
           editorConflict: {
             sessionId,
-            path: editing.path,
-            rev: editing.rev,
+            path: curEditing.path,
+            rev: curEditing.rev,
             editSeq,
             open: opts?.open,
             close: opts?.close === true,
-            reason: 'remote-changed'
+            reason: 'decode-errors'
+          }
+        })
+        return false
+      } else if (curEditing.mtime !== undefined) {
+        const remoteStat = await call(window.api.sftp.stat(sessionId, curEditing.path), {
+          errorTitle: tNow('files.ui.err.save')
+        })
+        if (!remoteStat || !ownsDocument()) return false
+        if (get().editorEditSeq !== editSeq) {
+          useToastStore.getState().push({ kind: 'warning', title: tNow('editor.changedWhileSaving') })
+          return false
+        }
+        if (remoteStat.mtime !== curEditing.mtime || remoteStat.size !== curEditing.size) {
+          set({
+            editorConflict: {
+              sessionId,
+              path: curEditing.path,
+              rev: curEditing.rev,
+              editSeq,
+              open: opts?.open,
+              close: opts?.close === true,
+              reason: 'remote-changed'
+            }
+          })
+          return false
+        }
+      }
+      if (curEditing.decodeErrors && !confirmedDecodeOverwrite) {
+        // 刚确认完远端变更冲突，但文件仍含乱码字节：再过一次乱码高风险确认，确保保留备份
+        set({
+          editorConflict: {
+            sessionId,
+            path: curEditing.path,
+            rev: curEditing.rev,
+            editSeq,
+            open: opts?.open,
+            close: opts?.close === true,
+            reason: 'decode-errors'
           }
         })
         return false
       }
-    }
-    if (editing.decodeErrors && !confirmedDecodeOverwrite) {
-      // 刚确认完远端变更冲突，但文件仍含乱码字节：再过一次乱码高风险确认，确保保留备份
-      set({
-        editorConflict: {
+      const written = await call(
+        window.api.sftp.writeText(
           sessionId,
-          path: editing.path,
-          rev: editing.rev,
-          editSeq,
-          open: opts?.open,
-          close: opts?.close === true,
-          reason: 'decode-errors'
-        }
-      })
-      return false
-    }
-    const writing = call(
-      window.api.sftp.writeText(
-        sessionId,
-        editing.path,
-        content,
-        editing.encoding,
-        confirmedDecodeOverwrite ? { preserveBackup: true } : undefined
-      ),
-      { errorTitle: tNow('files.ui.err.save') }
-    )
-    pendingEditorWrites.set(key, writing)
-    try {
-      if ((await writing) === null) return false
+          curEditing.path,
+          content,
+          curEditing.encoding,
+          confirmedDecodeOverwrite ? { preserveBackup: true } : undefined
+        ),
+        { errorTitle: tNow('files.ui.err.save') }
+      )
+      if (written === null) return false
     } finally {
-      pendingEditorWrites.delete(key)
+      releaseGate()
+      if (pendingEditorWrites.get(key) === chained) {
+        pendingEditorWrites.delete(key)
+      }
     }
     const savedStat = await call(window.api.sftp.stat(sessionId, editing.path), {
       silent: true

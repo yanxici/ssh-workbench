@@ -39,9 +39,15 @@ export async function probeTarCaps(client: Client, ctl?: TransferControl): Promi
   return value
 }
 
-// fd 3 保留二进制 stdout，fd 4 只传管道左侧的退出码。
-function pipeCommand(left: string, right: string): string {
-  return `exec 3>&1 && rc=$( ( (${left}; echo $? >&4) | ${right} >&3 ) 4>&1 ) && exit "$rc"`
+// fd 3 保留二进制 stdout，fd 4 汇总左右两侧退出码，兼容 POSIX sh / dash / BusyBox ash。
+// 整体包在 { ...; } 中，确保外层 `mkdir -p && pipeCommand(...)` 不会吞掉 mkdir 的退出码。
+export function pipeCommand(left: string, right: string): string {
+  return (
+    `{ exec 3>&1 && st=$( ( ( (${left}) 4>&-; printf 'L=%s\\n' "$?" >&4 ) | ` +
+    `( (${right}) 4>&- >&3; printf 'R=%s\\n' "$?" >&4 ) ) 4>&1 ) && ` +
+    'l=${st#*L=} && l=${l%%[!0-9]*} && r=${st#*R=} && r=${r%%[!0-9]*} && ' +
+    'if [ "${r:-1}" -ne 0 ]; then exit "${r:-1}"; else exit "${l:-1}"; fi; }'
+  )
 }
 
 function openChannel(

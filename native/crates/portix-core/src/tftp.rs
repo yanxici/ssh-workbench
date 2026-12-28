@@ -60,16 +60,20 @@ pub fn parse_rrq(payload: &[u8]) -> Option<Rrq> {
 /// 而 JS 的 parseInt 分别给出 4 / -5 / 99999999999，再夹到 8 / 8 / 1468。
 /// 现场 Rommon 与 U-Boot 的 blksize 选项五花八门，同一份 RRQ 在两套实现下
 /// 协商出不同块大小，会让「回退到 JS」变成一次真实的行为变化。
+fn is_js_whitespace(c: char) -> bool {
+    // JS 空白包含 BOM，但不包含 Rust 视为空白的 NEXT LINE。
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
 pub fn clamp_block_size(raw: Option<&str>) -> u16 {
-    raw.map(str::trim_start)
+    raw.map(|s| s.trim_start_matches(is_js_whitespace))
         .and_then(parse_int_prefix)
         .map(|n| n.clamp(MIN_BLOCK_SIZE as i64, MAX_BLOCK_SIZE as i64) as u16)
         .unwrap_or(DEFAULT_BLOCK_SIZE)
 }
 
 pub fn clamp_window_size(raw: Option<&str>) -> u16 {
-    // JS 空白包含 BOM，但不包含 Rust 视为空白的 NEXT LINE。
-    raw.map(|s| s.trim_start_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())))
+    raw.map(|s| s.trim_start_matches(is_js_whitespace))
         .and_then(parse_int_prefix)
         .map(|n| n.clamp(MIN_WINDOW_SIZE as i64, MAX_WINDOW_SIZE as i64) as u16)
         .unwrap_or(DEFAULT_WINDOW_SIZE)
@@ -175,6 +179,8 @@ mod tests {
         assert_eq!(clamp_block_size(Some("99999999999")), MAX_BLOCK_SIZE);
         assert_eq!(clamp_block_size(Some("  1468abc")), MAX_BLOCK_SIZE);
         assert_eq!(clamp_block_size(Some("+1024")), 1024);
+        assert_eq!(clamp_block_size(Some("\u{feff}1024")), 1024);
+        assert_eq!(clamp_block_size(Some("\u{85}1024")), DEFAULT_BLOCK_SIZE);
         assert_eq!(clamp_block_size(Some("s512")), DEFAULT_BLOCK_SIZE);
         assert_eq!(clamp_block_size(Some("")), DEFAULT_BLOCK_SIZE);
     }

@@ -167,7 +167,11 @@ export const createSftpNavSlice: StateCreator<SftpState, [], [], SftpNavSlice> =
       get().sessionId === sessionId &&
       get().remoteDir === dir
     ) {
-      set({ remoteFiles: files, remoteSel: get().remoteSel })
+      const validPaths = new Set(files.map((f) => f.path))
+      set({
+        remoteFiles: files,
+        remoteSel: get().remoteSel.filter((p) => validPaths.has(p))
+      })
     }
     // 慢响应回来时用户可能已经切走：只认本会话的当前目录，否则会把别的会话
     // 的 loading 提前摘掉（或摘不掉）。

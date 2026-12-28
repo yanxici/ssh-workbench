@@ -68,6 +68,16 @@ function redactBootLog(text: string): string {
  * 镜像地址或外部集成配置里可能带内嵌口令；按键名剔除的同时对所有字符串值
  * 执行 URL 凭据脱敏，避免 http://user:pass@host 原样落进诊断包。
  */
+const SAFE_SETTING_KEYS = new Set(['strictHostKey', 'shortcuts', 'hotkey', 'hotkeys'])
+
+function utf8Tail(buf: Buffer, maxBytes: number): Buffer {
+  if (buf.length <= maxBytes) return buf
+  let start = buf.length - maxBytes
+  // 跳过 UTF-8 多字节字符的续字节 (10xxxxxx)，避免截断后出现非法乱码首字节
+  while (start < buf.length && (buf[start] & 0xc0) === 0x80) start += 1
+  return buf.subarray(start)
+}
+
 export function redactSettings(json: string): string {
   let value: unknown
   try {
@@ -82,7 +92,7 @@ export function redactSettings(json: string): string {
     if (v && typeof v === 'object') {
       const out: Record<string, unknown> = {}
       for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-        out[k] = SENSITIVE.test(k) ? '（已剔除）' : walk(val)
+        out[k] = !SAFE_SETTING_KEYS.has(k) && SENSITIVE.test(k) ? '（已剔除）' : walk(val)
       }
       return out
     }
@@ -111,17 +121,9 @@ export function buildSupportEntries(input: SupportBundleInput): ZipEntry[] {
   ]
 
   if (input.bootLog && input.bootLog.trim()) {
-    const rawBuf = Buffer.from(input.bootLog, 'utf-8')
-    const sliced =
-      rawBuf.length > MAX_BOOT_LOG_BYTES
-        ? rawBuf.subarray(rawBuf.length - MAX_BOOT_LOG_BYTES).toString('utf-8')
-        : input.bootLog
-    const redacted = Buffer.from(redactBootLog(sliced), 'utf-8')
-    const tail =
-      redacted.length > MAX_BOOT_LOG_BYTES
-        ? redacted.subarray(redacted.length - MAX_BOOT_LOG_BYTES)
-        : redacted
-    entries.push({ name: 'boot.log', data: tail })
+    // 先全量脱敏再按 UTF-8 字符边界截尾，防止截掉私钥头行导致半截私钥漏脱敏
+    const redacted = Buffer.from(redactBootLog(input.bootLog), 'utf-8')
+    entries.push({ name: 'boot.log', data: utf8Tail(redacted, MAX_BOOT_LOG_BYTES) })
   }
 
   if (input.runtimeLog && input.runtimeLog.trim()) {

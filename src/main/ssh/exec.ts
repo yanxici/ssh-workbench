@@ -163,19 +163,16 @@ export function execCollect(
           return
         }
         s.on('data', (chunk: Buffer) => {
-          if (stdout.length < maxOutput + 4096) {
-            const text = decOut.write(chunk)
-            stdout += text
-            if (text && onChunk) onChunk('out', text)
-          }
+          const text = decOut.write(chunk)
+          if (stdout.length < maxOutput + 4096) stdout += text
+          if (text && onChunk) onChunk('out', text)
         })
         s.stderr.on('data', (chunk: Buffer) => {
-          if (stderr.length < 96 * 1024) {
-            const text = decErr.write(chunk)
-            stderr += text
-            if (text && onChunk) onChunk('err', text)
-          }
+          const text = decErr.write(chunk)
+          if (stderr.length < 96 * 1024) stderr += text
+          if (text && onChunk) onChunk('err', text)
         })
+        s.on('error', (e: Error) => finish('error', null, e.message))
         s.on('close', (code: number | null) => finish('done', code ?? null))
       })
     } catch (err) {

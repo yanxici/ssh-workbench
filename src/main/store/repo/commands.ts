@@ -183,7 +183,12 @@ export async function importCommands(
           ? it.contextMatch.trim()
           : undefined,
       steps,
-      variables: Array.isArray(it.variables) ? it.variables : [],
+      variables: Array.isArray(it.variables)
+        ? it.variables.filter(
+            (v): v is Command['variables'][number] =>
+              Boolean(v) && typeof v === 'object' && typeof (v as { name?: unknown }).name === 'string' && (v as { name: string }).name.trim().length > 0
+          )
+        : [],
       sortOrder: typeof it.sortOrder === 'number' ? it.sortOrder : normalized.length,
       useCount: 0,
       createdAt: now,

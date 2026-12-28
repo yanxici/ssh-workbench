@@ -8,6 +8,8 @@ import type {
   FirmwareUpgradeResult,
   FirmwareVerifyResult
 } from '@shared/types'
+import { assertRemotePath } from '@shared/remotePath'
+import { assertSafeReadPath } from '../store/pathGuard'
 import { dialogDefaultPath, rememberDialogPick } from '../util/dialogDirs'
 import { dialogParent } from '../windowRef'
 import { createCancelToken, execCollect, type CancellationToken } from './exec'
@@ -80,8 +82,10 @@ class FirmwareOps {
     localPath: string,
     remoteDir: string
   ): Promise<{ taskId: string; remotePath: string }> {
-    const remotePath = `${remoteDir.replace(/\/+$/, '')}/${basename(localPath)}`
-    const [taskId] = sftpManager.upload(sessionId, [localPath], remoteDir)
+    const safeLocal = assertSafeReadPath(localPath, '上传固件')
+    const safeDir = assertRemotePath(remoteDir, '上传固件目标目录')
+    const remotePath = `${safeDir.replace(/\/+$/, '')}/${basename(safeLocal)}`
+    const [taskId] = sftpManager.upload(sessionId, [safeLocal], safeDir)
     if (!taskId) throw new Error('无法创建上传任务')
     return { taskId, remotePath }
   }
@@ -92,11 +96,13 @@ class FirmwareOps {
     localPath: string,
     remotePath: string
   ): Promise<FirmwareVerifyResult> {
+    const safeLocal = assertSafeReadPath(localPath, '校验固件')
+    const safeRemote = assertRemotePath(remotePath, '校验固件远端路径')
     await sessionManager.waitUntilReady(sessionId)
     const client = sessionManager.getClient(sessionId)
     if (!client) throw new Error('会话不可用，请检查连接状态')
 
-    const q = shellQuote(remotePath)
+    const q = shellQuote(safeRemote)
     const out = await execCollect(
       client,
       `sha256sum ${q} 2>/dev/null || busybox sha256sum ${q} 2>/dev/null || md5sum ${q} 2>/dev/null`,
@@ -116,13 +122,13 @@ class FirmwareOps {
      * 设备端只有 md5sum 时拿 32 位 MD5 去比 64 位 SHA-256，永远不相等 ——
      * 用户看到的是一份传输完好、却被判「校验失败」的固件。
      */
-    const localHash = await hashFile(localPath, algo)
+    const localHash = await hashFile(safeLocal, algo)
     return {
       algo,
       localHash,
       remoteHash: token,
       match: token === localHash,
-      remotePath
+      remotePath: safeRemote
     }
   }
 

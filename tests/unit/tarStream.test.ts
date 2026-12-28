@@ -9,7 +9,7 @@ import { TransferCancelledError } from '../../src/main/ssh/sftp/errors'
 import { transferDownloadDir, transferUploadDir } from '../../src/main/ssh/sftp/folderTransferOps'
 import { transferDownloadShellDir, transferUploadShellDir } from '../../src/main/ssh/sftp/shellTransferOps'
 import { decodeHeader, encodeHeader } from '../../src/main/ssh/sftp/tarCodec'
-import { downloadFolderTar, probeTarCaps, uploadFolderTar } from '../../src/main/ssh/sftp/tarStream'
+import { downloadFolderTar, pipeCommand, probeTarCaps, uploadFolderTar } from '../../src/main/ssh/sftp/tarStream'
 import { wake } from '../../src/main/ssh/sftp/transferHelpers'
 import type { TransferControl } from '../../src/main/ssh/sftp/types'
 
@@ -117,8 +117,9 @@ it.each([true, false])('目录流往返 gzip=%s，保留中文、空目录、长
   expect(exec).toHaveBeenCalledTimes(3)
   if (gzip) {
     expect(archive[8]).toBe(4)
-    expect(exec.mock.calls[1][0]).toContain('gzip -d -c; echo $? >&4')
-    expect(exec.mock.calls[2][0]).toContain('gzip -1 -c >&3')
+    expect(exec.mock.calls[1][0]).toContain("(gzip -d -c) 4>&-; printf 'L=%s\\n' \"$?\" >&4")
+    expect(exec.mock.calls[1][0]).toContain("(tar -xf - -C '/target') 4>&- >&3; printf 'R=%s\\n' \"$?\" >&4")
+    expect(exec.mock.calls[2][0]).toContain("(gzip -1 -c) 4>&- >&3; printf 'R=%s\\n' \"$?\" >&4")
   }
   expect(down).toMatchObject({ unit: 'bytes', transferred: bytes.length, total: bytes.length })
   expect(await fs.readFile(join(remote, rel))).toEqual(bytes)
@@ -354,4 +355,42 @@ it.each([[false, 4], [true, 3]] as const)('SFTP force=%s 文件数=%i 跳过探�
   await transferUploadDir(sftp, ctl, 'task', vi.fn(), undefined, client)
   expect(exec).not.toHaveBeenCalled()
   expect(await fs.readdir(remote)).toEqual(names.slice(0, count))
+})
+
+function resolvePosixShell(existsFn: (p: string) => boolean): string {
+  if (process.platform !== 'win32') return 'sh'
+  const sh = [
+    'D:\\Git\\usr\\bin\\dash.exe',
+    'D:\\Git\\bin\\sh.exe',
+    'C:\\Program Files\\Git\\usr\\bin\\dash.exe',
+    'C:\\Program Files\\Git\\bin\\sh.exe'
+  ].find((c) => existsFn(c))
+  if (!sh) throw new Error('未找到可用于测试 pipeCommand 的 POSIX sh/dash')
+  return sh
+}
+
+it.each([
+  [0, 0, 0],
+  [0, 2, 2],
+  [3, 0, 3],
+  [3, 2, 2]
+] as const)('pipeCommand 在 POSIX sh 中保留两侧退出码 left=%i right=%i => %i', async (leftRc, rightRc, expected) => {
+  const { spawnSync } = await import('node:child_process')
+  const { existsSync } = await import('node:fs')
+  const sh = resolvePosixShell(existsSync)
+  const cmd = pipeCommand(`cat >/dev/null; exit ${leftRc}`, `printf 'out'; exit ${rightRc}`)
+  const res = spawnSync(sh, ['-c', cmd], { input: 'hello', encoding: 'utf8' })
+  if (res.error) throw res.error
+  expect(res.stdout).toBe('out')
+  expect(res.status).toBe(expected)
+})
+
+it('pipeCommand 外层 mkdir 失败时不落入退出码解析分支', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { existsSync } = await import('node:fs')
+  const sh = resolvePosixShell(existsSync)
+  const cmd = `(exit 7) && ${pipeCommand('exit 0', 'exit 0')}`
+  const res = spawnSync(sh, ['-c', cmd], { encoding: 'utf8' })
+  if (res.error) throw res.error
+  expect(res.status).toBe(7)
 })

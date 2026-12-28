@@ -36,6 +36,36 @@ function ipv4ToBuffer(ip: string): Buffer {
   return Buffer.from(ip.split('.').map((n) => Number(n) & 0xff))
 }
 
+function ipv6ToBuffer(raw: string): Buffer {
+  const addr = raw.replace(/^\[|\]$/g, '').split('%')[0]
+  const halves = addr.split('::')
+  const expand = (part: string): number[] => {
+    if (!part) return []
+    const tokens = part.split(':')
+    const out: number[] = []
+    for (const tok of tokens) {
+      if (tok.includes('.')) {
+        const v4 = ipv4ToBuffer(tok)
+        out.push(v4.readUInt16BE(0), v4.readUInt16BE(2))
+      } else {
+        out.push(Number.parseInt(tok, 16) & 0xffff)
+      }
+    }
+    return out
+  }
+  const left = expand(halves[0])
+  const right = halves.length === 2 ? expand(halves[1]) : []
+  const missing = Math.max(0, 8 - left.length - right.length)
+  const groups = [...left, ...new Array<number>(missing).fill(0), ...right]
+  const buf = Buffer.alloc(16)
+  for (let i = 0; i < 8; i += 1) buf.writeUInt16BE(groups[i] ?? 0, i * 2)
+  return buf
+}
+
+function isValidPort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1 && port <= 65535
+}
+
 /**
  * 目标主机名白名单校验。
  *
@@ -89,9 +119,12 @@ function finishHandshake(socket: net.Socket, rest: Buffer, onReadable: () => voi
 
 /** 通过 SOCKS5 代理建立到目标的 TCP 隧道 */
 export function connectViaSocks5(opts: ProxyTarget): Promise<net.Socket> {
-  // 保持「永远返回 promise」的契约：非法目标是 rejected，而不是同步抛出
+  // 保持「永远返回 promise」的契约：非法目标或端口是 rejected，而不是同步抛出
   const invalid = targetHostError(opts.targetHost)
   if (invalid) return Promise.reject(new Error(invalid))
+  if (!isValidPort(opts.targetPort)) {
+    return Promise.reject(new Error(`目标端口无效：${opts.targetPort}`))
+  }
   return new Promise<net.Socket>((resolve, reject) => {
     const socket = net.connect({ host: opts.proxyHost, port: opts.proxyPort })
     let settled = false
@@ -132,12 +165,19 @@ export function connectViaSocks5(opts: ProxyTarget): Promise<net.Socket> {
     const onAbort = (): void => fail(new Error('SOCKS5 代理在握手完成前断开了连接'))
 
     const sendConnect = (): void => {
-      const hostBuf = net.isIPv4(opts.targetHost)
-        ? Buffer.concat([Buffer.from([0x01]), ipv4ToBuffer(opts.targetHost)])
-        : Buffer.concat([
-            Buffer.from([0x03, Buffer.byteLength(opts.targetHost)]),
-            Buffer.from(opts.targetHost, 'utf8')
-          ])
+      if (!isValidPort(opts.targetPort)) {
+        fail(new Error(`目标端口无效：${opts.targetPort}`))
+        return
+      }
+      const cleanHost = opts.targetHost.replace(/^\[|\]$/g, '')
+      const hostBuf = net.isIPv4(cleanHost)
+        ? Buffer.concat([Buffer.from([0x01]), ipv4ToBuffer(cleanHost)])
+        : net.isIPv6(cleanHost)
+          ? Buffer.concat([Buffer.from([0x04]), ipv6ToBuffer(cleanHost)])
+          : Buffer.concat([
+              Buffer.from([0x03, Buffer.byteLength(opts.targetHost)]),
+              Buffer.from(opts.targetHost, 'utf8')
+            ])
       const portBuf = Buffer.alloc(2)
       portBuf.writeUInt16BE(opts.targetPort)
       stage = 'reply'
@@ -174,6 +214,10 @@ export function connectViaSocks5(opts: ProxyTarget): Promise<net.Socket> {
           stage = 'auth'
           const u = Buffer.from(opts.username, 'utf8')
           const p = Buffer.from(opts.password ?? '', 'utf8')
+          if (u.length > 255 || p.length > 255) {
+            fail(new Error('SOCKS5 用户名或密码超过 255 字节上限'))
+            return 'done'
+          }
           socket.write(
             Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p])
           )

@@ -22,6 +22,8 @@ import { cn } from '@/lib/utils'
 import { EmptyState, StatusDot, STATUS_TONE } from '@/components/ui'
 import { useBatchStore } from '@/stores/batchStore'
 import { useCommandStore } from '@/stores/commandStore'
+import { isMacroCommand, nonEmptySteps, parseWaitMs } from '@/lib/commandMacro'
+import { isSshSession } from '@/stores/session/selectors'
 import { useSessionStore, useSshSessions } from '@/stores/sessionStore'
 import { useToastStore } from '@/stores/toastStore'
 
@@ -163,7 +165,7 @@ function CommandAndResults(): React.JSX.Element {
     () =>
       selectedIds.filter((id) => {
         const s = allSessions.find((x) => x.id === id)
-        return s?.status === 'connected' && s.kind !== 'serial'
+        return s?.status === 'connected' && isSshSession(s)
       }).length,
     [selectedIds, allSessions]
   )
@@ -173,7 +175,23 @@ function CommandAndResults(): React.JSX.Element {
   const insertCommand = (id: string): void => {
     const cmd = commands.find((c) => c.id === id)
     if (!cmd) return
-    const next = command.trim() ? `${command.replace(/\s+$/, '')}\n${cmd.command}` : cmd.command
+    let text = cmd.command
+    if (isMacroCommand(cmd)) {
+      const steps = nonEmptySteps(cmd.steps)
+      const hasDirective = steps.some(
+        (s) => (s.startsWith('@') && !s.startsWith('@@')) || parseWaitMs(s) !== null
+      )
+      if (hasDirective) {
+        useToastStore.getState().push({
+          kind: 'warning',
+          title: t('panel.batch.macroUnsupported')
+        })
+        return
+      }
+      text = steps.map((s) => (s.startsWith('@@') ? s.slice(2) : s)).join('\n')
+    }
+    if (!text.trim()) return
+    const next = command.trim() ? `${command.replace(/\s+$/, '')}\n${text}` : text
     useBatchStore.getState().setCommand(next)
   }
 

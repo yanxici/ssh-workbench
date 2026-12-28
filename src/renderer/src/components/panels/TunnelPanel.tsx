@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Cable, Plus, RefreshCw, Search, Zap } from 'lucide-react'
 import type { RemoteListeningPort, TunnelConfig } from '@shared/types'
 import { useI18n } from '@/i18n'
+import { isSshSession } from '@/stores/session/selectors'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useToastStore } from '@/stores/toastStore'
 import { ContextMenu, EmptyState, useContextMenu } from '@/components/ui'
@@ -56,10 +57,10 @@ export function TunnelPanel(): React.JSX.Element {
       )
     : tunnels
 
-  /** 端口探测只对「当前活动的在线 SSH 会话」做，串口会话没有远端监听端口可谈 */
+  /** 端口探测只对「当前活动的在线 SSH 会话」做，串口和本地终端没有远端监听端口 */
   const currentSession =
-    sessions.find((s) => s.id === activeId && s.status === 'connected' && s.kind !== 'serial') ??
-    sessions.find((s) => s.status === 'connected' && s.kind !== 'serial') ??
+    sessions.find((s) => s.id === activeId && s.status === 'connected' && isSshSession(s)) ??
+    sessions.find((s) => s.status === 'connected' && isSshSession(s)) ??
     null
   const discovered = currentSession ? (discoveredBySession[currentSession.id] ?? []) : []
   const discovering = currentSession !== null && discoveringSessionId === currentSession.id

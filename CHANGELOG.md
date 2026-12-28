@@ -5,6 +5,18 @@ All notable changes to SSH Workbench will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.1] - 2026-12-28
+
+<!-- release-notes:start -->
+- **全面修复 45 项排查发现的安全与稳定性问题。** 对参数检查、路径安全边界、日志脱敏和配置自动恢复做了集中加固，减少在异常文件、特殊路径或安全软件拦截场景下出现报错与数据风险。
+- **文件传输、固件升级与本地核心更稳健。** 优化了文件夹打包传输、断线重连以及原生核心在极端情况下的错误处理和资源回收，传输中断或设备异常时能更干净地恢复。
+- **多标签、命令墙与界面交互细节更顺手。** 修复了多处异步状态错位、焦点恢复和清理遗漏问题，防止后台旧数据串台显示。
+<!-- release-notes:end -->
+
+### Changed & Fixed
+
+- **P0–P3 全量缺陷修复**：完成 45 项已证实缺陷（P0: 3 / P1: 9 / P2: 19 / P3: 14）的修复与回归单测，覆盖 `src/main`（IPC 校验、SFTP/tar 流式传输、固件、存储脱敏与容错、会话连接）、`src/renderer` 与 `native/crates/portix-core`（含 `log_index.rs` 等）；累计变更 61 个文件（+919 行），并通过 `npm run check` 与 Rust 原生测试。
+
 ## [2.10.0] - 2026-12-27
 
 <!-- release-notes:start -->

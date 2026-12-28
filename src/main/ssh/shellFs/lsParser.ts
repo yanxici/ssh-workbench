@@ -111,8 +111,7 @@ function splitWithOffsets(line: string): Array<{ text: string; start: number }> 
 }
 
 function parseLsLine(line: string, dir: string): RemoteFile | null {
-  const trimmed = line.replace(/\s+$/, '')
-  const raw = splitWithOffsets(trimmed)
+  const raw = splitWithOffsets(line)
   const tokens = raw.map((t) => t.text)
   if (tokens.length < 8) return null
 
@@ -137,7 +136,7 @@ function parseLsLine(line: string, dir: string): RemoteFile | null {
   if (!stamp) return null
 
   // 名字取原行剩下的整段，别用 tokens 重拼（连续空格会被吃掉）
-  let name = stamp.next < raw.length ? trimmed.slice(raw[stamp.next].start) : ''
+  let name = stamp.next < raw.length ? line.slice(raw[stamp.next].start) : ''
   if (!name) return null
 
   const kind = perms[0]

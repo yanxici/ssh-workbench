@@ -9,6 +9,7 @@ import { tNow } from '@/i18n/core'
 import { call } from '@/lib/ipc'
 import { uid } from '@/lib/utils'
 import { shellQuote } from '@/lib/remotePath'
+import { isSshSession } from './session/selectors'
 import { pickSshSession, useSessionStore } from './sessionStore'
 import { useToastStore } from './toastStore'
 import { notifyTask } from '@/lib/taskNotify'
@@ -151,14 +152,15 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
   },
 
   setSessionId: (sessionId) => {
-    // 切换目标设备时立刻中止旧设备的上线轮询并作废在途探针，避免把旧设备在线状态串写到新设备
+    const prev = get()
+    if (prev.sessionId === sessionId) return
+    if (prev.upgradeRunId) void call(window.api.firmware.cancel(prev.upgradeRunId), { silent: true })
+    // 切换目标设备时中止旧设备轮询与在途升级，清空设备态避免串写
     clearWaitLoop()
     set({
-      sessionId,
-      verify: null,
-      uploadedPath: null,
-      uploadTaskId: null,
-      file: null,
+      sessionId, verify: null, uploadedPath: null, uploadTaskId: null, file: null,
+      uploading: false, upgrading: false, upgradeRunId: null, upgradeLog: '',
+      upgradeResult: null, bootLog: null, bootLoading: false,
       wait: { waiting: false, online: false, attempts: 0 }
     })
   },
@@ -276,6 +278,7 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
       window.api.firmware.upgrade(runId, sessionId, command, upgradeTimeoutMs),
       { errorTitle: tNow('panel.firmware.upgradeExecError') }
     )
+    if (get().upgradeRunId !== runId) return
     set({ upgrading: false, upgradeRunId: null })
     if (result) {
       set({ upgradeResult: result })
@@ -371,7 +374,11 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
       useToastStore.getState().push({ kind: 'warning', title: tNow('panel.firmware.sessionNotFound') })
       return
     }
-    const host = session.host
+    if (!isSshSession(session) || !session.host.trim()) {
+      useToastStore.getState().push({ kind: 'warning', title: tNow('panel.firmware.waitNeedSshHost') })
+      return
+    }
+    const host = session.host.trim()
     const token = clearWaitLoop()
     const targetSessionId = sessionId
     set({ wait: { waiting: true, online: false, attempts: 0 } })
@@ -444,7 +451,7 @@ export const useFirmwareStore = create<FirmwareState>()((set, get) => ({
      * 既抓不到日志又把设备控制台搞乱。
      */
     const usable = (s: (typeof sessions)[number]): boolean =>
-      s.status === 'connected' && s.kind !== 'serial'
+      s.status === 'connected' && isSshSession(s)
     const session = sessions.find((s) => s.id === activeId && usable(s)) ?? sessions.find(usable)
     if (!session) {
       useToastStore.getState().push({

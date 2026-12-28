@@ -1,3 +1,52 @@
+/// 跨 chunk 未闭合 ANSI 尾部暂存上限（防止畸形序列无限吞字）。
+pub const MAX_PENDING_ANSI: usize = 256;
+
+/// 分离 chunk 末尾尚未闭合的 ESC / CSI / OSC 前缀，供下一 chunk 接续剥离。
+pub fn split_incomplete_ansi(chunk: &str, prev_pending: &str) -> (String, String) {
+    let combined = if prev_pending.is_empty() {
+        chunk.to_string()
+    } else {
+        let mut s = String::with_capacity(prev_pending.len() + chunk.len());
+        s.push_str(prev_pending);
+        s.push_str(chunk);
+        s
+    };
+    let Some(last_esc) = combined.rfind('\u{1b}') else {
+        return (combined, String::new());
+    };
+    let tail = &combined[last_esc..];
+    if tail.len() > MAX_PENDING_ANSI {
+        return (combined, String::new());
+    }
+    let bytes = tail.as_bytes();
+    if bytes.len() == 1 {
+        return (combined[..last_esc].to_string(), tail.to_string());
+    }
+    if bytes[1] == b'[' {
+        if bytes[2..].iter().any(|&b| (0x40..=0x7e).contains(&b)) {
+            return (combined, String::new());
+        }
+        return (combined[..last_esc].to_string(), tail.to_string());
+    }
+    if bytes[1] == b']' {
+        let mut j = 2usize;
+        while j < bytes.len() {
+            if bytes[j] == 0x07 || (bytes[j] == 0x1b && bytes.get(j + 1) == Some(&b'\\')) {
+                return (combined, String::new());
+            }
+            j += 1;
+        }
+        return (combined[..last_esc].to_string(), tail.to_string());
+    }
+    (combined, String::new())
+}
+
+/// 跨 chunk 剥离 ANSI 控制序列，返回 `(可输出文本, 待接续尾部)`。
+pub fn strip_ansi_chunk(chunk: &str, prev_pending: &str) -> (String, String) {
+    let (ready, pending) = split_incomplete_ansi(chunk, prev_pending);
+    (strip_ansi(&ready), pending)
+}
+
 /// 去 ANSI 转义序列，逐字移植 TS `stripAnsi`。
 ///
 /// 手写扫描而不是大正则：OSC/CSI 的转义层数一多，正则的可读性和可维护性
@@ -128,6 +177,25 @@ mod tests {
         assert_eq!(strip_ansi("\u{1b}"), "");
         assert_eq!(strip_ansi("\u{1b}[32"), "");
         assert_eq!(strip_ansi("\u{1b}]0;中文"), "");
+    }
+
+    #[test]
+    fn strips_split_ansi_across_chunks() {
+        let (a, pending) = strip_ansi_chunk("hello\u{1b}[3", "");
+        assert_eq!(a, "hello");
+        let (b, pending2) = strip_ansi_chunk("2mworld", &pending);
+        assert_eq!(b, "world");
+        assert!(pending2.is_empty());
+
+        let (c, op) = strip_ansi_chunk("x\u{1b}]0;tit", "");
+        assert_eq!(c, "x");
+        let (d, op2) = strip_ansi_chunk("le\u{7}y", &op);
+        assert_eq!(d, "y");
+        assert!(op2.is_empty());
+
+        let malformed = format!("ok\u{1b}[{}", "3".repeat(MAX_PENDING_ANSI + 10));
+        let (_ready, mp) = split_incomplete_ansi(&malformed, "");
+        assert!(mp.is_empty());
     }
 }
 

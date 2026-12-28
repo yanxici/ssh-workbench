@@ -101,6 +101,7 @@ export interface TransferRecordInput {
   size: number
   transferred: number
   status: TransferRecord['status']
+  error?: string
   startedAt: number
   finishedAt?: number
 }

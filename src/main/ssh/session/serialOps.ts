@@ -1,7 +1,7 @@
 import type { AppSettings, Connection, SerialConfig } from '@shared/types'
 import { describeSerialTarget } from '@shared/serialDisplay'
 import { resolveSerialPath } from '../../transport/serialResolve'
-import { markSerialPathPending, touchConnection } from '../../store/repository'
+import { clearSerialPathPending, markSerialPathPending, touchConnection } from '../../store/repository'
 import { recorder } from '../recorder'
 import type { SerialOpsContext } from './types'
 
@@ -65,6 +65,9 @@ export async function openSerial(
 
     if (record.closed) return
 
+    if (conn.serial?.pathPending === true || (conn.serial && resolved.path !== conn.serial.path)) {
+      await clearSerialPathPending(connectionId, resolved.path).catch(() => {})
+    }
     await touchConnection(connectionId)
     if (record.closed) return
     if (settings.autoLog) {

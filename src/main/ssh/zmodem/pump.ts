@@ -7,7 +7,7 @@ import { finishSendFile, readOutgoingOnce } from './sendOps'
 import type { Session, ZmodemOps } from './types'
 
 export function consumeRaw(session: Session, raw: Buffer, ops: ZmodemOps): Buffer {
-  if (session.done) return Buffer.alloc(0)
+  if (session.done) return Buffer.from(raw)
   let result: NativeZmodemPumpResult
   try {
     result = session.handle.feed(raw)

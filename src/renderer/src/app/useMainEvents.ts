@@ -121,6 +121,7 @@ export function useMainEvents(): void {
       if (status === 'disconnected' || status === 'error') {
         clearHighlight(sessionId)
         forgetZmodemState(sessionId)
+        useTrzszStore.getState().clear(sessionId)
         // 断线后重连拿到的是全新 shell（回到 home），清掉旧目录但保留单调 seq
         resetSessionCwd(sessionId)
         // 会话没了，它上面探测到的远端端口也就没有意义了；留着只会在下次连同一台设备时

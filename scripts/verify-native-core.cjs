@@ -1395,6 +1395,7 @@ module.exports = proxy;
         let probeExecs = 0
         const fakeRecord = {
           id: 's-probe',
+          kind: 'ssh',
           closed: false,
           status: 'connected',
           probedAt: 0,

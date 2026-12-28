@@ -16,7 +16,7 @@ import { safeRelativeSegments } from '../ssh/shellFs'
 
 const OPEN_LOCAL_MAX_BYTES = 64 * 1024 * 1024
 const DANGEROUS_OPEN_EXT =
-  /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|lnk|reg|hta|jar|url|cpl|pif|msc|chm)$/i
+  /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|msix|appx|appref-ms|scr|lnk|reg|hta|jar|url|cpl|pif|msc|chm|py|pyw|sh|html|htm|xhtml|svg|docm|xlsm|pptm|inf|scf|library-ms|settingcontent-ms|gadget|diagcab|application)$/i
 
 function cleanupOpenTempDirs(): void {
   try {

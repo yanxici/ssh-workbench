@@ -148,13 +148,17 @@ export async function scheduleReconnect(
   const rows = pendingSize?.rows ?? record.rows
 
   const delaySec = Math.min(2 ** (attempt - 1), 30)
-  ctx.reconnectState.set(record.id, {
+  const prev = ctx.reconnectState.get(record.id)
+  if (prev?.timer) clearTimeout(prev.timer)
+  const entry = {
     attempt,
     connectionId,
     title,
     cols,
-    rows
-  })
+    rows,
+    timer: undefined as NodeJS.Timeout | undefined
+  }
+  ctx.reconnectState.set(record.id, entry)
   // reconnectState 已接棒，isReconnecting 从这一刻起靠它，标记可以摘了
   ctx.pendingReconnect.delete(record.id)
 
@@ -169,8 +173,8 @@ export async function scheduleReconnect(
     void runReconnect(ctx, record.id)
   }, delaySec * 1000)
   timer.unref?.()
-  const st = ctx.reconnectState.get(record.id)
-  if (st) st.timer = timer
+  if (ctx.reconnectState.get(record.id) === entry) entry.timer = timer
+  else clearTimeout(timer)
 }
 
 /** 真正执行一次重连；成功后清空状态，失败则排下一次 */
@@ -256,7 +260,9 @@ export async function scheduleReconnectFromState(
   }
 
   const delaySec = Math.min(2 ** (attempt - 1), 30)
-  ctx.reconnectState.set(sessionId, { ...st, attempt, timer: undefined })
+  if (st.timer) clearTimeout(st.timer)
+  const entry = { ...st, attempt, timer: undefined as NodeJS.Timeout | undefined }
+  ctx.reconnectState.set(sessionId, entry)
   ctx.getOnReconnect()?.({
     sessionId,
     phase: 'scheduled',
@@ -266,8 +272,8 @@ export async function scheduleReconnectFromState(
 
   const timer = setTimeout(() => void runReconnect(ctx, sessionId), delaySec * 1000)
   timer.unref?.()
-  const cur = ctx.reconnectState.get(sessionId)
-  if (cur) cur.timer = timer
+  if (ctx.reconnectState.get(sessionId) === entry) entry.timer = timer
+  else clearTimeout(timer)
 }
 
 /** 取消自动重连（用户主动关闭标签、手动点重连、或连接成功时调用） */

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Command, IpcResult } from '@shared/types'
 import {
+  MACRO_MAX_ACTIONS,
   MACRO_MAX_DEPTH,
   MACRO_MAX_WAIT_MS,
   collectMacroTemplatesAndVars,
@@ -169,6 +170,21 @@ describe('多步宏纯引擎（commandMacro.ts）', () => {
     const deep = resolveMacroActions(chain, chain[0], {})
     expect(deep.depthExceeded).toBe(true)
     expect(deep.actions).toHaveLength(MACRO_MAX_DEPTH + 1)
+
+    // 反例：无环扇出 DAG（8 层每层引用下一层 3 次 => 3^7 = 2187 > 500）必须截断并置位 limitExceeded
+    const dag: Command[] = Array.from({ length: 8 }, (_, idx) =>
+      makeCmd({
+        id: `g-${idx}`,
+        name: `Dag${idx}`,
+        steps:
+          idx < 7
+            ? [`@Dag${idx + 1}`, `@Dag${idx + 1}`, `@Dag${idx + 1}`]
+            : ['echo leaf']
+      })
+    )
+    const fanout = resolveMacroActions(dag, dag[0], {})
+    expect(fanout.limitExceeded).toBe(true)
+    expect(fanout.actions).toHaveLength(MACRO_MAX_ACTIONS)
   })
 
   it('反例：宏执行中途断线（等待期或步骤间）必须立即中止，绝不继续发送后续步骤', async () => {

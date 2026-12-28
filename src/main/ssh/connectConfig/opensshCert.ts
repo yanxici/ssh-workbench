@@ -265,7 +265,9 @@ export function verifyOpenSshCertSignature(cert: ParsedOpenSshCert): boolean {
     if (caKey.type !== 'ssh-rsa') return false
     hashAlgo = 'sha512'
   } else if (cert.signatureAlgo === 'ssh-rsa') {
+    // 兼容旧版 OpenSSH < 7.2 CA 签发的 SHA-1 证书，记录显式告警便于审计收敛
     if (caKey.type !== 'ssh-rsa') return false
+    console.warn('[ssh-cert] 检测到已弃用的 SHA-1 ssh-rsa 证书签名算法，建议升级 CA 至 rsa-sha2-256/512 或 ed25519')
     hashAlgo = 'sha1'
   } else if (cert.signatureAlgo === 'ssh-ed25519') {
     if (caKey.type !== 'ssh-ed25519') return false

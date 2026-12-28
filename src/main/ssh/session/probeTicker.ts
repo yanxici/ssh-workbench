@@ -12,6 +12,7 @@ import {
 export function ensureProbeTicker(ctx: ProbeTickerContext): void {
   if (ctx.probeTimer) return
   ctx.probeTimer = setInterval(() => probeTick(ctx), PROBE_TICK_MS)
+  ctx.probeTimer.unref?.()
 }
 
 export function stopProbeTicker(ctx: ProbeTickerContext): void {
@@ -22,7 +23,7 @@ export function stopProbeTicker(ctx: ProbeTickerContext): void {
 }
 
 export function probeTick(ctx: ProbeTickerContext): void {
-  const live = [...ctx.sessions.values()]
+  const live = [...ctx.sessions.values()].filter((r) => r.kind === 'ssh' && !r.closed)
   if (live.length === 0) {
     stopProbeTicker(ctx)
     return
@@ -67,6 +68,7 @@ export function probeOne(ctx: ProbeTickerContext, record: SessionRecord): void {
       }
       // 部分设备 exec 不返回 close，3s 后主动收尾，只丢弃本次结果
       const guard = setTimeout(() => {
+        if (done) return
         done = true
         try {
           stream.close()
@@ -75,9 +77,16 @@ export function probeOne(ctx: ProbeTickerContext, record: SessionRecord): void {
         }
         finish()
       }, 3000)
+      guard.unref?.()
 
       stream.on('data', () => {})
       stream.stderr.on('data', () => {})
+      stream.on('error', () => {
+        if (done) return
+        done = true
+        clearTimeout(guard)
+        finish()
+      })
       stream.on('close', complete)
     })
   } catch {

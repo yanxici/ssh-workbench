@@ -219,12 +219,18 @@ export async function openSsh(
     if (record.closed) return
     ctx.emitStatus(record, 'connecting', undefined, 'handshake')
     const chain: SshHop[] = []
-    if (conn.proxyJump?.length) ctx.emitStatus(record, 'connecting', undefined, 'jump')
-    for (const id of conn.proxyJump ?? []) {
-      if (record.closed) return
-      const jump = await getConnection(id)
-      if (!jump) throw new Error(`跳板机连接不存在（id: ${id}）`)
-      chain.push(await buildHop(jump, await getSecret(id), settings))
+    if (conn.proxyJump?.length) {
+      ctx.emitStatus(record, 'connecting', undefined, 'jump')
+      const seen = new Set<string>([connectionId])
+      for (const id of conn.proxyJump) {
+        if (record.closed) return
+        if (seen.has(id)) throw new Error(`跳板机链路存在循环引用（id: ${id}）`)
+        seen.add(id)
+        const jump = await getConnection(id)
+        if (!jump) throw new Error(`跳板机连接不存在（id: ${id}）`)
+        if (jump.kind !== 'ssh') throw new Error(`跳板机「${jump.name}」不是 SSH 连接`)
+        chain.push(await buildHop(jump, await getSecret(id), settings))
+      }
     }
     chain.push(target)
     chain[0].proxy = conn.proxy
@@ -303,7 +309,11 @@ export async function openShell(
   }
   if (host.connectionId !== connectionId) throw new Error('终端与所属会话的连接不一致')
   if (host.kind !== 'ssh' || !host.client) {
-    throw new Error('串口会话不支持多终端，请直接使用当前终端')
+    throw new Error(
+      host.kind === 'local'
+        ? '本地终端不支持复用 SSH 通道，请直接新建本地终端'
+        : '串口会话不支持多终端，请直接使用当前终端'
+    )
   }
 
   const record = createSessionRecord({
@@ -418,7 +428,7 @@ export function cleanupRecord(
   record.probedAt = undefined
   record.probing = false
   let live = 0
-  for (const r of sessions.values()) if (!r.closed) live++
+  for (const r of sessions.values()) if (!r.closed && r.kind === 'ssh') live++
   if (live === 0) stopProbe()
 
   releaseChannel(record)

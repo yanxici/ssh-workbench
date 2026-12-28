@@ -70,6 +70,9 @@ export interface SessionRecord {
   tail: string
   /** 上一帧的尾巴快照（跨帧握手重组用），由 trzszFor 写入、flush 读取 */
   handshakeTail: string
+  /** 最近输入尾巴与触发 trz/tsz 的时间戳，避免普通输出误报未安装 trz */
+  inputTail?: string
+  lastTrzszInputAt?: number
   probedAt?: number
   probing?: boolean
   closedByUser: boolean
@@ -177,6 +180,7 @@ export interface ProbeTickerContext {
 export interface LocalOpsContext {
   sessions: Map<string, SessionRecord>
   pendingSizes: Map<string, { cols: number; rows: number }>
+  consumeCancelled: (sessionId: string) => boolean
   newRecord: (init: SessionRecordInit) => SessionRecord
   listShells: () => LocalShellInfo[]
   makeLocalTransport: (

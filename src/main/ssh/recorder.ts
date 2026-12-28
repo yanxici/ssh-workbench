@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { sessionLogDir } from '../store/sessionLogs'
 import { recordError } from '../store/errorLog'
 import { formatTextLogNative } from '../native'
+import { splitIncompleteAnsi, stripAnsi } from './ansiStripper'
 
 /**
  * 会话日志录制器 —— 把终端输入/输出带时间戳落盘。
@@ -46,65 +47,12 @@ interface Recording {
   withTimestamp: boolean
   /** 下一段输出是否落在行首 —— 决定要不要补时间戳前缀 */
   atLineStart: boolean
+  pendingAnsi: string
   startedAt: number
   bytes: number
   pendingInput: string[]
   inputTimer?: NodeJS.Timeout
   truncated: boolean
-}
-
-/** ESC 与 BEL 的码点写成常量，避免正则里堆 \u001b 造成的双层转义 */
-const ESC = String.fromCharCode(27)
-const BEL = String.fromCharCode(7)
-
-/**
- * 去掉 ANSI 转义序列。
- *
- * 纯文本日志里留着 [32m 这类东西时，grep 出来的每一行都带着控制码尾巴，
- * 贴进工单也不像话。手写扫描而不是一条大正则：正则版本里 OSC / CSI 的
- * 转义层数一多就没人敢改，而这里每个分支都在讲一件具体的事。
- */
-function stripAnsi(text: string): string {
-  let out = ''
-  let i = 0
-  while (i < text.length) {
-    if (text[i] !== ESC) {
-      const ch = String.fromCodePoint(text.codePointAt(i) as number)
-      out += ch
-      i += ch.length
-      continue
-    }
-    const next = text[i + 1]
-    if (next === '[') {
-      // CSI：ESC [ 参数 中间字节 终止符（终止符落在 0x40..0x7e）
-      let j = i + 2
-      while (j < text.length) {
-        const code = text.charCodeAt(j)
-        if (code >= 0x40 && code <= 0x7e) break
-        j += 1
-      }
-      i = Math.min(j + 1, text.length)
-      continue
-    }
-    if (next === ']') {
-      // OSC：ESC ] … 以 BEL 或 ESC \\ 收尾（改标题、设置超链接走这条）
-      let j = i + 2
-      while (j < text.length) {
-        if (text[j] === BEL) break
-        if (text[j] === ESC && text[j + 1] === '\\') break
-        j += 1
-      }
-      i = Math.min(text[j] === BEL ? j + 1 : j + 2, text.length)
-      continue
-    }
-    // 其余双字节转义（如 ESC M 反向索引）直接跳过
-    i += 1
-    if (i < text.length) {
-      const ch = String.fromCodePoint(text.codePointAt(i) as number)
-      i += ch.length
-    }
-  }
-  return out.split(BEL).join('')
 }
 
 function formatStamp(d: Date): string {
@@ -162,6 +110,7 @@ class Recorder {
    * 后登记的覆盖先登记的，被覆盖的那对句柄再也没人关。
    */
   private startGen = new Map<string, number>()
+  private nextGen = 0
 
   /** 日志目录：userData/sessions/（与日志管理的读取逻辑共用同一约定） */
   logDir(): string {
@@ -176,7 +125,7 @@ class Recorder {
     options: RecorderOptions = {}
   ): Promise<void> {
     if (this.recordings.has(sessionId)) return
-    const gen = (this.startGen.get(sessionId) ?? 0) + 1
+    const gen = ++this.nextGen
     this.startGen.set(sessionId, gen)
     const dir = this.logDir()
     await fs.mkdir(dir, { recursive: true })
@@ -187,7 +136,13 @@ class Recorder {
     const base = reserveBase(dir, `${stamp}-${sanitize(title)}`)
     const baseKey = join(dir, base)
     const filePath = join(dir, `${base}.cast`)
-    const stream = createWriteStream(filePath, { flags: 'a', encoding: 'utf-8' })
+    let stream: ReturnType<typeof createWriteStream>
+    try {
+      stream = createWriteStream(filePath, { flags: 'a', encoding: 'utf-8' })
+    } catch (err) {
+      reservedBases.delete(baseKey)
+      throw err
+    }
     /*
      * 必须挂 error：磁盘满、目录被删、权限被改时 WriteStream 会 emit('error')，
      * 没有监听就是进程级 uncaughtException（主进程弹崩溃框）。而且这条 stream
@@ -221,9 +176,19 @@ class Recorder {
      * （现场要把输出贴给别人时不用现找转换工具）。
      */
     const plainText = options.plainText !== false
-    const textStream = plainText
-      ? createWriteStream(join(dir, `${base}.log`), { flags: 'a', encoding: 'utf-8' })
-      : undefined
+    let textStream: ReturnType<typeof createWriteStream> | undefined
+    if (plainText) {
+      try {
+        textStream = createWriteStream(join(dir, `${base}.log`), { flags: 'a', encoding: 'utf-8' })
+      } catch (err) {
+        try {
+          stream.destroy()
+        } catch {
+          reservedBases.delete(baseKey)
+        }
+        throw err
+      }
+    }
     textStream?.on('error', (err: Error) => {
       // 文本日志挂掉不该连累 .cast：只关掉这条通道，回放文件继续录
       void recordError({
@@ -253,6 +218,7 @@ class Recorder {
       textTruncated: false,
       withTimestamp: options.timestamp !== false,
       atLineStart: true,
+      pendingAnsi: '',
       startedAt: Date.now(),
       bytes: 0,
       pendingInput: [],
@@ -282,8 +248,8 @@ class Recorder {
   }
 
   stop(sessionId: string): void {
-    // 作废在途的 start（它可能正卡在 fs.mkdir 上）
-    this.startGen.set(sessionId, (this.startGen.get(sessionId) ?? 0) + 1)
+    // 删除代号即可作废卡在 fs.mkdir 上的在途 start（nextGen 全局单调递增不撞号，同时防 Map 泄漏）
+    this.startGen.delete(sessionId)
     const rec = this.recordings.get(sessionId)
     if (!rec) return
     this.recordings.delete(sessionId)
@@ -344,6 +310,7 @@ class Recorder {
     // 迟到的旧流报错：记录已经被新的 start 换掉了，别毁掉新录屏
     if (stream !== undefined && rec.stream !== stream) return
     this.recordings.delete(sessionId)
+    this.startGen.delete(sessionId)
     // 同上：占位名等 'close' 释放；drop 会 destroy 两条流，close 必然到来
     if (rec.inputTimer) clearTimeout(rec.inputTimer)
     void recordError({
@@ -393,13 +360,12 @@ class Recorder {
   private writeText(rec: Recording, type: 'o' | 'i', data: string): void {
     const stream = rec.textStream
     if (!stream || rec.textTruncated || !data) return
-    /*
-     * 大块输出（启动日志、批量命令回显）走 Rust 的 ANSI 剥离 + 行首时间戳，
-     * 小 chunk 仍用 JS：napi 调用本身有固定成本，几十字节的输入聚合走原生
-     * 反而更慢。两条路径输出逐字节一致，verify-session-log 同时守住。
-     */
-    if (data.length >= 4096) {
-      const native = formatTextLogNative(data, type === 'i', rec.withTimestamp, rec.atLineStart, clock())
+    const split = splitIncompleteAnsi(data, rec.pendingAnsi)
+    rec.pendingAnsi = split.pending
+    const ready = split.ready
+    if (!ready) return
+    if (ready.length >= 4096) {
+      const native = formatTextLogNative(ready, type === 'i', rec.withTimestamp, rec.atLineStart, clock())
       if (native) {
         if (native.text === '') return
         rec.atLineStart = native.atLineStart
@@ -414,7 +380,7 @@ class Recorder {
       }
     }
     // 统一换行：Windows 记事本看见孤立的 \r 会当成换行，其余编辑器当成怪字符
-    const text = stripAnsi(data).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    const text = stripAnsi(ready).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
     if (!text) return
     const segments = text.split('\n')
     let out = ''

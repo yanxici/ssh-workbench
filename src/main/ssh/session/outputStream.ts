@@ -18,6 +18,14 @@ import { zmodemManager, type ZmodemBridgeHooks } from '../zmodemBridge'
 import { pickZmodemSaveDirectory, pickZmodemSendFiles } from '../zmodemDialogs'
 import type { OutputStreamContext, SessionRecord } from './types'
 
+/** 记录终端输入中的 trz/tsz 触发，避免普通输出偶然包含报错文本时误报 */
+export function noteTrzszInput(record: SessionRecord, data: string): void {
+  if (record.kind !== 'ssh' || !data) return
+  const tail = ((record.inputTail ?? '') + data).slice(-32)
+  record.inputTail = tail
+  if (/\bt[rs]z\b/i.test(tail)) record.lastTrzszInputAt = Date.now()
+}
+
 export function feed(
   ctx: OutputStreamContext,
   record: SessionRecord,
@@ -88,8 +96,15 @@ export function flush(ctx: OutputStreamContext, record: SessionRecord): void {
     return
   }
 
-  // 没有过滤器时也识别一次「远端没装 trz/tsz」
-  if (record.kind === 'ssh' && text && looksLikeTrzszMissing(text)) {
+  // 没有过滤器时仅在用户近期执行过 trz/tsz 后识别「远端没装 trz/tsz」，避免普通文本误报
+  if (
+    record.kind === 'ssh' &&
+    text &&
+    record.lastTrzszInputAt !== undefined &&
+    Date.now() - record.lastTrzszInputAt <= 15_000 &&
+    looksLikeTrzszMissing(text)
+  ) {
+    record.lastTrzszInputAt = undefined
     handlers?.onTrzszState?.(record.id, { active: false, notice: 'no-remote-trz' })
   }
   // ZMODEM 嗅探放在 trzsz 之后；handled=true 表示输出已由桥接层裁好，不再整帧吐出 text

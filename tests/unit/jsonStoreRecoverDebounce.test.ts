@@ -304,4 +304,60 @@ describe('JsonStore Windows DLP .portix-recover 降级写盘、恢复与防抖�
       errSpy.mockRestore()
     }
   })
+
+  it('反例：防抖快照 B 未落盘时同步 write(C) 失败，缓存回滚到真实磁盘基线 A 而非幽灵值 B', async () => {
+    const file = join(dir, 'data', 'ghost-cache.json')
+    mkdirSync(join(dir, 'data'), { recursive: true })
+    writeFileSync(file, JSON.stringify([{ id: 'disk-A' }]), 'utf-8')
+    let failWrite = false
+    const store = new JsonStore<RecordItem[]>(file, () => [], {
+      writeOptions: {
+        platform: 'linux',
+        retryBaseMs: 1,
+        renameFn: async (from, to) => {
+          if (failWrite) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+          const { promises } = await import('node:fs')
+          await promises.rename(from, to)
+        }
+      }
+    })
+    expect(await store.read()).toEqual([{ id: 'disk-A' }])
+    await store.writeDebounced([{ id: 'unflushed-B' }], 500)
+    failWrite = true
+    await expect(store.write([{ id: 'failed-C' }])).rejects.toThrow('disk full')
+    // 后续 read() 不得返回从未落盘的 B，必须回到磁盘上的 A
+    expect(await store.read()).toEqual([{ id: 'disk-A' }])
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toEqual([{ id: 'disk-A' }])
+  })
+
+  it('反例：recoverLocked 写回失败 (persisted=false) 后连续 read() 不得重复恢复刷屏', async () => {
+    const file = join(dir, 'data', 'recover-loop.json')
+    mkdirSync(join(dir, 'data'), { recursive: true })
+    writeFileSync(file, '{corrupt', 'utf-8')
+    writeFileSync(recoveryPathOf(file), JSON.stringify([{ id: 'from-bak' }]), 'utf-8')
+    let renameCalls = 0
+    const notices: StoreNoticePayload[] = []
+    const off = onStoreNotice((n) => notices.push(n))
+    try {
+      const store = new JsonStore<RecordItem[]>(file, () => [], {
+        writeOptions: {
+          platform: 'linux',
+          retryBaseMs: 1,
+          renameFn: async () => {
+            renameCalls += 1
+            throw Object.assign(new Error('read-only fs'), { code: 'EROFS' })
+          }
+        }
+      })
+      expect(await store.read()).toEqual([{ id: 'from-bak' }])
+      const callsAfterFirst = renameCalls
+      const noticesAfterFirst = notices.filter((n) => n.kind === 'recovered-from-backup').length
+      expect(await store.read()).toEqual([{ id: 'from-bak' }])
+      expect(await store.read()).toEqual([{ id: 'from-bak' }])
+      expect(renameCalls).toBe(callsAfterFirst)
+      expect(notices.filter((n) => n.kind === 'recovered-from-backup')).toHaveLength(noticesAfterFirst)
+    } finally {
+      off()
+    }
+  })
 })

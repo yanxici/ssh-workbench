@@ -180,10 +180,22 @@ export const createSessionOpenSlice: StateCreator<SessionState, [], [], SessionO
     terminalRegistry
       .get(id)
       ?.term.write(`\r\n\x1b[90m${tNow('term.session.reconnectingBanner')}\x1b[0m\r\n`)
-    // 复用同一 sessionId：xterm 实例、滚动内容、文件树都保留
+    // 复用同一 sessionId：xterm 实例、滚动内容、文件树都保留；先取消在途自动重连避免双定时器并发
     void window.api.session
-      .open({ sessionId: id, connectionId: s.connectionId, cols: s.cols, rows: s.rows })
+      .reconnectCancel(id)
+      .catch(() => undefined)
+      .then(() => {
+        const cur = get().sessions.find((x) => x.id === id)
+        if (!cur || cur.status !== 'connecting') return
+        return window.api.session.open({
+          sessionId: id,
+          connectionId: s.connectionId,
+          cols: cur.cols,
+          rows: cur.rows
+        })
+      })
       .then((res) => {
+        if (!res) return
         if (!res.ok) {
           get().updateStatus(id, 'error', res.error)
           useToastStore.getState().push({
